@@ -63,7 +63,9 @@ dev = [
   "pytest>=8.0",
   "pytest-cov>=5.0",
   "ruff>=0.4.0",
-  "mypy>=1.9.0"
+  "mypy>=1.9.0",
+  "black>=24.0",
+  "pylint>=3.0"
 ]
 
 [project.urls]
@@ -89,9 +91,14 @@ testpaths = ["tests"]
 # Options pratiques pour un projet de lib
 addopts = "-ra -q --import-mode=importlib"
 
+[tool.black]
+# Même longueur que ruff : un écart crée des E501 que Black ne corrige jamais
+line-length = 88
+target-version = ["py311"]
+
 [tool.ruff]
-# Longueur de ligne raisonnable
-line-length = 80
+# Aligné sur Black (88) ; voir [tool.black]
+line-length = 88
 target-version = "py311"
 
 [tool.ruff.lint]
