@@ -23,15 +23,16 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Mapping, Optional
 
 from .base import (
-    ModelObject,
-    ObjectId,
     JsonMap,
+    ObjectId,
     _base_kwargs_from_typed_payload,
     _canonical_json_map,
     _dict_from_data,
-    _str_from_data,
+    _nested_list_from_data,
+    _nested_mapping_from_data,
     _require_non_empty,
     _require_non_null_string,
+    _str_from_data,
 )
 from .objects import GenericObject
 
@@ -154,27 +155,6 @@ class Space(GenericObject):
             " managed through the space_relations module"
         )
 
-    def __deepcopy__(self, memo: dict) -> "Space":
-        """Deep copy that iterates over all dataclass fields dynamically.
-
-        Using ``dataclasses.fields()`` instead of an explicit field list keeps
-        this correct for subclasses that introduce new fields, without any
-        additional work required from those subclasses.
-        ``copy.deepcopy`` already returns immutable values (str, int, …)
-        unchanged, so no performance is lost compared to the previous
-        hand-written approach.
-        """
-        cls = self.__class__
-        new_obj = cls.__new__(cls)
-        memo[id(self)] = new_obj
-        for f in dataclasses.fields(self):
-            object.__setattr__(
-                new_obj,
-                f.name,
-                copy.deepcopy(getattr(self, f.name), memo),
-            )
-        return new_obj
-
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "Space":
         """Create a Space instance from a dictionary representation."""
@@ -229,6 +209,13 @@ class SpaceObjectMembership:
         )
 
 
+def _membership_sort_key(
+    membership: SpaceObjectMembership,
+) -> tuple[ObjectId, ObjectId, str]:
+    """Canonical ordering of memberships: by space, then object, then role."""
+    return (membership.space_id, membership.object_id, membership.role)
+
+
 @dataclass
 class SpaceObjectGraph:
     """Minimal graph structure to represent spaces and their relations with objects."""
@@ -246,9 +233,11 @@ class SpaceObjectGraph:
             self._membership_key(membership): membership
             for membership in self.object_memberships
         }
-        self.object_memberships = [
-            unique_memberships[key] for key in sorted(unique_memberships)
-        ]
+        # Same order as add_object_membership keeps: bisect.insort silently
+        # misplaces entries in a list sorted by any other key.
+        self.object_memberships = sorted(
+            unique_memberships.values(), key=_membership_sort_key
+        )
         self._membership_keys = set(unique_memberships)
 
     @staticmethod
@@ -271,13 +260,16 @@ class SpaceObjectGraph:
         """Retrieve a space by its ID, or return None if it does not exist."""
         return self.spaces.get(space_id)
 
+    def require_space(self, space_id: ObjectId) -> Space:
+        """Return the space with *space_id*, raising if the graph has none."""
+        space = self.spaces.get(space_id)
+        if space is None:
+            raise ValueError(f"Space with id {space_id} does not exist in the graph")
+        return space
+
     def add_object_membership(self, object_membership: SpaceObjectMembership) -> None:
         """Add an object membership relation and update the corresponding space."""
-
-        if object_membership.space_id not in self.spaces:
-            raise ValueError(
-                f"Space with id {object_membership.space_id} does not exist in the graph"
-            )
+        self.require_space(object_membership.space_id)
 
         membership_key = self._membership_key(object_membership)
         if membership_key in self._membership_keys:
@@ -286,11 +278,7 @@ class SpaceObjectGraph:
         bisect.insort(
             self.object_memberships,
             object_membership,
-            key=lambda item: (
-                item.space_id,
-                item.object_id,
-                item.role,
-            ),
+            key=_membership_sort_key,
         )
         self._membership_keys.add(membership_key)
 
@@ -360,22 +348,25 @@ class SpaceObjectGraph:
                 object_membership.to_dict()
                 for object_membership in sorted(
                     self.object_memberships,
-                    key=lambda m: (
-                        m.space_id,
-                        m.object_id,
-                        m.role,
-                    ),
+                    key=_membership_sort_key,
                 )
             ],
         }
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "SpaceObjectGraph":
-        """Create a SpaceObjectGraph instance from a dictionary representation."""
+        """Create a SpaceObjectGraph instance from a dictionary representation.
+
+        Raises:
+            TypeError: If the payload, or one of its nested entries, is not
+                the mapping / list the canonical form requires.
+        """
         graph = cls()
-        for space_id, space_data in (data.get("spaces") or {}).items():
+        for space_data in _nested_mapping_from_data(data, "spaces").values():
             graph.add_space(Space.from_dict(space_data))
-        for object_membership_data in data.get("object_memberships") or []:
+        for object_membership_data in _nested_list_from_data(
+            data, "object_memberships"
+        ):
             graph.add_object_membership(
                 SpaceObjectMembership.from_dict(object_membership_data)
             )

@@ -2,10 +2,14 @@
 
 import pytest
 
-from ometeotl_core.game.best_response import BestResponseCalculator, BestResponseResult
+from ometeotl_core.game.best_response import BestResponseCalculator
 from ometeotl_core.game.game_state import GameState, PlayerProfile
 from ometeotl_core.game.normal_form import IndependentPayoffFunction, NormalFormGame
-from ometeotl_core.game.utility import WeightedSumUtility
+from ometeotl_core.game.utility import (
+    StrategyRanker,
+    WeightedSumUtility,
+    preference_sort_key,
+)
 from ometeotl_core.model.actions import Action
 from ometeotl_core.model.actors import Actor
 from ometeotl_core.model.perception import Perception
@@ -168,3 +172,52 @@ class TestBestResponseCalculator:
         assert "best_utility" in d
         assert "all_responses" in d
         assert isinstance(d["all_responses"], list)
+
+
+# ---------------------------------------------------------------------------
+# One preference order for the whole game layer
+# ---------------------------------------------------------------------------
+
+
+def test_ranker_and_best_response_agree_on_tied_strategies():
+    """Both tools must name the same strategy 'best' when utilities tie."""
+    tie_z = _make_terminal_strategy("a1-zzz", "actor-1", gain=2.0)
+    tie_a = _make_terminal_strategy("a1-aaa", "actor-1", gain=2.0)
+    better = _make_terminal_strategy("a1-mmm", "actor-1", gain=5.0)
+    player = _make_player("actor-1", [tie_z, better, tie_a])
+    game_state = GameState(id="gs-agree", world_id="world-1", players=[player])
+    game = NormalFormGame.from_game_state(
+        game_state, IndependentPayoffFunction(), game_id="game-agree"
+    )
+
+    ranked = StrategyRanker(player.utility_function).rank_strategies(
+        player.strategies, actor=player.actor, context=game_state.context
+    )
+    response = BestResponseCalculator().compute("actor-1", {}, game)
+
+    assert [item.strategy.id for item in ranked] == ["a1-mmm", "a1-aaa", "a1-zzz"]
+    assert [strategy.id for strategy, _ in response.all_responses] == [
+        "a1-mmm",
+        "a1-aaa",
+        "a1-zzz",
+    ]
+    assert response.best_strategy.id == ranked[0].strategy.id
+
+
+def test_preference_sort_key_orders_by_value_then_ascending_id():
+    """Higher values first; equal values by ascending strategy id."""
+    entries = [
+        ((1.0, 5.0), "b"),
+        ((2.0, 0.0), "z"),
+        ((1.0, 5.0), "a"),
+        ((1.0, 9.0), "c"),
+    ]
+
+    ordered = sorted(entries, key=lambda entry: preference_sort_key(*entry))
+
+    assert ordered == [
+        ((2.0, 0.0), "z"),
+        ((1.0, 9.0), "c"),
+        ((1.0, 5.0), "a"),
+        ((1.0, 5.0), "b"),
+    ]

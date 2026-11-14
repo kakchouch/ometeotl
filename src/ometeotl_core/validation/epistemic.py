@@ -5,8 +5,8 @@ from __future__ import annotations
 from typing import Any, Mapping, Sequence
 
 from ometeotl_core.model.perception import (
-    Perception,
     VALID_EPISTEMIC_STATUSES,
+    Perception,
 )
 
 from .base import (
@@ -89,22 +89,46 @@ class EpistemicValidator:
         issues: list[ValidationIssue],
         path: str,
     ) -> None:
-        if "epistemic_status" in value:
-            self._validate_status(
-                value.get("epistemic_status"),
-                issues,
-                path=(f"{path}.epistemic_status" if path else "epistemic_status"),
-            )
+        """Check every ``epistemic_status`` found in a payload, depth-first.
 
-        for key, nested in value.items():
-            child_path = f"{path}.{key}" if path else str(key)
-            if isinstance(nested, Mapping):
-                self._scan_mapping(nested, issues, child_path)
-            elif isinstance(nested, Sequence) and not isinstance(nested, (str, bytes)):
-                for index, item in enumerate(nested):
-                    list_path = f"{child_path}[{index}]"
-                    if isinstance(item, Mapping):
-                        self._scan_mapping(item, issues, list_path)
+        The walk is iterative and visits each mapping object once, so a
+        deeply nested, shared or self-referencing payload cannot exhaust the
+        stack or loop forever.
+        """
+        pending: list[tuple[Mapping[str, Any], str]] = [(value, path)]
+        seen: set[int] = set()
+        while pending:
+            current, current_path = pending.pop()
+            if id(current) in seen:
+                continue
+            seen.add(id(current))
+
+            if "epistemic_status" in current:
+                self._validate_status(
+                    current.get("epistemic_status"),
+                    issues,
+                    path=(
+                        f"{current_path}.epistemic_status"
+                        if current_path
+                        else "epistemic_status"
+                    ),
+                )
+
+            children: list[tuple[Mapping[str, Any], str]] = []
+            for key, nested in current.items():
+                child_path = f"{current_path}.{key}" if current_path else str(key)
+                if isinstance(nested, Mapping):
+                    children.append((nested, child_path))
+                elif isinstance(nested, Sequence) and not isinstance(
+                    nested, (str, bytes)
+                ):
+                    children.extend(
+                        (item, f"{child_path}[{index}]")
+                        for index, item in enumerate(nested)
+                        if isinstance(item, Mapping)
+                    )
+            # Reversed so that mappings are popped in document order.
+            pending.extend(reversed(children))
 
     def _validate_status(
         self,

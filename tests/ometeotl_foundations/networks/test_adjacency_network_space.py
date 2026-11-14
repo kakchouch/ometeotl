@@ -276,3 +276,62 @@ class TestSerialization:
     def test_from_dict_missing_graph_spec_raises_value_error(self):
         with pytest.raises(ValueError, match="graph_spec"):
             AdjacencyNetworkSpace.from_dict({"space": _space().to_dict()})
+
+
+class TestIndexedQueries:
+    """Queries go through the core relation index, with unchanged answers."""
+
+    def _network(self) -> AdjacencyNetworkSpace:
+        net = AdjacencyNetworkSpace(space=Space(id="net"))
+        net.add_node("isolated")
+        net.add_connection("B", "A")
+        net.add_connection("A", "C")
+        net.add_connection("region", "A", "contains_space")
+        net.add_connection("A", "C", "intersects_with")
+        return net
+
+    def test_neighbors_match_the_graph_view_for_every_relation_type(self):
+        net = self._network()
+
+        for relation_type in ("adjacent_to", "contains_space", "intersects_with"):
+            view = net.as_graph(relation_type)
+            for node in net.nodes():
+                assert net.neighbors(node, relation_type) == view.neighbors(node)
+
+        assert net.neighbors("A") == ["B", "C"]
+        assert net.neighbors("region", "contains_space") == ["A"]
+        assert net.neighbors("A", "contains_space") == []
+
+    def test_has_node_and_has_connection(self):
+        net = self._network()
+
+        assert net.has_node("isolated")
+        assert net.has_node("region")
+        assert not net.has_node("unknown")
+        assert net.has_connection("A", "B") and net.has_connection("B", "A")
+        assert net.has_connection("region", "A", "contains_space")
+        assert not net.has_connection("A", "region", "contains_space")
+        assert not net.has_connection("A", "B", "intersects_with")
+
+    def test_remove_node_drops_every_relation_of_that_node(self):
+        net = self._network()
+
+        net.remove_node("A")
+
+        assert net.connection_count == 0
+        assert net.nodes() == ["isolated"]
+        assert net.neighbors("B") == []
+        assert not net.has_connection("A", "B")
+
+    def test_graph_view_follows_later_changes_of_the_network(self):
+        net = self._network()
+        view = net.as_graph("adjacent_to")
+
+        net.add_connection("A", "D")
+        net.remove_connection("A", "B")
+
+        assert view.neighbors("A") == ["C", "D"]
+        assert view.has_edge("D", "A")
+        assert not view.has_edge("A", "B")
+        assert view.has_node("D")
+        assert not view.has_node("B")

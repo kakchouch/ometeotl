@@ -12,7 +12,7 @@ import inspect
 import pkgutil
 import re
 from collections import defaultdict
-from typing import Any, Callable
+from typing import Any
 
 import pytest
 
@@ -89,7 +89,7 @@ def _wrap_method(cls: type[Any], method_name: str, layer: str) -> None:
         )
         return result
 
-    setattr(wrapped, "__ometeotl_audit_wrapped__", True)
+    wrapped.__ometeotl_audit_wrapped__ = True  # type: ignore[attr-defined]
     setattr(cls, method_name, wrapped)
 
 
@@ -125,7 +125,7 @@ def _wrap_function(module: Any, function_name: str, layer: str, extension: str) 
             )
         return result
 
-    setattr(wrapped, "__ometeotl_audit_wrapped__", True)
+    wrapped.__ometeotl_audit_wrapped__ = True  # type: ignore[attr-defined]
     setattr(module, function_name, wrapped)
 
 

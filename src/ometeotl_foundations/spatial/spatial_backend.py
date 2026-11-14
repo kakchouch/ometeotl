@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from typing import List, Protocol, runtime_checkable
 
-from .bounding_box import BoundingBox
 from .coordinates import Coordinate2D, Coordinate3D
 from .geometry import Geometry
 from .spatial_index import SpatialIndex

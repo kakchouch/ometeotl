@@ -15,10 +15,10 @@ from __future__ import annotations
 import itertools
 import uuid
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Optional
 
-from ometeotl_core.model.base import JsonMap, _canonical_json_map
+from ometeotl_core.model.base import JsonMap
 from ometeotl_core.model.strategies import Strategy
 from ometeotl_core.model.utility import UtilityFrame
 
@@ -147,7 +147,8 @@ class NormalFormGame:
         payoff_vectors: list[PayoffVector] = []
         for combo in itertools.product(*strategy_lists):
             profile: StrategyProfile = {
-                actor_id: strategy for actor_id, strategy in zip(player_ids, combo)
+                actor_id: strategy
+                for actor_id, strategy in zip(player_ids, combo, strict=True)
             }
             payoffs = payoff_function.evaluate(
                 profile, game_state.players, game_state.context

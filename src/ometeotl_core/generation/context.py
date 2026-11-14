@@ -94,7 +94,7 @@ class GenerationContext:
         """Return deterministic relation lists with duplicates removed."""
         normalized: dict[str, list[str]] = {}
         for key, values in self.relations.items():
-            normalized[key] = sorted({str(value) for value in values if value})
+            normalized[key] = sorted(set(relation_targets(values)))
         return normalized
 
     def copy_with(self, **changes: Any) -> "GenerationContext":
@@ -129,13 +129,27 @@ class GenerationContext:
         return GenerationContext(**data)
 
 
+def relation_targets(values: Any) -> list[str]:
+    """Return one relation's targets as a list of ids.
+
+    Contexts are written by hand or by a model, and a single target is often
+    given as a bare string. It is one target, not a sequence of characters.
+    Empty entries are dropped.
+    """
+    if not values:
+        return []
+    if isinstance(values, str):
+        return [values]
+    return [str(item) for item in values if item]
+
+
 def _base_context_kwargs(payload: Mapping[str, Any]) -> dict[str, Any]:
     """Return the nine GenerationContext kwargs shared by all from_context methods."""
     return {
         "label": str(payload.get("label") or ""),
         "attributes": dict(payload.get("attributes") or {}),
         "relations": {
-            str(name): [str(item) for item in values or []]
+            str(name): relation_targets(values)
             for name, values in dict(payload.get("relations") or {}).items()
         },
         "state": dict(payload.get("state") or {}),

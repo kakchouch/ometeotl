@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 
 import yaml  # type: ignore[import-untyped]
 
@@ -28,11 +28,13 @@ def world_to_json(world: World, *, indent: int = 2) -> str:
 
 def world_to_yaml(world: World) -> str:
     """Serialize a world to deterministic YAML text."""
-    return str(yaml.safe_dump(
-        world_to_mapping(world),
-        allow_unicode=False,
-        sort_keys=True,
-    ))
+    return str(
+        yaml.safe_dump(
+            world_to_mapping(world),
+            allow_unicode=False,
+            sort_keys=True,
+        )
+    )
 
 
 def write_world_json(world: World, path: str | Path, *, indent: int = 2) -> Path:

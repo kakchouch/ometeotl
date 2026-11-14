@@ -88,3 +88,55 @@ def test_space_object_membership_from_dict_null_required_raises():
                 "role": "occupies",
             }
         )
+
+
+# ---------------------------------------------------------------------------
+# Ordering and hostile payloads
+# ---------------------------------------------------------------------------
+
+
+def test_space_object_graph_uses_one_ordering_for_constructor_and_insertion():
+    """Memberships given to the constructor and added later share one order."""
+    graph = SpaceObjectGraph(
+        spaces={"s1": Space(id="s1"), "s2": Space(id="s2")},
+        object_memberships=[
+            SpaceObjectMembership("a", "s2"),
+            SpaceObjectMembership("b", "s1"),
+        ],
+    )
+
+    graph.add_object_membership(SpaceObjectMembership("c", "s1"))
+    graph.add_object_membership(SpaceObjectMembership("a", "s1"))
+
+    order = [(m.space_id, m.object_id) for m in graph.object_memberships]
+    assert order == [("s1", "a"), ("s1", "b"), ("s1", "c"), ("s2", "a")]
+
+
+@pytest.mark.parametrize("payload", [5, "text", [1]])
+def test_space_object_graph_from_dict_rejects_non_mapping_payload(payload):
+    """A graph payload that is not a mapping fails with TypeError."""
+    with pytest.raises(TypeError):
+        SpaceObjectGraph.from_dict(payload)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"spaces": [1]},
+        {"spaces": {"s": 5}},
+        {"spaces": {"s": {"id": "s"}}, "object_memberships": [5]},
+        {"object_memberships": "abc"},
+    ],
+)
+def test_space_object_graph_from_dict_rejects_malformed_nested_entries(payload):
+    """Nested entries of the wrong type fail with TypeError, not AttributeError."""
+    with pytest.raises(TypeError):
+        SpaceObjectGraph.from_dict(payload)
+
+
+def test_space_object_graph_from_dict_accepts_empty_containers():
+    """Null or empty containers keep meaning 'no entries'."""
+    graph = SpaceObjectGraph.from_dict({"spaces": None, "object_memberships": []})
+
+    assert graph.spaces == {}
+    assert graph.object_memberships == []

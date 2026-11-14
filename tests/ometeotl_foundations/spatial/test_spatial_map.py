@@ -1,7 +1,6 @@
 """Tests for SpatialMap."""
 
 from ometeotl_foundations.spatial.bounding_box import BoundingBox
-from ometeotl_foundations.spatial.coordinate_system import CARTESIAN_2D
 from ometeotl_foundations.spatial.coordinates import Coordinate2D
 from ometeotl_foundations.spatial.spatial_extent import SpatialExtent
 from ometeotl_foundations.spatial.spatial_map import SpatialMap

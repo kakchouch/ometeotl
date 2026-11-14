@@ -11,7 +11,7 @@ an actor or resource occupies within a given network.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, Mapping
+from typing import Any, Mapping
 
 from ometeotl_core.model.base import JsonMap, ObjectId, _canonical_json_map
 

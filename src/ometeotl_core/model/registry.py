@@ -10,7 +10,14 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, Mapping, Optional
 
-from .base import JsonMap, ModelObject, ObjectId, _dict_from_data, _str_from_data
+from .base import (
+    JsonMap,
+    ModelObject,
+    ObjectId,
+    _nested_mapping_from_data,
+    _require_mapping_payload,
+    _str_from_data,
+)
 
 ObjectFactory = Callable[[Mapping[str, Any]], ModelObject]
 
@@ -59,7 +66,7 @@ def reconstruct_model_object(
     else:
         factories = _get_default_factories()
 
-    object_payload = dict(raw_object)
+    object_payload = dict(_require_mapping_payload(raw_object))
     object_type = _str_from_data(object_payload, "object_type", "").lower()
     factory = factories.get(object_type, ModelObject.from_dict)
     return factory(object_payload)
@@ -142,7 +149,9 @@ class WorldModelRegistry:
     def from_dict(cls, data: Mapping[str, Any]) -> "WorldModelRegistry":
         """Reconstruct a registry from canonical serialized objects."""
         registry = cls()
-        for object_id, raw_object in sorted(_dict_from_data(data, "objects").items()):
+        for object_id, raw_object in sorted(
+            _nested_mapping_from_data(data, "objects").items()
+        ):
             obj = reconstruct_model_object(raw_object)
             if obj.id != str(object_id):
                 raise ValueError(

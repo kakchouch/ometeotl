@@ -23,7 +23,6 @@ from itertools import combinations
 from typing import Callable, Iterable
 
 from ometeotl_core.model.spaces import Space
-
 from ometeotl_foundations.spatial.geometric_space import GeometricSpace
 
 from .adjacency_network_space import AdjacencyNetworkSpace

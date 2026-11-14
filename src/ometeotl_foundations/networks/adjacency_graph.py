@@ -7,8 +7,10 @@ computation, adapter input via ``GraphBackend.make_from_adjacency``).
 
 Design notes:
 - Not coupled to SpaceRelationGraph or any Space concept.
-- Undirected graphs canonicalize edges as (min_id, max_id); directed
-  graphs preserve the given direction.
+- Undirected graphs store each edge under both endpoints, so neighbour
+  and degree queries cost O(degree); edges are reported once, in
+  canonical (min_id, max_id) form. Directed graphs preserve the given
+  direction.
 - Weights default to 1.0; callers may store arbitrary floats.
 - Node metadata is stored separately from edge data.
 """
@@ -18,7 +20,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
-from .graph import Graph, NodeId, JsonMap
+from ometeotl_core.model.base import (
+    _nested_list_from_data,
+    _nested_mapping_from_data,
+    _require_mapping_payload,
+)
+
+from .graph import Graph, JsonMap, NodeId
 
 
 @dataclass
@@ -29,6 +37,7 @@ class AdjacencyGraph:
         _directed: Whether edges are ordered (directed).  Set at construction
             time via ``directed=True``; cannot be changed after creation.
         _adj: Adjacency dict mapping ``source_id → {target_id → weight}``.
+            An undirected edge appears under both of its endpoints.
         _node_meta: Per-node metadata dicts.
     """
 
@@ -65,8 +74,8 @@ class AdjacencyGraph:
     def edge_count(self) -> int:
         if self._directed:
             return sum(len(nbrs) for nbrs in self._adj.values())
-        # Each canonical undirected edge is stored once (u→v with u<=v).
-        # Count from the node that is lexicographically smaller or equal.
+        # An undirected edge is stored under both endpoints: count it from
+        # the lexicographically smaller (or equal, for a self-loop) one.
         return sum(
             sum(1 for v in nbrs if node_id <= v) for node_id, nbrs in self._adj.items()
         )
@@ -90,27 +99,15 @@ class AdjacencyGraph:
         return node_id in self._adj
 
     def has_edge(self, source: NodeId, target: NodeId) -> bool:
-        if self._directed:
-            return target in self._adj.get(source, {})
-        u, v = (source, target) if source <= target else (target, source)
-        return v in self._adj.get(u, {})
+        return target in self._adj.get(source, {})
 
     def neighbors(self, node_id: NodeId) -> List[NodeId]:
         """Return sorted out-neighbours (directed) or all neighbours (undirected)."""
-        if self._directed:
-            return sorted(self._adj.get(node_id, {}).keys())
-        # Undirected: collect from both directions.
-        nbrs: set[NodeId] = set()
-        for v in self._adj.get(node_id, {}):
-            nbrs.add(v)
-        for candidate, nbr_dict in self._adj.items():
-            if node_id in nbr_dict and candidate != node_id:
-                nbrs.add(candidate)
-        return sorted(nbrs)
+        return sorted(self._adj.get(node_id, {}))
 
     def degree(self, node_id: NodeId) -> int:
         """Return out-degree (directed) or total degree (undirected)."""
-        return len(self.neighbors(node_id))
+        return len(self._adj.get(node_id, {}))
 
     # ------------------------------------------------------------------
     # Mutation
@@ -129,11 +126,15 @@ class AdjacencyGraph:
         """Remove *node_id* and all its incident edges; no-op if absent."""
         if node_id not in self._adj:
             return
-        del self._adj[node_id]
+        own_neighbors = self._adj.pop(node_id)
         self._node_meta.pop(node_id, None)
-        # Remove all edges pointing to node_id.
-        for nbrs in self._adj.values():
-            nbrs.pop(node_id, None)
+        if self._directed:
+            # Incoming edges are not indexed: every node has to be checked.
+            for nbrs in self._adj.values():
+                nbrs.pop(node_id, None)
+        else:
+            for neighbor in own_neighbors:
+                self._adj.get(neighbor, {}).pop(node_id, None)
 
     def add_edge(
         self,
@@ -143,23 +144,20 @@ class AdjacencyGraph:
     ) -> None:
         """Add an edge; auto-creates nodes if absent.
 
-        Undirected graphs store the canonical form (``u≤v``).
+        Adding an existing edge replaces its weight. An undirected edge is
+        recorded under both endpoints.
         """
         self.add_node(source)
         self.add_node(target)
-        if self._directed:
-            self._adj[source][target] = weight
-        else:
-            u, v = (source, target) if source <= target else (target, source)
-            self._adj[u][v] = weight
+        self._adj[source][target] = weight
+        if not self._directed:
+            self._adj[target][source] = weight
 
     def remove_edge(self, source: NodeId, target: NodeId) -> None:
         """Remove an edge; no-op if not present."""
-        if self._directed:
-            self._adj.get(source, {}).pop(target, None)
-        else:
-            u, v = (source, target) if source <= target else (target, source)
-            self._adj.get(u, {}).pop(v, None)
+        self._adj.get(source, {}).pop(target, None)
+        if not self._directed:
+            self._adj.get(target, {}).pop(source, None)
 
     # ------------------------------------------------------------------
     # Convenience (not on Graph Protocol)
@@ -167,10 +165,7 @@ class AdjacencyGraph:
 
     def get_edge_weight(self, source: NodeId, target: NodeId) -> Optional[float]:
         """Return edge weight or None if the edge does not exist."""
-        if self._directed:
-            return self._adj.get(source, {}).get(target)
-        u, v = (source, target) if source <= target else (target, source)
-        return self._adj.get(u, {}).get(v)
+        return self._adj.get(source, {}).get(target)
 
     def get_node_metadata(self, node_id: NodeId) -> Dict[str, Any]:
         """Return a copy of node metadata dict (empty if none set)."""
@@ -181,10 +176,18 @@ class AdjacencyGraph:
     # ------------------------------------------------------------------
 
     def to_dict(self) -> JsonMap:
+        """Serialise to a plain dict.
+
+        Every node is listed, in sorted order, with its metadata (possibly
+        empty): an isolated node without metadata would otherwise be lost
+        on a round trip.
+        """
         return {
             "type": "adjacency_graph",
             "directed": self._directed,
-            "nodes": {nid: dict(meta) for nid, meta in self._node_meta.items()},
+            "nodes": {
+                nid: dict(self._node_meta.get(nid, {})) for nid in sorted(self._adj)
+            },
             "edges": [
                 [u, v, self._adj[u][v]]
                 for u, nbrs in sorted(self._adj.items())
@@ -198,19 +201,27 @@ class AdjacencyGraph:
         """Reconstruct from a dict produced by :meth:`to_dict`.
 
         Raises:
-            ValueError: If the ``"type"`` discriminator is wrong or required
-                keys are missing.
+            ValueError: If the ``"type"`` discriminator is wrong, required
+                keys are missing, or an edge entry is malformed.
+            TypeError: If the payload or one of its containers has the
+                wrong type.
         """
-        if data.get("type") != "adjacency_graph":
+        if _require_mapping_payload(data).get("type") != "adjacency_graph":
             raise ValueError(
                 f"AdjacencyGraph.from_dict: expected type 'adjacency_graph',"
                 f" got {data.get('type')!r}"
             )
         g = cls(_directed=bool(data.get("directed", False)))
-        for node_id, meta in (data.get("nodes") or {}).items():
+        for node_id, meta in _nested_mapping_from_data(data, "nodes").items():
             g.add_node(str(node_id), metadata=dict(meta) if meta else None)
-        for entry in data.get("edges") or []:
-            u, v, w = str(entry[0]), str(entry[1]), float(entry[2])
+        for entry in _nested_list_from_data(data, "edges"):
+            try:
+                u, v, w = str(entry[0]), str(entry[1]), float(entry[2])
+            except (IndexError, KeyError, TypeError) as exc:
+                raise ValueError(
+                    "AdjacencyGraph.from_dict: each edge must be "
+                    "[source, target, weight]"
+                ) from exc
             g.add_edge(u, v, weight=w)
         return g
 

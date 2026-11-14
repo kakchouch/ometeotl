@@ -28,17 +28,16 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, List, Optional, Tuple, Union
 
-from .base import ObjectId, JsonMap
+from .base import JsonMap, ObjectId
 from .perception import (
-    VALID_EPISTEMIC_STATUSES,
-    Perception,
     PerceivedMembership,
     PerceivedRelation,
     PerceivedSpace,
+    Perception,
     _validate_epistemic_status,
 )
-from .spaces import Space, SpaceObjectMembership
 from .space_relations import SpaceRelation
+from .spaces import Space, SpaceObjectMembership
 from .world import World
 
 # ---------------------------------------------------------------------------

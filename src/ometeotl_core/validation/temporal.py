@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+import math
+from datetime import datetime, timezone
 from typing import Any, Mapping
 
 from ometeotl_core.model.actions import Action
@@ -143,16 +144,34 @@ class TemporalValidator:
         return True
 
     def _normalize_temporal_value(self, value: Any) -> float | None:
+        """Return a comparable number for a timestamp, or raise ``ValueError``.
+
+        A naive ISO datetime is read as UTC. Reading it as local time would
+        make the verdict depend on the host timezone, and fails outright for
+        dates before 1970 on Windows.
+        """
         if value is None:
             return None
         if isinstance(value, (int, float)):
-            return float(value)
+            return self._comparable_number(value)
         if isinstance(value, str):
             try:
-                return datetime.fromisoformat(value).timestamp()
+                moment = datetime.fromisoformat(value)
             except ValueError:
-                try:
-                    return float(value)
-                except ValueError as exc:
-                    raise ValueError(f"Unsupported temporal value: {value!r}") from exc
+                return self._comparable_number(value)
+            if moment.tzinfo is None:
+                moment = moment.replace(tzinfo=timezone.utc)
+            return moment.timestamp()
         raise ValueError(f"Unsupported temporal value type: {type(value).__name__}")
+
+    @staticmethod
+    def _comparable_number(value: Any) -> float:
+        """Convert a numeric timestamp, rejecting what cannot be ordered."""
+        try:
+            number = float(value)
+        except (OverflowError, ValueError) as exc:
+            raise ValueError(f"Unsupported temporal value: {value!r}") from exc
+        if math.isnan(number):
+            # NaN compares false with everything and would pass any interval.
+            raise ValueError(f"Unsupported temporal value: {value!r}")
+        return number

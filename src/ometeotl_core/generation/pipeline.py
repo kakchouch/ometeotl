@@ -3,10 +3,15 @@
 This pipeline starts with deterministic context-to-object generation using explicit
 rules and optional validation. LLM-assisted steps can be layered on top of
 this pipeline later without changing the core API.
+
+Validation gates what reaches a world: a generated object is registered, and
+an update is written to its target, only once the requested validation has
+passed. A failed validation leaves the world exactly as it was.
 """
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
@@ -17,7 +22,7 @@ from ometeotl_core.validation.pipeline import ValidationPipeline
 
 from .builders import build_from_context
 from .context import GenerationContext
-from .llm_integration import LLMGenerationAdapter
+from .llm_integration import LLMGenerationAdapter, LLMRefinementResult
 from .rule_engine import GenerationRuleSet, combined_generation_rules
 
 VALID_GENERATION_OPERATIONS: frozenset[str] = frozenset(
@@ -66,7 +71,12 @@ class ContextualGenerationPipeline:
         *,
         world: World | None = None,
     ) -> GenerationResult:
-        """Generate one object from context using rules then builders."""
+        """Generate one object from context using rules then builders.
+
+        When validation is requested and fails, nothing is committed: a
+        created object is not registered and an update is not written to its
+        target. The result still carries the validation outcome.
+        """
         refined_context = self._rules.apply(context)
         operation = str(refined_context.operation or "create")
         if operation not in VALID_GENERATION_OPERATIONS:
@@ -82,57 +92,45 @@ class ContextualGenerationPipeline:
                 f"{registration_policy}. Expected one of {sorted(VALID_REGISTRATION_POLICIES)}"
             )
 
-        validation_result: ValidationResult | None = None
-        diagnostics: list[str] = []
-        repair_suggestions: list[str] = []
-
-        if operation == "create":
-            diagnostics.append("stage: instantiation (create)")
-            generated = build_from_context(refined_context)
-        else:
-            diagnostics.append(f"stage: instantiation ({operation})")
-            generated = self._apply_update_operation(
-                refined_context,
-                world=world,
-            )
-
+        diagnostics: list[str] = [f"stage: instantiation ({operation})"]
         uncertainty_zones = self._extract_uncertainty_zones(refined_context)
         if uncertainty_zones:
             diagnostics.append(
                 "Explicit uncertainty zones declared: " + ", ".join(uncertainty_zones)
             )
 
-        self._apply_registration_policy(
-            refined_context,
-            generated,
-            world=world,
-            diagnostics=diagnostics,
-        )
+        generated: Any
+        validation_result: ValidationResult | None
+        if operation == "create":
+            generated = build_from_context(refined_context)
+            validation_result = self._validate(generated, refined_context, diagnostics)
+        else:
+            generated, validation_result = self._validated_update(
+                refined_context,
+                world=world,
+                diagnostics=diagnostics,
+            )
 
-        should_validate = bool(refined_context.validate)
-        if should_validate:
-            diagnostics.append("stage: validation")
-            if self._validation_pipeline is None:
-                diagnostics.append(
-                    "Validation requested but no validation pipeline is configured"
-                )
-            else:
-                validation_result = self._validation_pipeline.validate(
-                    generated,
-                    mode=refined_context.validation_mode,
-                    stage_modes=refined_context.stage_modes,
-                    raise_on_error=False,
-                )
-                if not validation_result.valid:
-                    diagnostics.append(
-                        "Generated object failed validation; inspect validation summary and issues"
-                    )
-                    repair_suggestions = self._build_repair_suggestions(
-                        validation_result
-                    )
-                    diagnostics.extend(
-                        [f"Suggested repair: {item}" for item in repair_suggestions]
-                    )
+        repair_suggestions: list[str] = []
+        if validation_result is None or validation_result.valid:
+            self._apply_registration_policy(
+                refined_context,
+                generated,
+                world=world,
+                diagnostics=diagnostics,
+            )
+        else:
+            diagnostics.append(
+                "Generated object failed validation; inspect validation summary and issues"
+            )
+            diagnostics.append(
+                f"Nothing was committed for '{refined_context.id}': "
+                "validation must pass before a world is changed"
+            )
+            repair_suggestions = self._build_repair_suggestions(validation_result)
+            diagnostics.extend(
+                [f"Suggested repair: {item}" for item in repair_suggestions]
+            )
 
         return GenerationResult(
             generated=generated,
@@ -153,23 +151,12 @@ class ContextualGenerationPipeline:
         world: World | None = None,
     ) -> GenerationResult:
         """Run parsing + deterministic generation from an LLM text response."""
-        diagnostics: list[str] = ["stage: parsing"]
         refinement = llm_adapter.refine_context_from_response(
             context,
             raw_response,
             fallback_to_base=fallback_to_base,
         )
-        diagnostics.extend(refinement.diagnostics)
-
-        result = self.generate(refinement.refined_context, world=world)
-        return GenerationResult(
-            generated=result.generated,
-            applied_rule_names=result.applied_rule_names,
-            validation=result.validation,
-            diagnostics=diagnostics + list(result.diagnostics),
-            uncertainty_zones=list(result.uncertainty_zones),
-            repair_suggestions=list(result.repair_suggestions),
-        )
+        return self._generate_refined(refinement, ["stage: parsing"], world=world)
 
     def generate_hybrid(
         self,
@@ -181,23 +168,56 @@ class ContextualGenerationPipeline:
         world: World | None = None,
     ) -> GenerationResult:
         """Run LLM-assisted context refinement before deterministic generation."""
-        diagnostics: list[str] = ["stage: text_generation"]
         refinement = llm_adapter.refine_context(
             context,
             prompt_template=prompt_template,
             fallback_to_base=fallback_to_base,
         )
-        diagnostics.append("stage: parsing")
-        diagnostics.extend(refinement.diagnostics)
+        return self._generate_refined(
+            refinement,
+            ["stage: text_generation", "stage: parsing"],
+            world=world,
+        )
 
+    def _generate_refined(
+        self,
+        refinement: LLMRefinementResult,
+        stage_diagnostics: list[str],
+        *,
+        world: World | None,
+    ) -> GenerationResult:
+        """Generate from an LLM-refined context, prefixing the LLM diagnostics."""
         result = self.generate(refinement.refined_context, world=world)
-        return GenerationResult(
-            generated=result.generated,
-            applied_rule_names=result.applied_rule_names,
-            validation=result.validation,
-            diagnostics=diagnostics + list(result.diagnostics),
-            uncertainty_zones=list(result.uncertainty_zones),
-            repair_suggestions=list(result.repair_suggestions),
+        result.diagnostics = [
+            *stage_diagnostics,
+            *refinement.diagnostics,
+            *result.diagnostics,
+        ]
+        return result
+
+    def _validate(
+        self,
+        candidate: Any,
+        context: GenerationContext,
+        diagnostics: list[str],
+    ) -> ValidationResult | None:
+        """Validate *candidate* when the context asks for it.
+
+        Returns None when validation is not requested or not configured.
+        """
+        if not context.validate:
+            return None
+        diagnostics.append("stage: validation")
+        if self._validation_pipeline is None:
+            diagnostics.append(
+                "Validation requested but no validation pipeline is configured"
+            )
+            return None
+        return self._validation_pipeline.validate(
+            candidate,
+            mode=context.validation_mode,
+            stage_modes=context.stage_modes,
+            raise_on_error=False,
         )
 
     def _extract_uncertainty_zones(
@@ -280,28 +300,36 @@ class ContextualGenerationPipeline:
             f"Registered generated {kind} '{generated.id}' in world '{world.id}'"
         )
 
-    def _apply_update_operation(
+    def _validated_update(
         self,
         context: GenerationContext,
         *,
         world: World | None,
-    ) -> ModelObject:
+        diagnostics: list[str],
+    ) -> tuple[ModelObject, ValidationResult | None]:
+        """Apply an update operation to its target, behind validation.
+
+        With validation requested and configured, the update is first applied
+        to a detached copy of the target; the real target is only written when
+        that copy validates. Otherwise the update is applied directly.
+        """
         if world is None:
             raise ValueError(
                 f"Operation '{context.operation}' requires a world context"
             )
 
         target = self._resolve_update_target(context, world)
-        operation = str(context.operation)
+        if not context.validate or self._validation_pipeline is None:
+            validation_result = self._validate(target, context, diagnostics)
+            self._apply_update(target, context)
+            return target, validation_result
 
-        if operation == "partial_update":
-            self._apply_partial_update(target, context)
-            return target
-        if operation == "corrective_update":
-            self._apply_corrective_update(target, context)
-            return target
-
-        raise ValueError(f"Unsupported update operation: {operation}")
+        candidate = copy.deepcopy(target)
+        self._apply_update(candidate, context)
+        validation_result = self._validate(candidate, context, diagnostics)
+        if validation_result is None or validation_result.valid:
+            self._apply_update(target, context)
+        return target, validation_result
 
     def _resolve_update_target(
         self,
@@ -333,11 +361,17 @@ class ContextualGenerationPipeline:
 
         return target
 
-    def _apply_partial_update(
+    def _apply_update(
         self,
         target: ModelObject,
         context: GenerationContext,
     ) -> None:
+        """Write a partial or corrective update onto *target*.
+
+        Both operations merge attributes, state, context and provenance the
+        same way. They differ on relations only: a partial update adds the
+        given targets, a corrective update replaces each named relation.
+        """
         for key, value in context.merged_attributes().items():
             target.set_attribute(key, value)
 
@@ -349,29 +383,11 @@ class ContextualGenerationPipeline:
         for key, value in dict(context.provenance).items():
             target.set_provenance(key, value)
 
+        replace_relations = str(context.operation) == "corrective_update"
         for rel_name, rel_values in context.normalized_relations().items():
-            for rel_value in rel_values:
-                target.add_relation(rel_name, rel_value)
-
-    def _apply_corrective_update(
-        self,
-        target: ModelObject,
-        context: GenerationContext,
-    ) -> None:
-        for key, value in context.merged_attributes().items():
-            target.set_attribute(key, value)
-
-        for key, value in dict(context.state).items():
-            target.set_state(key, value)
-
-        self._merge_target_context(target, dict(context.context))
-
-        for key, value in dict(context.provenance).items():
-            target.set_provenance(key, value)
-
-        for rel_name, rel_values in context.normalized_relations().items():
-            for existing_target in list(target.relations.get(rel_name, [])):
-                target.remove_relation(rel_name, existing_target)
+            if replace_relations:
+                for existing_target in list(target.relations.get(rel_name, [])):
+                    target.remove_relation(rel_name, existing_target)
             for rel_value in rel_values:
                 target.add_relation(rel_name, rel_value)
 

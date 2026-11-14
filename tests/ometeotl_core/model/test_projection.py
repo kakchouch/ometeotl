@@ -10,9 +10,11 @@ from ometeotl_core.model.actions import (
 from ometeotl_core.model.perception import (
     PerceivedComponentLink,
     PerceivedMembership,
+    PerceivedSpace,
     Perception,
 )
 from ometeotl_core.model.projection import (
+    VALID_PROJECTED_PERCEPTION_CHANGE_TYPES,
     ActionProjection,
     DefaultProjectionTool,
     ProjectedPerceptionChange,
@@ -294,7 +296,6 @@ def test_projected_component_link_has_projected_epistemic_status():
     )
 
     perception = Perception(id="perc-1", actor_id="actor-1", source_id="world-1")
-    action = _build_projection_action()
 
     # Add a component link with initial status
     perception.perceived_component_links.append(
@@ -344,3 +345,277 @@ def test_projected_perception_state_round_trip_with_component_links():
     assert len(restored.perception.perceived_component_links) == 1
     assert restored.perception.perceived_component_links[0].composite_id == "a-1"
     assert restored.perception.perceived_component_links[0].component_id == "a-2"
+
+
+# ---------------------------------------------------------------------------
+# Resource effects: every branch of the successor-perception projection
+# ---------------------------------------------------------------------------
+
+
+def _effects_perception() -> Perception:
+    """Two perceived spaces; one item resource perceived in ``s1``."""
+    perception = Perception(id="p-effects", actor_id="actor-1", source_id="world-1")
+    for space_id in ("s1", "s2"):
+        perception.perceived_spaces[space_id] = PerceivedSpace(space=Space(id=space_id))
+    perception.perceived_memberships.append(
+        PerceivedMembership(
+            membership=SpaceObjectMembership(object_id="r-item", space_id="s1")
+        )
+    )
+    return perception
+
+
+def _effects_action(*effects: ResourceEffect) -> Action:
+    return Action(
+        id="act",
+        actor_id="actor-1",
+        world_id="world-1",
+        space_id="s1",
+        resource_effects=list(effects),
+    )
+
+
+def _item_resource() -> Resource:
+    resource = Resource(id="r-item")
+    resource.resource_mode = "unit"
+    return resource
+
+
+def _project_effects(action: Action, perception: Perception, *resources: Resource):
+    projection = DefaultProjectionTool().project_action(
+        action, perception, resources=list(resources)
+    )
+    assert projection.projected_state is not None
+    return projection.projected_state
+
+
+def _item_locations(perception: Perception) -> list[tuple[str, str]]:
+    return sorted(
+        (pm.membership.space_id, pm.epistemic_status)
+        for pm in perception.perceived_memberships
+        if pm.membership.object_id == "r-item"
+    )
+
+
+def test_projection_consume_removes_a_perceived_item():
+    """Consuming a non-stock resource removes its perceived membership."""
+    action = _effects_action(
+        ResourceEffect(resource_id="r-item", effect_type="consume", source_id="s1")
+    )
+
+    state = _project_effects(action, _effects_perception(), _item_resource())
+    (change,) = state.changes
+
+    assert _item_locations(state.perception) == []
+    assert change.change_type == "resource_consume"
+    assert change.subject_id == "r-item"
+    assert change.space_id == "s1"
+    assert change.applied is True
+    assert change.metadata == {"quantity": 1.0, "removed_membership_count": 1}
+
+
+def test_projection_consume_of_an_unperceived_item_is_not_applied():
+    """Nothing to remove: the change is recorded as not applied."""
+    action = _effects_action(
+        ResourceEffect(resource_id="r-item", effect_type="consume", source_id="s2")
+    )
+
+    state = _project_effects(action, _effects_perception(), _item_resource())
+    (change,) = state.changes
+
+    assert _item_locations(state.perception) == [("s1", "projected")]
+    assert change.space_id == "s2"
+    assert change.applied is False
+    assert change.metadata == {"quantity": 1.0, "removed_membership_count": 0}
+
+
+def test_projection_consume_and_produce_of_a_stock_accumulate_deltas():
+    """Stock resources are projected as signed deltas, not memberships."""
+    action = _effects_action(
+        ResourceEffect(resource_id="r-stock", effect_type="consume", quantity=2.0),
+        ResourceEffect(resource_id="r-stock", effect_type="produce", quantity=0.5),
+    )
+
+    state = _project_effects(action, _effects_perception(), Resource(id="r-stock"))
+    consume, produce = state.changes
+
+    assert state.perception.context["projected_stock_deltas"] == {"r-stock": -1.5}
+    assert consume.change_type == "resource_consume"
+    assert consume.applied is True
+    assert consume.space_id == "s1"
+    assert consume.metadata == {"quantity": 2.0, "method": "stock_delta"}
+    assert produce.change_type == "resource_produce"
+    assert produce.applied is True
+    assert produce.metadata == {"quantity": 0.5, "method": "stock_delta"}
+
+
+def test_projection_produce_adds_a_projected_item_once():
+    """Producing a non-stock resource adds one projected membership."""
+    action = _effects_action(
+        ResourceEffect(resource_id="r-item", effect_type="produce", target_id="s2"),
+        ResourceEffect(resource_id="r-item", effect_type="produce", target_id="s2"),
+    )
+
+    state = _project_effects(action, _effects_perception(), _item_resource())
+    first, second = state.changes
+
+    assert _item_locations(state.perception) == [
+        ("s1", "projected"),
+        ("s2", "projected"),
+    ]
+    assert first.change_type == "resource_produce"
+    assert first.space_id == "s2"
+    assert first.applied is True
+    assert first.metadata == {"quantity": 1.0}
+    assert second.applied is False
+
+
+def test_projection_transfer_moves_a_perceived_item():
+    """Transferring a non-stock resource moves its perceived membership."""
+    action = _effects_action(
+        ResourceEffect(
+            resource_id="r-item",
+            effect_type="transfer",
+            source_id="s1",
+            target_id="s2",
+            quantity=3.0,
+        )
+    )
+
+    state = _project_effects(action, _effects_perception(), _item_resource())
+    (change,) = state.changes
+
+    assert _item_locations(state.perception) == [("s2", "projected")]
+    assert change.change_type == "resource_transfer"
+    assert change.space_id == "s2"
+    assert change.applied is True
+    assert change.metadata == {
+        "quantity": 3.0,
+        "source_space_id": "s1",
+        "target_space_id": "s2",
+        "removed_membership_count": 1,
+    }
+
+
+def test_projection_transfer_of_an_unperceived_item_is_not_applied():
+    """Without a perceived source membership nothing moves."""
+    action = _effects_action(
+        ResourceEffect(
+            resource_id="r-item",
+            effect_type="transfer",
+            source_id="s2",
+            target_id="s1",
+        )
+    )
+
+    state = _project_effects(action, _effects_perception(), _item_resource())
+    (change,) = state.changes
+
+    assert _item_locations(state.perception) == [("s1", "projected")]
+    assert change.applied is False
+    assert change.metadata["removed_membership_count"] == 0
+
+
+def test_projection_transfer_of_a_stock_between_known_spaces_is_neutral():
+    """A stock moved between two perceived spaces nets to a zero delta."""
+    action = _effects_action(
+        ResourceEffect(
+            resource_id="r-stock",
+            effect_type="transfer",
+            source_id="s1",
+            target_id="s2",
+            quantity=4.0,
+        )
+    )
+
+    state = _project_effects(action, _effects_perception(), Resource(id="r-stock"))
+    (change,) = state.changes
+
+    assert state.perception.context["projected_stock_deltas"] == {"r-stock": 0.0}
+    assert change.change_type == "resource_transfer"
+    assert change.applied is True
+    assert change.space_id == "s2"
+    assert change.metadata == {
+        "quantity": 4.0,
+        "method": "stock_delta",
+        "source_space_id": "s1",
+        "target_space_id": "s2",
+    }
+
+
+def test_projection_ignores_unknown_effect_types():
+    """An effect type the projection does not know records no change."""
+    action = _effects_action(
+        ResourceEffect(resource_id="r-item", effect_type="observe", source_id="s1")
+    )
+
+    state = _project_effects(action, _effects_perception(), _item_resource())
+
+    assert state.changes == []
+    assert _item_locations(state.perception) == [("s1", "projected")]
+
+
+def test_projection_change_ids_are_unique_within_one_action():
+    """Several effects of one type on one resource get distinct change ids."""
+    action = _effects_action(
+        ResourceEffect(resource_id="r-item", effect_type="produce", target_id="s1"),
+        ResourceEffect(resource_id="r-item", effect_type="produce", target_id="s2"),
+        ResourceEffect(
+            resource_id="r-item",
+            effect_type="transfer",
+            source_id="s1",
+            target_id="s2",
+        ),
+        ResourceEffect(resource_id="r-item", effect_type="consume", source_id="s2"),
+    )
+
+    state = _project_effects(action, _effects_perception(), _item_resource())
+    change_ids = [change.change_id for change in state.changes]
+
+    assert change_ids == [
+        "act:resource_effect:0:r-item:produce",
+        "act:resource_effect:1:r-item:produce",
+        "act:resource_effect:2:r-item:transfer",
+        "act:resource_effect:3:r-item:consume",
+    ]
+    assert len(set(change_ids)) == len(change_ids)
+
+
+def test_projection_change_ids_survive_serialization_round_trip():
+    """Unique ids keep every change distinguishable after to_dict/from_dict."""
+    action = _effects_action(
+        ResourceEffect(resource_id="r-stock", effect_type="produce", quantity=1.0),
+        ResourceEffect(resource_id="r-stock", effect_type="produce", quantity=2.0),
+    )
+
+    state = _project_effects(action, _effects_perception(), Resource(id="r-stock"))
+    restored = ProjectedPerceptionState.from_dict(state.to_dict())
+
+    assert [change.metadata["quantity"] for change in restored.changes] == [1.0, 2.0]
+    assert restored.to_dict() == state.to_dict()
+
+
+def test_every_projected_change_type_is_declared_valid():
+    """The declared set of change types covers what the projection emits."""
+    action = Action(
+        id="act-all",
+        actor_id="actor-1",
+        world_id="world-1",
+        space_id="s1",
+        state_changes={"context_updates": {"k": 1}},
+        resource_effects=[
+            ResourceEffect(resource_id="r-item", effect_type=effect_type)
+            for effect_type in ("consume", "produce", "transfer")
+        ],
+    )
+
+    state = _project_effects(action, _effects_perception(), _item_resource())
+    emitted = {change.change_type for change in state.changes}
+
+    assert emitted == {
+        "state_changes",
+        "resource_consume",
+        "resource_produce",
+        "resource_transfer",
+    }
+    assert emitted <= VALID_PROJECTED_PERCEPTION_CHANGE_TYPES

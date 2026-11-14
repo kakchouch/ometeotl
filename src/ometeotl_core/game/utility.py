@@ -54,6 +54,19 @@ def _extract_comparison_vector(
     return [float(frame.scalar_value)]
 
 
+def preference_sort_key(
+    comparison_values: Sequence[float],
+    strategy_id: ObjectId,
+) -> tuple[tuple[float, ...], ObjectId]:
+    """Sort key ordering strategies from most to least preferred.
+
+    Higher comparison values come first; equal values are broken by ascending
+    strategy id. Every ranking of the game layer uses this single key, so two
+    tools can never disagree on which of two tied strategies is "best".
+    """
+    return tuple(-float(value) for value in comparison_values), strategy_id
+
+
 def _normalize_weights(weights: Sequence[float]) -> list[float]:
     if not weights:
         raise ValueError("At least one weight is required")
@@ -90,7 +103,9 @@ def _all_branch_weight_map(node: StrategyNode) -> dict[str, float]:
         return {}
 
     if all(b.probability is not None for b in branches):
-        raw: dict[str, float] = {b.branch_id: float(b.probability or 0.0) for b in branches}
+        raw: dict[str, float] = {
+            b.branch_id: float(b.probability or 0.0) for b in branches
+        }
     else:
         raw = {b.branch_id: 1.0 for b in branches}
 
@@ -331,20 +346,14 @@ class StrategyRanker:
             )
 
         first_frame = frames[0]
+        terminal_probabilities = _canonical_json_map(
+            dict(zip(terminal_branch_ids, normalized_probabilities, strict=True))
+        )
         aggregated_metadata: JsonMap = {
             "strategy_id": strategy.id,
             "aggregation_mode": "probability_weighted_terminal_mean",
             "evaluated_terminal_branch_ids": list(terminal_branch_ids),
-            "terminal_probabilities": _canonical_json_map(
-                {
-                    bid: probability
-                    for bid, probability in zip(
-                        terminal_branch_ids,
-                        normalized_probabilities,
-                        strict=False,
-                    )
-                }
-            ),
+            "terminal_probabilities": dict(terminal_probabilities),
         }
 
         comparison_values = _aggregate_comparison_vectors(
@@ -395,16 +404,7 @@ class StrategyRanker:
             utility_frame=aggregated_frame,
             rank_key=tuple(float(value) for value in comparison_values),
             terminal_branch_ids=list(terminal_branch_ids),
-            terminal_probabilities=_canonical_json_map(
-                {
-                    bid: probability
-                    for bid, probability in zip(
-                        terminal_branch_ids,
-                        normalized_probabilities,
-                        strict=False,
-                    )
-                }
-            ),
+            terminal_probabilities=terminal_probabilities,
         )
 
     def rank_strategies(
@@ -414,12 +414,16 @@ class StrategyRanker:
         actor: Actor,
         context: Optional[JsonMap] = None,
     ) -> list[RankedStrategy]:
+        """Return strategies from most to least preferred.
+
+        Ties are broken by ascending strategy id, the convention shared with
+        ``BestResponseCalculator`` (see ``preference_sort_key``).
+        """
         ranked = [
             self.evaluate_strategy(strategy, actor=actor, context=context)
             for strategy in strategies
         ]
         return sorted(
             ranked,
-            key=lambda item: (item.rank_key, item.strategy.id),
-            reverse=True,
+            key=lambda item: preference_sort_key(item.rank_key, item.strategy.id),
         )

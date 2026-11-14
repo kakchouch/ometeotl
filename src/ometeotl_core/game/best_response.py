@@ -15,6 +15,7 @@ from ometeotl_core.model.strategies import Strategy
 from ometeotl_core.model.utility import UtilityFrame
 
 from .normal_form import NormalFormGame, StrategyProfile
+from .utility import _extract_comparison_vector, preference_sort_key
 
 
 @dataclass
@@ -107,18 +108,13 @@ class BestResponseCalculator:
                 f"No payoff vectors found for actor '{actor_id}' with the given opponent profile"
             )
 
-        def _numeric_key(frame: UtilityFrame) -> tuple[float, ...]:
-            comparison = frame.metadata.get("comparison_values")
-            if isinstance(comparison, list):
-                return tuple(float(v) for v in comparison)
-            if frame.is_multi_criteria:
-                return tuple(float(v) for v in frame.value)  # type: ignore[arg-type]
-            return (float(frame.scalar_value),)
-
-        # Sort descending by utility, break ties ascending by strategy id.
+        # Most preferred first; ties broken by ascending strategy id. Same key
+        # as StrategyRanker.rank_strategies, so both always agree.
         responses_sorted = sorted(
             responses,
-            key=lambda item: (tuple(-v for v in _numeric_key(item[1])), item[0].id),
+            key=lambda item: preference_sort_key(
+                _extract_comparison_vector(item[1]), item[0].id
+            ),
         )
 
         best_strategy, best_utility = responses_sorted[0]

@@ -1,5 +1,6 @@
 """Validation layer public API."""
 
+from .admissibility import AdmissibilityValidator
 from .base import (
     SEVERITY_ERROR,
     SEVERITY_INFO,
@@ -12,6 +13,18 @@ from .base import (
     Validator,
     issue_from_mapping,
 )
+from .completeness import (
+    LEVEL_FULL,
+    LEVEL_MINIMAL,
+    LEVEL_RECOMMENDED,
+    CompletenessValidator,
+)
+from .diagnostic import (
+    DiagnosticBuilder,
+    DiagnosticEntry,
+    DiagnosticReport,
+)
+from .epistemic import EpistemicValidator
 from .pipeline import (
     MODE_LENIENT,
     MODE_STRICT,
@@ -26,23 +39,17 @@ from .policy import (
     VALID_POLICY_PROFILES,
     build_stage_modes,
 )
-from .syntactic import SyntacticValidator
-from .structural import StructuralValidator
-from .temporal import TemporalValidator
 from .spatial import SpatialValidator
-from .admissibility import AdmissibilityValidator
-from .epistemic import EpistemicValidator
-from .completeness import (
-    LEVEL_FULL,
-    LEVEL_MINIMAL,
-    LEVEL_RECOMMENDED,
-    CompletenessValidator,
+from .structural import StructuralValidator
+from .syntactic import (
+    MAX_ALIAS_EXPANSION_NODES,
+    MAX_PAYLOAD_DEPTH,
+    SUPPORTED_PAYLOAD_FORMATS,
+    SyntacticValidator,
+    check_payload_shape,
+    parse_serialized_payload,
 )
-from .diagnostic import (
-    DiagnosticBuilder,
-    DiagnosticEntry,
-    DiagnosticReport,
-)
+from .temporal import TemporalValidator
 
 __all__ = [
     "SEVERITY_ERROR",
@@ -66,6 +73,11 @@ __all__ = [
     "VALID_POLICY_PROFILES",
     "build_stage_modes",
     "SyntacticValidator",
+    "check_payload_shape",
+    "parse_serialized_payload",
+    "MAX_PAYLOAD_DEPTH",
+    "MAX_ALIAS_EXPANSION_NODES",
+    "SUPPORTED_PAYLOAD_FORMATS",
     "StructuralValidator",
     "TemporalValidator",
     "SpatialValidator",

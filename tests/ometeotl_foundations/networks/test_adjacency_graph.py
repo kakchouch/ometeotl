@@ -185,3 +185,144 @@ class TestDirectedGraph:
         assert restored.is_directed
         assert restored.has_edge("A", "B")
         assert restored.has_edge("B", "A")
+
+
+class TestStorageAndSerialisation:
+    """Symmetric undirected storage and lossless round trips."""
+
+    def test_isolated_node_without_metadata_survives_round_trip(self):
+        g = AdjacencyGraph()
+        g.add_node("lonely")
+        g.add_edge("A", "B")
+
+        restored = AdjacencyGraph.from_dict(g.to_dict())
+
+        assert restored.nodes() == ["A", "B", "lonely"]
+        assert restored.has_node("lonely")
+        assert restored.degree("lonely") == 0
+
+    def test_to_dict_lists_every_node_in_sorted_order(self):
+        g = AdjacencyGraph()
+        g.add_node("zeta", metadata={"k": 1})
+        g.add_edge("beta", "alpha", weight=2.0)
+
+        payload = g.to_dict()
+
+        assert list(payload["nodes"]) == ["alpha", "beta", "zeta"]
+        assert payload["nodes"] == {"alpha": {}, "beta": {}, "zeta": {"k": 1}}
+        assert payload["edges"] == [["alpha", "beta", 2.0]]
+
+    def test_from_dict_reads_payloads_without_node_entries(self):
+        legacy = {
+            "type": "adjacency_graph",
+            "directed": False,
+            "nodes": {"A": {"color": "red"}},
+            "edges": [["A", "B", 1.5]],
+        }
+
+        g = AdjacencyGraph.from_dict(legacy)
+
+        assert g.nodes() == ["A", "B"]
+        assert g.get_node_metadata("A") == {"color": "red"}
+        assert g.get_edge_weight("B", "A") == 1.5
+
+    def test_undirected_queries_are_symmetric(self):
+        g = AdjacencyGraph()
+        g.add_edge("B", "A", weight=3.0)
+        g.add_edge("A", "C")
+
+        assert g.neighbors("A") == ["B", "C"]
+        assert g.neighbors("B") == ["A"]
+        assert g.degree("A") == 2
+        assert g.has_edge("A", "B") and g.has_edge("B", "A")
+        assert g.get_edge_weight("A", "B") == g.get_edge_weight("B", "A") == 3.0
+        assert g.edges() == [("A", "B"), ("A", "C")]
+        assert g.edge_count == 2
+
+    def test_undirected_edge_weight_update_is_seen_from_both_endpoints(self):
+        g = AdjacencyGraph()
+        g.add_edge("A", "B", weight=1.0)
+        g.add_edge("B", "A", weight=9.0)
+
+        assert g.edge_count == 1
+        assert g.get_edge_weight("A", "B") == 9.0
+        assert g.to_dict()["edges"] == [["A", "B", 9.0]]
+
+    def test_undirected_remove_edge_and_node_clean_both_endpoints(self):
+        g = AdjacencyGraph()
+        g.add_edge("A", "B")
+        g.add_edge("B", "C")
+        g.add_edge("A", "C")
+
+        g.remove_edge("B", "A")
+        assert g.neighbors("A") == ["C"]
+        assert g.neighbors("B") == ["C"]
+
+        g.remove_node("C")
+        assert g.nodes() == ["A", "B"]
+        assert g.neighbors("A") == []
+        assert g.neighbors("B") == []
+        assert g.edge_count == 0
+
+    def test_undirected_self_loop_is_counted_once(self):
+        g = AdjacencyGraph()
+        g.add_edge("A", "A")
+
+        assert g.edge_count == 1
+        assert g.edges() == [("A", "A")]
+        assert g.neighbors("A") == ["A"]
+        g.remove_node("A")
+        assert g.nodes() == []
+
+    def test_directed_graph_keeps_out_neighbour_semantics(self):
+        g = AdjacencyGraph.create(directed=True)
+        g.add_edge("A", "B")
+        g.add_edge("C", "A")
+
+        assert g.neighbors("A") == ["B"]
+        assert g.degree("A") == 1
+        assert g.has_edge("A", "B") and not g.has_edge("B", "A")
+        g.remove_node("A")
+        assert g.edges() == []
+        assert g.nodes() == ["B", "C"]
+
+    def test_neighbor_queries_do_not_scan_the_whole_graph(self):
+        """Neighbour lookup reads one adjacency entry, whatever the graph size."""
+        g = AdjacencyGraph()
+        for index in range(200):
+            g.add_edge(f"n{index:03d}", f"n{index + 1:03d}")
+
+        class CountingDict(dict):
+            reads = 0
+
+            def items(self):
+                type(self).reads += 1
+                return super().items()
+
+            def values(self):
+                type(self).reads += 1
+                return super().values()
+
+        g._adj = CountingDict(g._adj)
+
+        assert g.neighbors("n100") == ["n099", "n101"]
+        assert g.degree("n100") == 2
+        assert CountingDict.reads == 0
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            5,
+            "text",
+            {"type": "adjacency_graph", "nodes": [1]},
+            {"type": "adjacency_graph", "edges": "abc"},
+        ],
+    )
+    def test_from_dict_rejects_wrong_container_types(self, payload):
+        with pytest.raises(TypeError):
+            AdjacencyGraph.from_dict(payload)
+
+    @pytest.mark.parametrize("edge", [["A"], ["A", "B"], 5, {"a": 1}])
+    def test_from_dict_rejects_malformed_edges(self, edge):
+        with pytest.raises(ValueError, match="each edge must be"):
+            AdjacencyGraph.from_dict({"type": "adjacency_graph", "edges": [edge]})

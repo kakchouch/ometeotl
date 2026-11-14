@@ -56,7 +56,12 @@ class Geometry(Protocol):
         ...
 
     def intersects(self, other: "Geometry") -> bool:
-        """Return True if this geometry shares any interior with *other*."""
+        """Return True if the geometries have at least one point in common.
+
+        DE-9IM semantics: boundary contact counts, so two geometries that
+        merely touch do intersect. Use :meth:`touches` to tell boundary
+        contact from interior overlap.
+        """
         ...
 
     def touches(self, other: "Geometry") -> bool:

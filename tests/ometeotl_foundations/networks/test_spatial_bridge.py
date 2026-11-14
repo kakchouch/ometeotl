@@ -100,7 +100,6 @@ class TestBuildProximityNetwork:
             max_distance=2.0,
             weight_fn=lambda d: d * 2,
         )
-        from ometeotl_core.model.space_relations import SpaceRelation
 
         rels = net.relations.relations_from("A", "adjacent_to")
         assert len(rels) == 1

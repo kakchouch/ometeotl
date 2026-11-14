@@ -128,7 +128,9 @@ def test_strategy_serialization_is_deterministic():
     assert payload["goal_id"] is None
     assert payload["nodes"][0]["source_perception_id"] == "perception-chain-root"
     assert (
-        payload["nodes"][0]["outcome_branches"][0]["projected_state"]["perception"]["id"]
+        payload["nodes"][0]["outcome_branches"][0]["projected_state"]["perception"][
+            "id"
+        ]
         == "projection-perception-chain-root-action-1"
     )
     assert [
@@ -626,10 +628,7 @@ def test_strategy_outcome_branch_carries_projected_state():
 
     restored = StrategyOutcomeBranch.from_dict(payload)
     assert restored.projected_state is not None
-    assert (
-        restored.projected_state.perception.id
-        == projected_state.perception.id
-    )
+    assert restored.projected_state.perception.id == projected_state.perception.id
 
 
 def test_strategy_outcome_branch_without_projected_state_serializes_null():
@@ -818,3 +817,91 @@ def test_build_linear_strategy_success_branch_carries_projected_state():
     assert terminal_branch.child_node_id is None
     assert terminal_branch.projected_state is not None
     assert terminal_branch.projected_state.generating_action_id == "action-step-2"
+
+
+# ---------------------------------------------------------------------------
+# Tree integrity: cycles
+# ---------------------------------------------------------------------------
+
+
+def _cycle_strategy(*edges: tuple[str, str]) -> Strategy:
+    """Build a strategy whose branches follow *edges* (parent, child)."""
+    node_ids = sorted({node_id for edge in edges for node_id in edge})
+    children: dict[str, list[tuple[int, str]]] = {node_id: [] for node_id in node_ids}
+    for index, (parent, child) in enumerate(edges):
+        children[parent].append((index, child))
+    nodes = [
+        StrategyNode(
+            node_id=node_id,
+            action_id="action-1",
+            outcome_branches=[
+                StrategyOutcomeBranch(
+                    branch_id=f"{node_id}->{child}:{index}",
+                    child_node_id=child,
+                )
+                for index, child in children[node_id]
+            ],
+        )
+        for node_id in node_ids
+    ]
+    return Strategy(
+        id="strategy-cycle",
+        actor_id="actor-1",
+        root_node_id=node_ids[0],
+        nodes=nodes,
+    )
+
+
+@pytest.mark.parametrize(
+    "edges",
+    [
+        [("n1", "n1")],
+        [("n1", "n2"), ("n2", "n1")],
+        [("n1", "n2"), ("n2", "n3"), ("n3", "n2")],
+        [("n1", "n2"), ("x1", "x2"), ("x2", "x1")],
+    ],
+    ids=["self-loop", "two-cycle", "cycle-below-root", "cycle-off-root"],
+)
+def test_strategy_validate_tree_rejects_cycles(edges):
+    """A branch must never lead back to a node already on its path."""
+    with pytest.raises(ValueError, match="form a cycle"):
+        _cycle_strategy(*edges).validate_tree()
+
+
+def test_strategy_validate_tree_accepts_branches_sharing_a_child():
+    """Two branches reaching the same child form a diamond, not a cycle."""
+    strategy = _cycle_strategy(
+        ("n1", "n2"), ("n1", "n3"), ("n2", "n4"), ("n3", "n4"), ("n1", "n4")
+    )
+
+    strategy.validate_tree()
+
+
+def test_strategy_validate_tree_handles_very_long_chains():
+    """Validation is iterative: a chain far longer than the stack is fine."""
+    length = 5_000
+    edges = [(f"n{index:05d}", f"n{index + 1:05d}") for index in range(length)]
+
+    _cycle_strategy(*edges).validate_tree()
+    with pytest.raises(ValueError, match="form a cycle"):
+        _cycle_strategy(*edges, (f"n{length:05d}", "n00000")).validate_tree()
+
+
+def test_strategy_validate_tree_treats_empty_child_id_as_terminal():
+    """An empty child id means 'no child'; it must not raise KeyError."""
+    strategy = Strategy(
+        id="strategy-empty-child",
+        actor_id="actor-1",
+        root_node_id="n1",
+        nodes=[
+            StrategyNode(
+                node_id="n1",
+                action_id="action-1",
+                outcome_branches=[
+                    StrategyOutcomeBranch(branch_id="b1", child_node_id="")
+                ],
+            )
+        ],
+    )
+
+    strategy.validate_tree()

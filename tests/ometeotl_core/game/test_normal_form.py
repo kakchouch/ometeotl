@@ -6,7 +6,6 @@ from ometeotl_core.game.game_state import GameState, PlayerProfile
 from ometeotl_core.game.normal_form import (
     IndependentPayoffFunction,
     NormalFormGame,
-    PayoffVector,
 )
 from ometeotl_core.game.utility import WeightedSumUtility
 from ometeotl_core.model.actions import Action
@@ -178,6 +177,11 @@ class TestNormalFormGame:
         gs = _make_two_player_game_state()
         game = NormalFormGame.from_game_state(gs, IndependentPayoffFunction())
 
+        with pytest.raises(ValueError, match="id cannot be empty"):
+            NormalFormGame(
+                id="", players=game.players, payoff_vectors=game.payoff_vectors
+            )
+
     def test_rejects_duplicate_player_ids(self):
         gs = _make_two_player_game_state()
         game = NormalFormGame.from_game_state(gs, IndependentPayoffFunction())
@@ -186,9 +190,4 @@ class TestNormalFormGame:
         with pytest.raises(ValueError, match="distinct actor ids"):
             NormalFormGame(
                 id="game-dup", players=dup_players, payoff_vectors=game.payoff_vectors
-            )
-
-        with pytest.raises(ValueError, match="id cannot be empty"):
-            NormalFormGame(
-                id="", players=game.players, payoff_vectors=game.payoff_vectors
             )

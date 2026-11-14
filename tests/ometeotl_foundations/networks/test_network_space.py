@@ -1,5 +1,7 @@
 """Tests for NetworkSpace[G] (generic frozen wrapper)."""
 
+from dataclasses import FrozenInstanceError
+
 import pytest
 
 from ometeotl_core.model.spaces import Space
@@ -47,7 +49,7 @@ class TestNetworkSpaceConstruction:
 class TestNetworkSpaceFrozen:
     def test_frozen(self):
         ns = NetworkSpace(space=_space(), graph=AdjacencyGraph())
-        with pytest.raises(Exception):
+        with pytest.raises(FrozenInstanceError):
             ns.graph_spec = DIRECTED_SIMPLE  # type: ignore[misc]
 
 

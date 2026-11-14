@@ -7,19 +7,20 @@ to mutate ``World`` directly when authority mode is enabled.
 
 from __future__ import annotations
 
+import secrets
+import threading
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-import threading
 from typing import Any, Callable, Mapping, Optional, Sequence
-from uuid import uuid4
 
 from ometeotl_core.model.base import (
     JsonMap,
     ModelObject,
     ObjectId,
-    _require_non_empty,
+    _canonical_json_map,
     _dict_from_data,
+    _require_non_empty,
     _str_from_data,
 )
 from ometeotl_core.model.registry import reconstruct_model_object
@@ -27,9 +28,9 @@ from ometeotl_core.model.space_relations import SpaceRelation
 from ometeotl_core.model.spaces import Space
 from ometeotl_core.model.world import World
 from ometeotl_core.validation import (
-    PROFILE_OBSERVE_ONLY,
     LEVEL_RECOMMENDED,
     MODE_WARN_ONLY,
+    PROFILE_OBSERVE_ONLY,
     AdmissibilityValidator,
     CompletenessValidator,
     EpistemicValidator,
@@ -42,10 +43,22 @@ from ometeotl_core.validation import (
     ValidationPipeline,
     ValidationResult,
     build_stage_modes,
+    check_payload_shape,
 )
 
 ObjectFactory = Callable[[Mapping[str, Any]], ModelObject]
 CommandHandler = Callable[["CommandEnvelope", World, str], JsonMap]
+
+# What a malformed command payload can raise while it is validated or turned
+# into model objects. A command is third-party data: every one of these means
+# "reject the command", never "crash the authority".
+_MALFORMED_PAYLOAD_ERRORS = (
+    AttributeError,
+    LookupError,
+    RecursionError,
+    TypeError,
+    ValueError,
+)
 
 
 def _utc_now_iso() -> str:
@@ -69,7 +82,7 @@ class CommandEnvelope:
             "command_id": self.command_id,
             "actor_id": self.actor_id,
             "command_type": self.command_type,
-            "payload": dict(sorted(self.payload.items())),
+            "payload": _canonical_json_map(self.payload),
             "sequence": self.sequence,
             "issued_at": self.issued_at,
         }
@@ -184,7 +197,7 @@ class AuthorityCommandHandler:
             )
 
         self.world = world
-        self._authority_token = uuid4().hex
+        self._authority_token = secrets.token_hex(32)
         self._command_handlers: dict[str, CommandHandler] = {
             "add_space": self._handle_add_space,
             "add_space_relation": self._handle_add_space_relation,
@@ -261,7 +274,7 @@ class AuthorityCommandHandler:
         with self._lock:
             if self._closed:
                 return
-            self.world.disable_authority_mode()
+            self.world.disable_authority_mode(self._authority_token)
             self._closed = True
 
     def submit(self, command: CommandEnvelope) -> CommandResult:
@@ -295,9 +308,17 @@ class AuthorityCommandHandler:
                     "Sequence tracker capacity reached for new actor",
                 )
 
-            validation_payload = self._validation_payload_for_command(command)
-            validation_result = self._run_soft_validation(command, validation_payload)
-            validation_export = self._serialize_validation_result(validation_result)
+            # Nothing below may raise on a hostile payload: an exception here
+            # would take the authority down instead of rejecting one command.
+            try:
+                check_payload_shape(command.payload)
+                validation_payload = self._validation_payload_for_command(command)
+                validation_result = self._run_soft_validation(
+                    command, validation_payload
+                )
+                validation_export = self._serialize_validation_result(validation_result)
+            except _MALFORMED_PAYLOAD_ERRORS as exc:
+                return self._reject(command, f"Invalid command payload: {exc}")
             if self._validation_block_on_error and not validation_result.valid:
                 return self._reject(
                     command,
@@ -307,7 +328,7 @@ class AuthorityCommandHandler:
 
             try:
                 applied = self._apply_command(command)
-            except (KeyError, TypeError, ValueError) as exc:
+            except _MALFORMED_PAYLOAD_ERRORS as exc:
                 return self._reject(command, f"Invalid command payload: {exc}")
 
             self._mark_processed(command.command_id)

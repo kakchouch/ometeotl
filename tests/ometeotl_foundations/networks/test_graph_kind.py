@@ -1,5 +1,7 @@
 """Tests for GraphKind, GraphSpec, and predefined singletons."""
 
+from dataclasses import FrozenInstanceError
+
 import pytest
 
 from ometeotl_foundations.networks.graph_kind import (
@@ -44,7 +46,7 @@ class TestGraphSpec:
 
     def test_frozen(self):
         spec = GraphSpec(name="s", kind=GraphKind.UNDIRECTED)
-        with pytest.raises(Exception):
+        with pytest.raises(FrozenInstanceError):
             spec.name = "other"  # type: ignore[misc]
 
     def test_round_trip(self):

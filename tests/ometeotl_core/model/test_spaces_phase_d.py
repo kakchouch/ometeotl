@@ -1,7 +1,5 @@
 """Tests for abstract space behavior in ometeotl_core.model.spaces."""
 
-import pytest
-
 from ometeotl_core.model.spaces import Space
 
 

@@ -13,15 +13,17 @@ Object-to-space memberships are managed separately in spaces.py.
 
 from __future__ import annotations
 
+import bisect
 import copy
 import dataclasses
 from dataclasses import dataclass, field
-from typing import Dict, List, Mapping, Optional, Any
+from typing import Any, Dict, List, Mapping, Optional
 
 from .base import (
     JsonMap,
     _canonical_json_map,
     _dict_from_data,
+    _nested_list_from_data,
     _require_non_null_string,
 )
 
@@ -165,6 +167,17 @@ class SpaceRelationGraph:
         init=False,
         repr=False,
     )
+    # Derived lookup state, rebuilt from ``relations``; never serialized.
+    _outgoing: Dict[SpaceId, List[SpaceRelation]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
+    _incoming: Dict[SpaceId, List[SpaceRelation]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
+    _indexed_relations: Optional[List[SpaceRelation]] = field(
+        default=None, init=False, repr=False, compare=False
+    )
+    _indexed_count: int = field(default=-1, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         unique_relations = {}
@@ -174,7 +187,7 @@ class SpaceRelationGraph:
                 normalized_relation
             )
         self.relations = [unique_relations[key] for key in sorted(unique_relations)]
-        self._relation_keys = set(unique_relations)
+        self._rebuild_index()
 
     @staticmethod
     def _relation_key(
@@ -186,6 +199,57 @@ class SpaceRelationGraph:
             relation.relation_type,
         )
 
+    # --- Lookup index -------------------------------------------------------
+    #
+    # Queries by source or target are the hot path of every traversal, and a
+    # scan of ``relations`` per query makes a traversal O(nodes x relations).
+    # The index answers them in O(degree). ``relations`` stays a public list,
+    # so the index records which list object and length it was built from and
+    # rebuilds itself when either changed behind its back.
+
+    def _rebuild_index(self) -> None:
+        # A list edited directly may no longer be in canonical order: restore
+        # it, since sorted insertion and the per-space lists both rely on it.
+        self.relations.sort(key=self._relation_key)
+        outgoing: Dict[SpaceId, List[SpaceRelation]] = {}
+        incoming: Dict[SpaceId, List[SpaceRelation]] = {}
+        for relation in self.relations:
+            outgoing.setdefault(relation.source_space_id, []).append(relation)
+            incoming.setdefault(relation.target_space_id, []).append(relation)
+        self._outgoing = outgoing
+        self._incoming = incoming
+        self._relation_keys = {self._relation_key(r) for r in self.relations}
+        self._mark_index_current()
+
+    def _mark_index_current(self) -> None:
+        self._indexed_relations = self.relations
+        self._indexed_count = len(self.relations)
+
+    def _ensure_index(self) -> None:
+        if self._indexed_relations is not self.relations or self._indexed_count != len(
+            self.relations
+        ):
+            self._rebuild_index()
+
+    def has_relation(
+        self,
+        source_space_id: SpaceId,
+        target_space_id: SpaceId,
+        relation_type: str,
+    ) -> bool:
+        """Return True if the relation exists.
+
+        Symmetric relation types match in either direction, since they are
+        stored in canonical form.
+        """
+        self._ensure_index()
+        canonical = SpaceRelation(
+            source_space_id=source_space_id,
+            target_space_id=target_space_id,
+            relation_type=relation_type,
+        ).canonicalize()
+        return self._relation_key(canonical) in self._relation_keys
+
     def add_relation(self, relation: SpaceRelation) -> None:
         """Add a relation between two spaces.
 
@@ -195,6 +259,7 @@ class SpaceRelationGraph:
         Self-relations are not allowed for non-reflexive relation types.
         """
 
+        self._ensure_index()
         normalized_relation = relation.canonicalize()
         relation_def = SPACE_RELATION_TYPES.get(normalized_relation.relation_type)
 
@@ -240,15 +305,21 @@ class SpaceRelationGraph:
         if relation_key in self._relation_keys:
             return
 
-        self.relations.append(normalized_relation)
+        # Sorted insertion keeps ``relations`` and both index lists ordered
+        # without re-sorting (and re-keying) the whole list on every add.
+        bisect.insort(self.relations, normalized_relation, key=self._relation_key)
+        bisect.insort(
+            self._outgoing.setdefault(normalized_relation.source_space_id, []),
+            normalized_relation,
+            key=self._relation_key,
+        )
+        bisect.insort(
+            self._incoming.setdefault(normalized_relation.target_space_id, []),
+            normalized_relation,
+            key=self._relation_key,
+        )
         self._relation_keys.add(relation_key)
-        self.relations.sort(
-            key=lambda r: (
-                r.source_space_id,
-                r.target_space_id,
-                r.relation_type,
-            )
-        )  # Keep relations sorted for consistency
+        self._mark_index_current()
 
     def remove_relation(
         self,
@@ -257,25 +328,34 @@ class SpaceRelationGraph:
         relation_type: str,
     ) -> None:
         """Remove a relation between two spaces."""
-        normalized_relation = SpaceRelation(
-            source_space_id=source_space_id,
-            target_space_id=target_space_id,
-            relation_type=relation_type,
-        ).canonicalize()
-        relation_key = self._relation_key(normalized_relation)
-        if relation_key not in self._relation_keys:
+        if not self.has_relation(source_space_id, target_space_id, relation_type):
             return
+        relation_key = self._relation_key(
+            SpaceRelation(
+                source_space_id=source_space_id,
+                target_space_id=target_space_id,
+                relation_type=relation_type,
+            ).canonicalize()
+        )
 
         self.relations = [
-            r
-            for r in self.relations
-            if not (
-                r.source_space_id == normalized_relation.source_space_id
-                and r.target_space_id == normalized_relation.target_space_id
-                and r.relation_type == normalized_relation.relation_type
-            )
+            r for r in self.relations if self._relation_key(r) != relation_key
         ]
+        for index, space_id in (
+            (self._outgoing, relation_key[0]),
+            (self._incoming, relation_key[1]),
+        ):
+            remaining = [
+                r
+                for r in index.get(space_id, [])
+                if self._relation_key(r) != relation_key
+            ]
+            if remaining:
+                index[space_id] = remaining
+            else:
+                index.pop(space_id, None)
         self._relation_keys.discard(relation_key)
+        self._mark_index_current()
 
     def relations_from(
         self,
@@ -283,11 +363,11 @@ class SpaceRelationGraph:
         relation_type: Optional[str] = None,
     ) -> List[SpaceRelation]:
         """Get all relations originating from a given space."""
+        self._ensure_index()
         return [
             r
-            for r in self.relations
-            if r.source_space_id == space_id
-            and (relation_type is None or r.relation_type == relation_type)
+            for r in self._outgoing.get(space_id, ())
+            if relation_type is None or r.relation_type == relation_type
         ]
 
     def relations_to(
@@ -296,11 +376,11 @@ class SpaceRelationGraph:
         relation_type: Optional[str] = None,
     ) -> List[SpaceRelation]:
         """Get all relations targeting a given space."""
+        self._ensure_index()
         return [
             r
-            for r in self.relations
-            if r.target_space_id == space_id
-            and (relation_type is None or r.relation_type == relation_type)
+            for r in self._incoming.get(space_id, ())
+            if relation_type is None or r.relation_type == relation_type
         ]
 
     def children_of(self, space_id: SpaceId) -> List[SpaceId]:
@@ -371,6 +451,6 @@ class SpaceRelationGraph:
     def from_dict(cls, data: Mapping[str, Any]) -> "SpaceRelationGraph":
         """Reconstruct a SpaceRelationGraph from a canonical dictionary representation."""
         graph = cls()
-        for relation_data in data.get("relations") or []:
+        for relation_data in _nested_list_from_data(data, "relations"):
             graph.add_relation(SpaceRelation.from_dict(relation_data))
         return graph

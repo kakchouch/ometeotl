@@ -282,3 +282,57 @@ def test_sensor_identity_noise_rule_no_metadata():
         assert perceived_membership.noise_metadata == {}
     for perceived_relation in perception.perceived_relations:
         assert perceived_relation.noise_metadata == {}
+
+
+# ---------------------------------------------------------------------------
+# Insulation and cost of a sensor pass
+# ---------------------------------------------------------------------------
+
+
+def test_sense_does_not_carry_the_world_inside_perceived_spaces():
+    """Perceived copies hold no reference to the world, nor to a copy of it."""
+    world = World(id="world-sense-1")
+    for index in range(3):
+        world.add_space(Space(id=f"zone-{index}"))
+
+    perception = Sensor().sense(world, "actor-1", timestamp=1)
+
+    assert len(perception.perceived_spaces) == 3
+    for space_id, perceived in perception.perceived_spaces.items():
+        guard_owner = getattr(perceived.space._mutation_guard, "__self__", None)
+        assert not isinstance(guard_owner, World)
+        assert perceived.space is not world.get_space(space_id)
+
+
+def test_sense_copies_each_space_exactly_once():
+    """A sensor pass is linear: it must not copy the world once per space."""
+
+    class CountingSpace(Space):
+        copies = 0
+
+        def __deepcopy__(self, memo):
+            type(self).copies += 1
+            return super().__deepcopy__(memo)
+
+    world = World(id="world-sense-2")
+    for index in range(25):
+        world.add_space(CountingSpace(id=f"zone-{index:02d}"))
+
+    Sensor().sense(world, "actor-1", timestamp=1)
+
+    assert CountingSpace.copies == 25
+
+
+def test_perceived_space_is_mutable_and_insulated_when_world_is_locked():
+    """Noise can distort a perceived copy even under authority mode."""
+    world = World(id="world-sense-3")
+    world.add_space(Space(id="zone", attributes={"profile": {"k": 1}}))
+    world.enable_authority_mode("secret")
+
+    perception = Sensor().sense(world, "actor-1", timestamp=1)
+    perceived = perception.perceived_spaces["zone"].space
+    perceived.attributes["profile"]["k"] = 2
+
+    assert world.get_space("zone").attributes["profile"]["k"] == 1
+    with pytest.raises(PermissionError):
+        world.get_space("zone").attributes["profile"]["k"] = 3

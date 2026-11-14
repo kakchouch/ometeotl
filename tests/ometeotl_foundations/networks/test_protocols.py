@@ -1,7 +1,5 @@
 """Tests proving Graph Protocol conformance for all implementations."""
 
-import pytest
-
 from ometeotl_core.model.space_relations import SpaceRelationGraph
 from ometeotl_foundations.networks.adjacency_graph import AdjacencyGraph
 from ometeotl_foundations.networks.graph import Graph

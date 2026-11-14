@@ -2,25 +2,37 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
-import yaml  # type: ignore[import-untyped]
-
 from ometeotl_core.model.world import World
 from ometeotl_core.validation import (
     MODE_STRICT,
-    SyntacticValidator,
+    SEVERITY_ERROR,
     StructuralValidator,
+    SyntacticValidator,
     ValidationContext,
     ValidationException,
+    ValidationIssue,
     ValidationPipeline,
     ValidationResult,
+    check_payload_shape,
+    parse_serialized_payload,
 )
 
 SUPPORTED_WORLD_INPUT_FORMATS: frozenset[str] = frozenset({"json", "yaml", "auto"})
+
+# What a structurally wrong payload can raise while a world is rebuilt from
+# it. Imported data is third-party data: all of these are reported as one
+# well-defined ValidationException, never as a raw internal error.
+_RECONSTRUCTION_ERRORS = (
+    AttributeError,
+    LookupError,
+    RecursionError,
+    TypeError,
+    ValueError,
+)
 
 
 @dataclass(frozen=True)
@@ -41,23 +53,24 @@ def world_from_mapping(
     stage_modes: Mapping[str, str] | None = None,
     raise_on_error: bool = True,
 ) -> WorldImportResult:
-    """Validate and reconstruct a world from a canonical mapping payload."""
+    """Validate and reconstruct a world from a canonical mapping payload.
+
+    Raises:
+        ValidationException: If validation fails (with ``raise_on_error``) or
+            the payload cannot be reconstructed into a world.
+        ValueError: If the mapping is not a plain tree (self-referencing,
+            nested too deeply, or expanded by shared references).
+    """
     native_payload = dict(payload)
-    validation = _validate_world_payload(
+    check_payload_shape(native_payload)
+    return _import_world(
         serialized_payload=native_payload,
         parsed_payload=native_payload,
         source_format="native",
         validation_pipeline=validation_pipeline,
         mode=mode,
         stage_modes=stage_modes,
-    )
-    if raise_on_error and not validation.valid:
-        raise ValidationException(validation)
-    return WorldImportResult(
-        world=World.from_dict(native_payload),
-        validation=validation,
-        payload=native_payload,
-        parsed_format="native",
+        raise_on_error=raise_on_error,
     )
 
 
@@ -146,10 +159,32 @@ def _world_from_serialized(
 ) -> WorldImportResult:
     raw_text = _coerce_text(payload)
     parsed_payload, parsed_format = _parse_world_payload(raw_text, format_hint)
-    validation = _validate_world_payload(
+    return _import_world(
         serialized_payload=raw_text,
         parsed_payload=parsed_payload,
         source_format=parsed_format,
+        validation_pipeline=validation_pipeline,
+        mode=mode,
+        stage_modes=stage_modes,
+        raise_on_error=raise_on_error,
+    )
+
+
+def _import_world(
+    *,
+    serialized_payload: str | Mapping[str, Any],
+    parsed_payload: dict[str, Any],
+    source_format: str,
+    validation_pipeline: ValidationPipeline | None,
+    mode: str,
+    stage_modes: Mapping[str, str] | None,
+    raise_on_error: bool,
+) -> WorldImportResult:
+    """Validate a parsed payload, then rebuild the world it describes."""
+    validation = _validate_world_payload(
+        serialized_payload=serialized_payload,
+        parsed_payload=parsed_payload,
+        source_format=source_format,
         validation_pipeline=validation_pipeline,
         mode=mode,
         stage_modes=stage_modes,
@@ -157,11 +192,43 @@ def _world_from_serialized(
     if raise_on_error and not validation.valid:
         raise ValidationException(validation)
     return WorldImportResult(
-        world=World.from_dict(parsed_payload),
+        world=_reconstruct_world(parsed_payload, validation),
         validation=validation,
         payload=parsed_payload,
-        parsed_format=parsed_format,
+        parsed_format=source_format,
     )
+
+
+def _reconstruct_world(
+    payload: Mapping[str, Any],
+    validation: ValidationResult,
+) -> World:
+    """Rebuild a world, reporting any failure as a ValidationException.
+
+    Validation stages only check the top-level object: a nested entry of the
+    wrong type is discovered here. It is raised even when the caller asked not
+    to raise on validation errors, because there is then no world to return.
+    """
+    try:
+        return World.from_dict(payload)
+    except _RECONSTRUCTION_ERRORS as exc:
+        failure = ValidationResult(
+            issues=[
+                ValidationIssue(
+                    code="IO-RECONSTRUCTION-FAILED",
+                    severity=SEVERITY_ERROR,
+                    message=f"World payload could not be reconstructed: {exc}",
+                    suggestion=(
+                        "Export a world with world_to_json/world_to_yaml to see "
+                        "the canonical structure"
+                    ),
+                    context={"error_type": type(exc).__name__},
+                )
+            ],
+            stage="reconstruction",
+            policy_mode=validation.policy_mode,
+        )
+        raise ValidationException(validation.merged_with(failure)) from exc
 
 
 def _validate_world_payload(
@@ -186,9 +253,23 @@ def _validate_world_payload(
     executed_validators: list[str] = []
     effective_stage_modes: dict[str, str] = {}
 
+    # Reject unsupported mode names once, whichever stages end up running.
+    ValidationPipeline([]).validate(parsed_payload, mode=mode, stage_modes=stage_modes)
+
     for validator in validators:
         # Syntactic validation requires serialized text; skip it for native mappings.
         if source_format == "native" and isinstance(validator, SyntacticValidator):
+            continue
+
+        executed_validators.append(validator.name)
+        effective_mode = stage_modes.get(validator.name, mode) if stage_modes else mode
+        effective_stage_modes[validator.name] = effective_mode
+
+        if type(validator) is SyntacticValidator:
+            # The text was parsed a moment ago by the very parser the stock
+            # syntactic stage uses (see _parse_world_payload). Running the
+            # stage would parse it a second time, which is most of the cost of
+            # a YAML import, to reach a verdict already known: no issue.
             continue
 
         stage_pipeline = ValidationPipeline([validator])
@@ -209,9 +290,6 @@ def _validate_world_payload(
             raise_on_error=False,
         )
         issues.extend(stage_result.issues)
-        executed_validators.append(validator.name)
-        effective_mode = stage_modes.get(validator.name, mode) if stage_modes else mode
-        effective_stage_modes[validator.name] = effective_mode
 
     return ValidationResult(
         issues=issues,
@@ -240,57 +318,32 @@ def _parse_world_payload(
     payload: str,
     format_hint: str,
 ) -> tuple[dict[str, Any], str]:
+    """Parse world text through the shared safe parser; require a mapping.
+
+    In ``auto`` mode a JSON document that is not a mapping still gets its
+    chance as YAML, so the two formats are tried one at a time here.
+    """
     normalized_format = str(format_hint).lower()
     if normalized_format not in SUPPORTED_WORLD_INPUT_FORMATS:
         raise ValueError(f"Unsupported world input format: {format_hint}")
 
-    if normalized_format == "json":
-        parsed = _parse_json(payload)
-        return _require_mapping_payload(parsed, "json"), "json"
+    if normalized_format != "auto":
+        return _parse_world_mapping(payload, normalized_format), normalized_format
 
-    if normalized_format == "yaml":
-        parsed = _parse_yaml(payload)
-        return _require_mapping_payload(parsed, "yaml"), "yaml"
-
-    json_error: ValueError | None = None
-    try:
-        return (
-            _require_mapping_payload(_parse_json(payload), "json"),
-            "json",
-        )
-    except ValueError as exc:
-        json_error = exc
-
-    try:
-        return (
-            _require_mapping_payload(_parse_yaml(payload), "yaml"),
-            "yaml",
-        )
-    except ValueError as exc:
-        raise ValueError(
-            "Cannot parse world payload as JSON or YAML: "
-            f"json={json_error}; yaml={exc}"
-        ) from exc
+    errors: list[str] = []
+    for candidate in ("json", "yaml"):
+        try:
+            return _parse_world_mapping(payload, candidate), candidate
+        except ValueError as exc:
+            errors.append(f"{candidate}={exc}")
+    raise ValueError("Cannot parse world payload as JSON or YAML: " + "; ".join(errors))
 
 
-def _parse_json(payload: str) -> Any:
-    try:
-        return json.loads(payload)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(str(exc)) from exc
-
-
-def _parse_yaml(payload: str) -> Any:
-    try:
-        return yaml.safe_load(payload)
-    except yaml.YAMLError as exc:
-        raise ValueError(str(exc)) from exc
-
-
-def _require_mapping_payload(payload: Any, payload_format: str) -> dict[str, Any]:
-    if not isinstance(payload, Mapping):
+def _parse_world_mapping(payload: str, payload_format: str) -> dict[str, Any]:
+    parsed, _ = parse_serialized_payload(payload, payload_format)
+    if not isinstance(parsed, Mapping):
         raise ValueError(
             f"World {payload_format} payload must decode to a mapping, got "
-            f"{type(payload).__name__}"
+            f"{type(parsed).__name__}"
         )
-    return dict(payload)
+    return dict(parsed)

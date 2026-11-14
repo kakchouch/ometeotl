@@ -95,8 +95,10 @@ class BoundingBox:
         )
 
     def intersects(self, other: Geometry) -> bool:
-        """Return True if this box shares any interior area with *other*.
+        """Return True if the boxes have at least one point in common.
 
+        DE-9IM semantics: boxes sharing only an edge or a corner intersect.
+        Use :meth:`touches` to tell boundary contact from interior overlap.
         Falls back to ``other.bounds`` for non-BoundingBox operands.
         """
         b = other if isinstance(other, BoundingBox) else other.bounds

@@ -102,7 +102,10 @@ line-length = 88
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E", "F", "I"]
+# E/F/I : style, erreurs, imports.
+# B (bugbear) et PLE (erreurs pylint) : activés après la revue de novembre 2026,
+# une fois leurs alertes corrigées (voir « The ratchet » dans CLAUDE.md).
+select = ["E", "F", "I", "B", "PLE"]
 
 [tool.mypy]
 python_version = "3.11"

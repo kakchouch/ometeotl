@@ -1,5 +1,7 @@
 """Tests for NetworkExtent."""
 
+from dataclasses import FrozenInstanceError
+
 import pytest
 
 from ometeotl_foundations.networks.network_extent import NetworkExtent
@@ -22,7 +24,7 @@ class TestNetworkExtent:
 
     def test_frozen(self):
         ext = NetworkExtent(network_id="net-1", node_id="A")
-        with pytest.raises(Exception):
+        with pytest.raises(FrozenInstanceError):
             ext.node_id = "B"  # type: ignore[misc]
 
     def test_round_trip(self):

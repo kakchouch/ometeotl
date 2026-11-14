@@ -15,13 +15,23 @@ on perception, not ontological reality.
 
 from __future__ import annotations
 
-from typing import Any, Mapping, Set, Optional
 from dataclasses import dataclass, field
+from typing import Any, Mapping, Optional, Set
 
+from ometeotl_core.model.base import _canonical_json_map
 from ometeotl_core.model.perception import (
+    _sort_key_perceived_component_link,
     _sort_key_perceived_membership,
     _sort_key_perceived_relation,
-    _sort_key_perceived_component_link,
+)
+
+# F-5: the distinctions every language-model view must keep explicit.
+EPISTEMIC_DISTINCTIONS: tuple[str, ...] = (
+    "reality",
+    "perception",
+    "belief",
+    "hypothesis",
+    "projection",
 )
 
 
@@ -107,41 +117,13 @@ class LLMViewBuilder:
         Returns:
             A dictionary with id, type, and optionally attributes, state, relations.
         """
+        # The top-level fields of a view are exactly the object's reality
+        # slice: one implementation decides what each include_* flag exposes.
         view: dict[str, Any] = {
             "id": obj_id,
             "type": obj_type,
         }
-
-        if context.include_attributes:
-            attributes = data.get("attributes", {})
-            if attributes:
-                view["attributes"] = dict(attributes)
-
-        if context.include_state:
-            state = data.get("state", {})
-            if state:
-                view["state"] = dict(state)
-
-        if context.include_relations:
-            relations = data.get("relations", {})
-            if relations:
-                # Format relations as ID references
-                view["relations"] = {
-                    key: sorted(str(rel_id) for rel_id in rel_ids)
-                    for key, rel_ids in relations.items()
-                    if rel_ids
-                }
-
-        if context.include_provenance:
-            provenance = data.get("provenance", {})
-            if provenance:
-                view["provenance"] = dict(provenance)
-
-        if context.include_context:
-            ctx = data.get("context", {})
-            if ctx:
-                view["context"] = dict(ctx)
-
+        view.update(self._build_reality_block(data, context))
         return view
 
     def _build_reality_block(
@@ -149,22 +131,27 @@ class LLMViewBuilder:
         data: Mapping[str, Any],
         context: LLMViewContext,
     ) -> dict[str, Any]:
-        """Build the ontological slice of a model object."""
+        """Build the ontological slice of a model object.
+
+        Every call returns containers of its own, so the two places a view
+        shows this slice never alias each other (nor the model).
+        """
         reality: dict[str, Any] = {}
 
         if context.include_attributes:
             attributes = data.get("attributes", {})
             if attributes:
-                reality["attributes"] = dict(attributes)
+                reality["attributes"] = _canonical_json_map(attributes)
 
         if context.include_state:
             state = data.get("state", {})
             if state:
-                reality["state"] = dict(state)
+                reality["state"] = _canonical_json_map(state)
 
         if context.include_relations:
             relations = data.get("relations", {})
             if relations:
+                # Format relations as ID references
                 reality["relations"] = {
                     key: sorted(str(rel_id) for rel_id in rel_ids)
                     for key, rel_ids in relations.items()
@@ -174,12 +161,12 @@ class LLMViewBuilder:
         if context.include_provenance:
             provenance = data.get("provenance", {})
             if provenance:
-                reality["provenance"] = dict(provenance)
+                reality["provenance"] = _canonical_json_map(provenance)
 
         if context.include_context:
             ctx = data.get("context", {})
             if ctx:
-                reality["context"] = dict(ctx)
+                reality["context"] = _canonical_json_map(ctx)
 
         return reality
 
@@ -192,13 +179,7 @@ class LLMViewBuilder:
         return {
             "status": status,
             "meaning": meaning,
-            "distinctions": [
-                "reality",
-                "perception",
-                "belief",
-                "hypothesis",
-                "projection",
-            ],
+            "distinctions": list(EPISTEMIC_DISTINCTIONS),
             "has_perception": has_perception,
         }
 
@@ -344,46 +325,26 @@ class LLMViewBuilder:
             epistemic_meaning="Ontological world state",
         )
 
-        # Add member objects summary
-        members_summary = {
-            "total_actors": 0,
-            "total_spaces": 0,
-            "total_resources": 0,
-        }
+        # Member objects, grouped by type in one pass over the registry.
+        member_ids: dict[str, list[str]] = {"actor": [], "space": [], "resource": []}
+        registry = getattr(world, "model_registry", None)
+        if registry:
+            for obj_id in registry.all_ids():  # already sorted
+                obj = registry.get(obj_id)
+                if obj is not None and obj.object_type in member_ids:
+                    member_ids[obj.object_type].append(obj.id)
 
-        if hasattr(world, "model_registry") and world.model_registry:
-            registry = world.model_registry
-            registered_objects = [registry.get(obj_id) for obj_id in registry.all_ids()]
-            registered_objects = [obj for obj in registered_objects if obj is not None]
-
-            members_summary["total_actors"] = sum(
-                1 for obj in registered_objects if obj.object_type == "actor"
-            )
-            members_summary["total_spaces"] = sum(
-                1 for obj in registered_objects if obj.object_type == "space"
-            )
-            members_summary["total_resources"] = sum(
-                1 for obj in registered_objects if obj.object_type == "resource"
-            )
-
-            actors = sorted(
-                obj.id for obj in registered_objects if obj.object_type == "actor"
-            )
-            spaces = sorted(
-                obj.id for obj in registered_objects if obj.object_type == "space"
-            )
-            resources = sorted(
-                obj.id for obj in registered_objects if obj.object_type == "resource"
-            )
-
-            # Include member IDs
             view["members"] = {
-                "actors": actors,
-                "spaces": spaces,
-                "resources": resources,
+                "actors": member_ids["actor"],
+                "spaces": member_ids["space"],
+                "resources": member_ids["resource"],
             }
 
-        view["members_summary"] = members_summary
+        view["members_summary"] = {
+            "total_actors": len(member_ids["actor"]),
+            "total_spaces": len(member_ids["space"]),
+            "total_resources": len(member_ids["resource"]),
+        }
 
         return view
 
@@ -682,10 +643,12 @@ class LLMViewBuilder:
             epistemic_meaning="Ontological space state",
         )
 
-        # Highlight space properties
+        # Highlight space properties. They live in the attributes map, not at
+        # the top level of the serialized space.
+        space_attributes = space_dict.get("attributes") or {}
         view["properties"] = {
-            "is_abstract": space_dict.get("is_abstract", False),
-            "is_temporal": space_dict.get("is_temporal", False),
+            "is_abstract": bool(space_attributes.get("is_abstract", False)),
+            "is_temporal": bool(space_attributes.get("is_temporal", False)),
         }
 
         if context.include_relations:
@@ -697,6 +660,59 @@ class LLMViewBuilder:
             }
 
         return view
+
+    def generic_view(
+        self,
+        obj: Any,
+        context: Optional[LLMViewContext] = None,
+    ) -> dict[str, Any]:
+        """Build an LLM view of a model object that has no dedicated view.
+
+        The reality block always carries its three keys so a consumer can
+        rely on the shape whatever the object holds.
+        """
+        if context is None:
+            context = LLMViewContext()
+
+        context.mark_visited(obj.id)
+
+        obj_dict = obj.to_dict()
+        slices = {
+            name: obj_dict.get(name) or {}
+            for name in ("attributes", "state", "relations")
+        }
+        view: dict[str, Any] = {
+            "id": obj.id,
+            "type": str(obj.object_type).lower(),
+        }
+        view.update({name: value for name, value in slices.items() if value})
+        return self._attach_standard_blocks(
+            view,
+            reality={
+                name: _canonical_json_map(value) for name, value in slices.items()
+            },
+            epistemic_status="certain",
+            epistemic_meaning="Ontological model object",
+        )
+
+    def view_for(
+        self,
+        obj: Any,
+        context: Optional[LLMViewContext] = None,
+    ) -> dict[str, Any]:
+        """Build the view matching the object's type, or the generic view."""
+        dedicated_views = {
+            "world": self.world_view,
+            "actor": self.actor_view,
+            "space": self.space_view,
+            "strategy": self.strategy_view,
+            "goal": self.goal_view,
+            "perception": self.perception_view,
+        }
+        build_view = dedicated_views.get(
+            str(obj.object_type).lower(), self.generic_view
+        )
+        return build_view(obj, context=context)
 
 
 # Convenience functions for common use cases

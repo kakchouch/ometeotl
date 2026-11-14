@@ -1,7 +1,5 @@
 """Tests for BoundingBox — the pure-Python Geometry implementation."""
 
-import math
-
 import pytest
 
 from ometeotl_foundations.spatial.bounding_box import BoundingBox

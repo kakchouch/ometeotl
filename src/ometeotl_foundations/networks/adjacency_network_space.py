@@ -38,7 +38,6 @@ from typing import Any, Dict, List, Optional, Set
 
 from ometeotl_core.model.base import JsonMap, ObjectId, _canonical_json_map
 from ometeotl_core.model.space_relations import (
-    SPACE_RELATION_TYPES,
     SpaceRelation,
     SpaceRelationGraph,
 )
@@ -46,7 +45,7 @@ from ometeotl_core.model.spaces import Space
 
 from .graph_kind import UNDIRECTED_SIMPLE, GraphSpec
 from .network_space import NetworkSpace
-from .relation_graph_adapter import SpaceRelationGraphAdapter
+from .relation_graph_adapter import SpaceRelationGraphAdapter, relation_neighbors
 
 
 @dataclass
@@ -117,11 +116,13 @@ class AdjacencyNetworkSpace:
     def remove_node(self, space_id: ObjectId) -> None:
         """Remove *space_id* and all its relations; no-op if not present."""
         self._node_ids.discard(space_id)
-        # Collect all relations involving space_id before mutating the list.
+        # Collect all relations involving space_id before mutating the graph.
         to_remove = [
             (r.source_space_id, r.target_space_id, r.relation_type)
-            for r in self._relations.relations
-            if r.source_space_id == space_id or r.target_space_id == space_id
+            for r in (
+                *self._relations.relations_from(space_id),
+                *self._relations.relations_to(space_id),
+            )
         ]
         for src, tgt, rel_type in to_remove:
             self._relations.remove_relation(src, tgt, rel_type)
@@ -186,9 +187,9 @@ class AdjacencyNetworkSpace:
     def has_node(self, space_id: ObjectId) -> bool:
         if space_id in self._node_ids:
             return True
-        return any(
-            r.source_space_id == space_id or r.target_space_id == space_id
-            for r in self._relations.relations
+        return bool(
+            self._relations.relations_from(space_id)
+            or self._relations.relations_to(space_id)
         )
 
     def has_connection(
@@ -197,14 +198,8 @@ class AdjacencyNetworkSpace:
         target: ObjectId,
         relation_type: str = "adjacent_to",
     ) -> bool:
-        """O(1) check via SpaceRelationGraph._relation_keys."""
-        canonical = SpaceRelation(source, target, relation_type).canonicalize()
-        key = (
-            canonical.source_space_id,
-            canonical.target_space_id,
-            canonical.relation_type,
-        )
-        return key in self._relations._relation_keys
+        """O(1) check, delegated to ``SpaceRelationGraph.has_relation``."""
+        return self._relations.has_relation(source, target, relation_type)
 
     def neighbors(
         self,
@@ -217,7 +212,7 @@ class AdjacencyNetworkSpace:
         connected IDs in either direction.  For directed types
         (contains_space) returns out-neighbours only.
         """
-        return self.as_graph(relation_type).neighbors(space_id)
+        return relation_neighbors(self._relations, space_id, relation_type)
 
     def connections_of(
         self,

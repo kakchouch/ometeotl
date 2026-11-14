@@ -1,11 +1,20 @@
 """Tests for ometeotl_core.model.base."""
 
+import copy
+
 import pytest
 
 from ometeotl_core.model.base import (
+    GuardedJsonDict,
+    GuardedJsonList,
     ModelObject,
+    _canonical_json_map,
     _dict_from_data,
+    _nested_list_from_data,
+    _nested_mapping_from_data,
+    _no_mutation_guard,
     _str_from_data,
+    _wrap_mutable_value,
 )
 
 
@@ -116,3 +125,236 @@ def test_dict_from_data_invalid_value_falls_back_to_default_copy() -> None:
     extracted = _dict_from_data({"metadata": 42}, "metadata", default_map)
     assert extracted == {"safe": True}
     assert extracted is not default_map
+
+
+# ---------------------------------------------------------------------------
+# Guarded containers: every in-place mutation goes through the guard
+# ---------------------------------------------------------------------------
+
+
+def _denying_guard() -> None:
+    raise PermissionError("denied")
+
+
+def test_guarded_dict_in_place_union_goes_through_guard():
+    """``d |= other`` must not write past the mutation guard."""
+    guarded = GuardedJsonDict({"a": 1}, _denying_guard)
+
+    with pytest.raises(PermissionError):
+        guarded |= {"b": 2}
+
+    assert dict(guarded) == {"a": 1}
+
+
+def test_guarded_dict_in_place_union_wraps_nested_values_when_allowed():
+    """An allowed ``|=`` behaves like update and keeps nested values guarded."""
+    guarded = GuardedJsonDict({"a": 1}, _no_mutation_guard)
+
+    guarded |= {"nested": {"k": [1]}}
+
+    assert guarded == {"a": 1, "nested": {"k": [1]}}
+    assert isinstance(guarded, GuardedJsonDict)
+    assert isinstance(guarded["nested"], GuardedJsonDict)
+    assert isinstance(guarded["nested"]["k"], GuardedJsonList)
+
+
+def test_guarded_list_in_place_repeat_goes_through_guard():
+    """``lst *= n`` must not write past the mutation guard."""
+    guarded = GuardedJsonList(["a"], _denying_guard)
+
+    with pytest.raises(PermissionError):
+        guarded *= 2
+
+    assert list(guarded) == ["a"]
+
+
+def test_guarded_list_in_place_repeat_when_allowed():
+    """An allowed ``*=`` repeats the list and keeps the guarded type."""
+    guarded = GuardedJsonList(["a"], _no_mutation_guard)
+
+    guarded *= 2
+
+    assert list(guarded) == ["a", "a"]
+    assert isinstance(guarded, GuardedJsonList)
+
+
+def test_guarded_dict_pop_matches_plain_dict_semantics():
+    """pop() on a missing key raises unless a default is given, like dict."""
+    guarded = GuardedJsonDict({"a": 1}, _no_mutation_guard)
+
+    assert guarded.pop("a") == 1
+    assert guarded.pop("missing", None) is None
+    assert guarded.pop("missing", "fallback") == "fallback"
+    with pytest.raises(KeyError):
+        guarded.pop("missing")
+
+
+def test_wrapping_a_container_owned_elsewhere_copies_it():
+    """A container bound to another guard is copied, never re-bound in place."""
+
+    def owner_a_denies() -> None:
+        raise PermissionError("owner A denies")
+
+    owned_by_a = GuardedJsonDict({"profile": {"k": 1}}, owner_a_denies)
+    owned_by_b = GuardedJsonDict({}, _no_mutation_guard)
+
+    owned_by_b["profile"] = owned_by_a["profile"]
+
+    assert owned_by_b["profile"] is not owned_by_a["profile"]
+    owned_by_b["profile"]["k"] = 2
+    assert owned_by_a["profile"]["k"] == 1
+    with pytest.raises(PermissionError):
+        owned_by_a["profile"]["k"] = 3
+
+
+def test_wrapping_a_container_with_its_own_guard_keeps_identity():
+    """Re-wrapping with the same guard is a no-op, not a copy."""
+    guarded = GuardedJsonDict({"a": {"b": 1}}, _no_mutation_guard)
+
+    assert _wrap_mutable_value(guarded, _no_mutation_guard) is guarded
+
+
+# ---------------------------------------------------------------------------
+# Isolation: from_dict, to_dict and deepcopy never alias live state
+# ---------------------------------------------------------------------------
+
+
+def test_from_dict_does_not_alias_the_payload():
+    """Mutating a rebuilt object never changes the payload it came from."""
+    payload = {
+        "id": "obj-alias-1",
+        "object_type": "generic",
+        "attributes": {"profile": {"k": [1]}},
+        "state": {"s": {"n": 1}},
+    }
+
+    obj = ModelObject.from_dict(payload)
+    obj.attributes["profile"]["k"].append(2)
+    obj.state["s"]["n"] = 99
+
+    assert payload["attributes"]["profile"]["k"] == [1]
+    assert payload["state"]["s"]["n"] == 1
+
+
+def test_from_dict_of_to_dict_shares_nothing_with_the_original():
+    """A serialization round trip yields a fully independent object."""
+    original = ModelObject(
+        id="obj-alias-2",
+        object_type="generic",
+        attributes={"profile": {"k": [1]}},
+    )
+
+    clone = ModelObject.from_dict(original.to_dict())
+    clone.attributes["profile"]["k"].append(2)
+
+    assert original.attributes["profile"]["k"] == [1]
+
+
+def test_to_dict_returns_plain_canonical_independent_containers():
+    """to_dict output is plain, ordered at every depth, and insulated."""
+    obj = ModelObject(
+        id="obj-export-1",
+        object_type="generic",
+        attributes={"z": 1, "profile": {"b": [1, {"y": 1, "x": 2}], "a": 1}},
+    )
+    obj.set_mutation_guard(_denying_guard)
+
+    exported = obj.to_dict()
+
+    assert type(exported["attributes"]) is dict
+    assert type(exported["attributes"]["profile"]) is dict
+    assert type(exported["attributes"]["profile"]["b"]) is list
+    assert list(exported["attributes"]) == ["profile", "z"]
+    assert list(exported["attributes"]["profile"]) == ["a", "b"]
+    assert list(exported["attributes"]["profile"]["b"][1]) == ["x", "y"]
+
+    # The export is not guarded and does not leak back into the object.
+    exported["attributes"]["profile"]["b"].append("mutated")
+    assert obj.attributes["profile"]["b"] == [1, {"y": 1, "x": 2}]
+
+
+def test_canonical_json_map_keeps_insertion_order_for_unorderable_keys():
+    """Keys that cannot be compared keep their insertion order."""
+    canonical = _canonical_json_map({"b": 1, 0: 2, "a": 3})
+
+    assert list(canonical) == ["b", 0, "a"]
+
+
+def test_deepcopy_detaches_the_copy_from_an_outside_guard_owner():
+    """Copying a guarded object must neither copy nor keep the guard's owner."""
+
+    class Owner:
+        def __init__(self) -> None:
+            self.copies = 0
+
+        def guard(self) -> None:
+            raise PermissionError("owner denies")
+
+        def __deepcopy__(self, memo):
+            self.copies += 1
+            return self
+
+    owner = Owner()
+    obj = ModelObject(
+        id="obj-copy-1",
+        object_type="generic",
+        attributes={"profile": {"k": 1}},
+    )
+    obj.set_mutation_guard(owner.guard)
+
+    clone = copy.deepcopy(obj)
+
+    assert owner.copies == 0
+    assert clone._mutation_guard is _no_mutation_guard
+    clone.attributes["profile"]["k"] = 2
+    assert obj.attributes["profile"]["k"] == 1
+    with pytest.raises(PermissionError):
+        obj.attributes["profile"]["k"] = 3
+
+
+# ---------------------------------------------------------------------------
+# Hostile payloads fail with well-defined errors
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("payload", [5, "text", ["id", "x"], None])
+def test_from_dict_rejects_non_mapping_payload_with_type_error(payload):
+    """A scalar or a list where an object is expected raises TypeError."""
+    with pytest.raises(TypeError, match="Expected a mapping payload"):
+        ModelObject.from_dict(payload)
+
+
+def test_from_dict_rejects_string_relation_targets():
+    """A bare string must not be split into one target per character."""
+    with pytest.raises(ValueError, match="targets must be a list"):
+        ModelObject.from_dict(
+            {
+                "id": "obj-rel-1",
+                "object_type": "generic",
+                "relations": {"linkedto": "abc"},
+            }
+        )
+
+
+def test_nested_list_from_data_contract():
+    """Empty values read as empty; a wrong non-empty type raises TypeError."""
+    assert _nested_list_from_data({}, "items") == []
+    assert _nested_list_from_data({"items": None}, "items") == []
+    assert _nested_list_from_data({"items": ("a", "b")}, "items") == ["a", "b"]
+    for wrong in ("abc", {"a": 1}, 5):
+        with pytest.raises(TypeError, match="must be a list"):
+            _nested_list_from_data({"items": wrong}, "items")
+    with pytest.raises(TypeError, match="Expected a mapping payload"):
+        _nested_list_from_data(["not", "a", "mapping"], "items")
+
+
+def test_nested_mapping_from_data_contract():
+    """Empty values read as empty; a wrong non-empty type raises TypeError."""
+    nested = {"a": {"id": "a"}}
+
+    assert _nested_mapping_from_data({}, "items") == {}
+    assert _nested_mapping_from_data({"items": []}, "items") == {}
+    assert _nested_mapping_from_data({"items": nested}, "items") is nested
+    for wrong in ("abc", [1], 5):
+        with pytest.raises(TypeError, match="must be a mapping"):
+            _nested_mapping_from_data({"items": wrong}, "items")

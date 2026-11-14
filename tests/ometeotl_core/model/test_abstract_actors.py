@@ -1,12 +1,10 @@
 """Tests for abstract actor behavior in ometeotl_core.model.actors."""
 
-import pytest
-
 from ometeotl_core.model.actors import (
     Actor,
-    is_abstract_composite,
     get_concrete_components,
     get_real_world_base,
+    is_abstract_composite,
 )
 from ometeotl_core.model.registry import WorldModelRegistry
 from ometeotl_core.model.spaces import Space

@@ -17,8 +17,9 @@ cd "$(dirname "$0")/.." || exit 2
 # --- Ratchet ceilings -------------------------------------------------------
 # Findings may only go DOWN. After a cleanup, lower these numbers in the same
 # change. Raising them requires an explicit decision from the developer.
-RUFF_MAX_FINDINGS=155 # 2026-11-14: 87 E501, 34 F401, 31 I001, 3 F841
-BLACK_MAX_FILES=6     # 2026-11-14: files Black would still reformat
+RUFF_MAX_FINDINGS=79 # 2026-11-14: all of them E501 (line too long)
+RUFF_MAX_OTHER=0     # 2026-11-14: every enabled rule except E501 is at zero
+BLACK_MAX_FILES=0    # 2026-11-14: src and tests are fully Black-formatted
 PYLINT_FAIL_UNDER=8.5 # must match .github/workflows/pylint.yml
 
 # --- Interpreter ------------------------------------------------------------
@@ -56,17 +57,34 @@ echo "findings: $ruff_findings (ceiling $RUFF_MAX_FINDINGS)"
 if [ "$ruff_findings" -gt "$RUFF_MAX_FINDINGS" ]; then
   failed+=("ruff: $ruff_findings > $RUFF_MAX_FINDINGS")
 fi
+# A separate ceiling for everything but E501: a new unused variable or import
+# must not hide behind a long line that happened to be fixed in the same change.
+ruff_other=$("$PY" -m ruff check src tests --ignore E501 --output-format=concise \
+  --quiet | grep -c .)
+echo "findings other than E501: $ruff_other (ceiling $RUFF_MAX_OTHER)"
+if [ "$ruff_other" -gt "$RUFF_MAX_OTHER" ]; then
+  failed+=("ruff: $ruff_other finding(s) other than E501 > $RUFF_MAX_OTHER")
+fi
 
 # --- 3. Pylint (same scope and threshold as CI) ------------------------------
 step "pylint"
-# shellcheck disable=SC2046 # word splitting of the file list is intended
-pylint_out=$("$PY" -m pylint $(git ls-files '*.py' | grep -v '^examples/') \
+# CI lints the committed tree. Locally that means the files as they will be
+# once the work is committed: new files not yet added are included, and files
+# deleted but not yet staged are skipped (pylint scores 0.00 on a missing one).
+pylint_files=$(git ls-files --cached --others --exclude-standard '*.py' |
+  grep -v '^examples/' | while IFS= read -r file; do
+  [ -f "$file" ] && printf '%s\n' "$file"
+done)
+# shellcheck disable=SC2086 # word splitting of the file list is intended
+pylint_out=$("$PY" -m pylint $pylint_files \
   --recursive=y --fail-under="$PYLINT_FAIL_UNDER" --score=y 2>&1)
 pylint_rc=$?
 pylint_score=$(printf '%s\n' "$pylint_out" | grep -E 'rated at')
 echo "${pylint_score:-no score line produced}"
 if [ -z "$pylint_score" ]; then
   failed+=("pylint: no score produced (crash?) — rerun pylint to see output")
+elif printf '%s\n' "$pylint_out" | grep -qE ': F[0-9]{4}: '; then
+  failed+=("pylint: fatal error — $(printf '%s\n' "$pylint_out" | grep -E ': F[0-9]{4}: ' | head -n 1)")
 elif [ "$pylint_rc" -ne 0 ]; then
   failed+=("pylint: score below $PYLINT_FAIL_UNDER")
 fi
@@ -101,8 +119,10 @@ chk "src imports examples/local_lab/tests" \
   'grep -rnE "^\s*(from|import) (examples|local_lab|tests)\b" src'
 chk "third-party lib outside adapters" \
   'grep -rnE "^\s*(from|import) (shapely|networkx|numpy|pydantic|simpy)\b" src/ometeotl_core src/ometeotl_foundations'
-chk "yaml outside io/validation.syntactic" \
-  'grep -rlE "^\s*(import|from) yaml" src | grep -vE "ometeotl_core[/\\\\](io[/\\\\](exporters|importers)|validation[/\\\\]syntactic)\.py"'
+chk "yaml outside io.exporters/validation.syntactic" \
+  'grep -rlE "^\s*(import|from) yaml" src | grep -vE "ometeotl_core[/\\\\](io[/\\\\]exporters|validation[/\\\\]syntactic)\.py"'
+chk "third-party text parsed outside the safe parser" \
+  'grep -rnE "yaml\.(safe_load|load|load_all|unsafe_load|full_load)\(|json\.loads?\(" src | grep -vE "ometeotl_core[/\\\\](validation[/\\\\]syntactic|generation[/\\\\]llm_integration)\.py"'
 chk "module-level outward import in model" \
   'grep -rnE "^(from|import) ometeotl_core\.(generation|io|validation|game|generic)|^from \.\.(generation|io|validation|game|generic)" src/ometeotl_core/model'
 chk "LLM provider named in src" \

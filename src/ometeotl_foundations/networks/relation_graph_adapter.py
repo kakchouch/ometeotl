@@ -22,7 +22,7 @@ Design notes:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, FrozenSet, List, Mapping, Tuple
+from typing import Any, FrozenSet, List, Mapping, Tuple
 
 from ometeotl_core.model.space_relations import (
     SPACE_RELATION_TYPES,
@@ -31,6 +31,30 @@ from ometeotl_core.model.space_relations import (
 )
 
 from .graph import Graph, JsonMap, NodeId
+
+
+def relation_neighbors(
+    relation_graph: SpaceRelationGraph,
+    node_id: NodeId,
+    relation_type: str,
+) -> List[NodeId]:
+    """Return the sorted neighbours of *node_id* for one relation type.
+
+    Symmetric types (adjacent_to, intersects_with) connect in both
+    directions; directed and unknown types yield out-neighbours only. Uses
+    the graph's source/target index: the cost is the node's degree, not the
+    size of the graph.
+    """
+    rel_def = SPACE_RELATION_TYPES.get(relation_type)
+    nbrs = {
+        r.target_space_id for r in relation_graph.relations_from(node_id, relation_type)
+    }
+    if rel_def is not None and rel_def.is_symmetric:
+        nbrs.update(
+            r.source_space_id
+            for r in relation_graph.relations_to(node_id, relation_type)
+        )
+    return sorted(nbrs)
 
 
 @dataclass
@@ -92,42 +116,19 @@ class SpaceRelationGraphAdapter:
     def has_node(self, node_id: NodeId) -> bool:
         if node_id in self._node_ids:
             return True
-        for r in self._relation_graph.relations:
-            if r.relation_type == self._relation_type and (
-                r.source_space_id == node_id or r.target_space_id == node_id
-            ):
-                return True
-        return False
+        return bool(
+            self._relation_graph.relations_from(node_id, self._relation_type)
+            or self._relation_graph.relations_to(node_id, self._relation_type)
+        )
 
     def has_edge(self, source: NodeId, target: NodeId) -> bool:
-        """O(1) via SpaceRelationGraph._relation_keys."""
-        canonical = SpaceRelation(
-            source_space_id=source,
-            target_space_id=target,
-            relation_type=self._relation_type,
-        ).canonicalize()
-        key = (
-            canonical.source_space_id,
-            canonical.target_space_id,
-            canonical.relation_type,
-        )
-        return key in self._relation_graph._relation_keys
+        """O(1), delegated to ``SpaceRelationGraph.has_relation``."""
+        return self._relation_graph.has_relation(source, target, self._relation_type)
 
     def neighbors(self, node_id: NodeId) -> List[NodeId]:
         """For symmetric (undirected) types returns all adjacent IDs.
         For directed types returns out-neighbours only."""
-        rel_def = SPACE_RELATION_TYPES.get(self._relation_type)
-        is_symmetric = rel_def.is_symmetric if rel_def else False
-
-        nbrs: set[NodeId] = set()
-        for r in self._relation_graph.relations:
-            if r.relation_type != self._relation_type:
-                continue
-            if r.source_space_id == node_id:
-                nbrs.add(r.target_space_id)
-            elif is_symmetric and r.target_space_id == node_id:
-                nbrs.add(r.source_space_id)
-        return sorted(nbrs)
+        return relation_neighbors(self._relation_graph, node_id, self._relation_type)
 
     def degree(self, node_id: NodeId) -> int:
         return len(self.neighbors(node_id))

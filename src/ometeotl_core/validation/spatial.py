@@ -5,8 +5,8 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 from ometeotl_core.model.actions import Action
-from ometeotl_core.model.world import World
 from ometeotl_core.model.base import _str_from_data
+from ometeotl_core.model.world import World
 
 from .base import (
     SEVERITY_ERROR,

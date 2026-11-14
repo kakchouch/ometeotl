@@ -5,17 +5,14 @@ import json
 import pytest
 import yaml
 
-from tests.ometeotl_core._artifact_utils import (
-    write_json_artifact,
-    write_text_artifact,
-)
-
 from ometeotl_core.io import (
-    world_to_llm_view,
+    LLMViewBuilder,
+    LLMViewContext,
     world_from_json,
     world_from_mapping,
     world_from_yaml,
     world_to_json,
+    world_to_llm_view,
     world_to_yaml,
 )
 from ometeotl_core.model.actions import Action
@@ -23,11 +20,11 @@ from ometeotl_core.model.actors import Actor
 from ometeotl_core.model.base import ModelObject
 from ometeotl_core.model.goals import Goal
 from ometeotl_core.model.perception import (
-    Perception,
     PerceivedComponentLink,
     PerceivedMembership,
     PerceivedRelation,
     PerceivedSpace,
+    Perception,
 )
 from ometeotl_core.model.resources import Resource
 from ometeotl_core.model.space_relations import SpaceRelation
@@ -39,6 +36,10 @@ from ometeotl_core.validation import (
     SyntacticValidator,
     ValidationException,
     ValidationPipeline,
+)
+from tests.ometeotl_core._artifact_utils import (
+    write_json_artifact,
+    write_text_artifact,
 )
 
 
@@ -616,3 +617,250 @@ def test_llm_export_audit_writes_local_lab_artifact():
     )
 
     assert artifact_path.name == "llm_export_snapshot.json"
+
+
+# ---------------------------------------------------------------------------
+# Hostile input: every failure is a ValueError the caller can handle
+# ---------------------------------------------------------------------------
+
+
+_MALFORMED_WORLD_JSON = {
+    "graph is a number": '{"id":"w","object_type":"world","space_object_graph":5}',
+    "spaces is a list": (
+        '{"id":"w","object_type":"world","space_object_graph":{"spaces":[1]}}'
+    ),
+    "space entry is a number": (
+        '{"id":"w","object_type":"world","space_object_graph":{"spaces":{"s":5}}}'
+    ),
+    "membership is a number": (
+        '{"id":"w","object_type":"world",'
+        '"space_object_graph":{"object_memberships":[5]}}'
+    ),
+    "relations is a string": (
+        '{"id":"w","object_type":"world","space_relation_graph":{"relations":"abc"}}'
+    ),
+    "registry objects is a list": (
+        '{"id":"w","object_type":"world","model_registry":{"objects":[1]}}'
+    ),
+    "registry object is a string": (
+        '{"id":"w","object_type":"world","model_registry":{"objects":{"a":"x"}}}'
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "payload",
+    list(_MALFORMED_WORLD_JSON.values()),
+    ids=list(_MALFORMED_WORLD_JSON),
+)
+def test_world_from_json_reports_malformed_nested_entries(payload):
+    """A nested entry of the wrong type is a ValidationException, not a crash."""
+    with pytest.raises(ValidationException) as exc_info:
+        world_from_json(payload)
+
+    result = exc_info.value.result
+    assert result.valid is False
+    assert "IO-RECONSTRUCTION-FAILED" in [issue.code for issue in result.errors]
+    assert result.stage == "reconstruction"
+
+
+def test_world_import_reconstruction_failure_raises_even_without_raise_on_error():
+    """There is no world to return, so the failure cannot be swallowed."""
+    payload = {"id": "w", "object_type": "world", "space_object_graph": 5}
+
+    with pytest.raises(ValidationException) as exc_info:
+        world_from_mapping(payload, raise_on_error=False)
+
+    codes = [issue.code for issue in exc_info.value.result.errors]
+    assert codes == ["IO-RECONSTRUCTION-FAILED"]
+
+
+@pytest.mark.parametrize("importer", [world_from_json, world_from_yaml])
+def test_world_import_rejects_extreme_nesting_with_value_error(importer):
+    """Text nested beyond what the parser survives is a plain ValueError."""
+    with pytest.raises(ValueError):
+        importer("[" * 5_000 + "]" * 5_000)
+
+
+def test_world_from_yaml_rejects_alias_bomb():
+    """A few hundred bytes must not expand into tens of millions of nodes."""
+    lines = [
+        "id: w",
+        "object_type: world",
+        "attributes:",
+        "  a0: &a0 [" + ",".join(['"x"'] * 9) + "]",
+    ]
+    for level in range(1, 8):
+        references = ",".join(f"*a{level - 1}" for _ in range(9))
+        lines.append(f"  a{level}: &a{level} [{references}]")
+
+    with pytest.raises(ValueError, match="Shared references"):
+        world_from_yaml("\n".join(lines) + "\n")
+
+
+def test_world_from_yaml_rejects_self_referencing_document():
+    """A world that contains itself is refused before any traversal."""
+    document = "id: w\nobject_type: world\nattributes: &a\n  self: *a\n"
+
+    with pytest.raises(ValueError, match="self-referencing"):
+        world_from_yaml(document)
+
+
+def test_world_from_mapping_rejects_self_referencing_mapping():
+    """Native mappings get the same structural guard as parsed text."""
+    payload: dict = {"id": "w", "object_type": "world"}
+    payload["attributes"] = {"self": payload}
+
+    with pytest.raises(ValueError, match="self-referencing"):
+        world_from_mapping(payload)
+
+
+def test_world_from_yaml_date_like_values_survive_json_export():
+    """A YAML world with date-like scalars still exports as JSON."""
+    document = (
+        "id: w-dates\n"
+        "object_type: world\n"
+        "state:\n"
+        "  since: 2024-01-01\n"
+        "  at: 2024-01-01T10:00:00Z\n"
+    )
+
+    world = world_from_yaml(document).world
+    exported = json.loads(world_to_json(world))
+
+    assert world.state["since"] == "2024-01-01"
+    assert exported["state"] == {"since": "2024-01-01", "at": "2024-01-01T10:00:00Z"}
+    assert world_from_yaml(world_to_yaml(world)).world.state == world.state
+
+
+def test_world_from_yaml_accepts_ordinary_anchors():
+    """Anchors used to share a small block keep working."""
+    document = (
+        "id: w-anchors\n"
+        "object_type: world\n"
+        "attributes:\n"
+        "  defaults: &d {size: 1}\n"
+        "  zone_a: *d\n"
+        "  zone_b: *d\n"
+    )
+
+    world = world_from_yaml(document).world
+    world.attributes["zone_a"]["size"] = 2
+
+    assert world.attributes["zone_b"] == {"size": 1}
+    assert world.attributes["defaults"] == {"size": 1}
+
+
+# ---------------------------------------------------------------------------
+# LLM views: shape, flags and insulation
+# ---------------------------------------------------------------------------
+
+
+def test_generic_llm_view_has_a_stable_shape():
+    """An object without a dedicated view always exposes the same structure."""
+    obj = ModelObject(
+        id="generic-1",
+        object_type="Widget",
+        attributes={"b": 1, "a": {"y": 1, "x": 2}},
+        relations={"linked": ["z", "a"], "empty": []},
+    )
+
+    view = obj.to_llm_view()
+
+    assert view == {
+        "id": "generic-1",
+        "type": "widget",
+        "attributes": {"a": {"x": 2, "y": 1}, "b": 1},
+        "relations": {"empty": [], "linked": ["a", "z"]},
+        "reality": {
+            "attributes": {"a": {"x": 2, "y": 1}, "b": 1},
+            "state": {},
+            "relations": {"empty": [], "linked": ["a", "z"]},
+        },
+        "perception": None,
+        "epistemic": {
+            "status": "certain",
+            "meaning": "Ontological model object",
+            "distinctions": [
+                "reality",
+                "perception",
+                "belief",
+                "hypothesis",
+                "projection",
+            ],
+            "has_perception": False,
+        },
+    }
+    assert list(view) == [
+        "id",
+        "type",
+        "attributes",
+        "relations",
+        "reality",
+        "perception",
+        "epistemic",
+    ]
+
+
+def test_space_llm_view_reports_abstract_flag_from_attributes():
+    """The highlighted properties must agree with the space's attributes."""
+    abstract = Space(id="abstract-zone")
+    abstract.is_abstract = True
+
+    abstract_view = abstract.to_llm_view()
+    plain_view = Space(id="plain-zone").to_llm_view()
+
+    assert abstract_view["attributes"]["is_abstract"] is True
+    assert abstract_view["properties"] == {"is_abstract": True, "is_temporal": False}
+    assert plain_view["properties"] == {"is_abstract": False, "is_temporal": False}
+
+
+def test_llm_view_blocks_alias_neither_each_other_nor_the_model():
+    """Editing one block of a view changes nothing else."""
+    actor = Actor(id="actor-view-1", attributes={"profile": {"k": [1]}})
+
+    view = actor.to_llm_view()
+    view["attributes"]["profile"]["k"].append(2)
+
+    assert view["reality"]["attributes"]["profile"]["k"] == [1]
+    assert actor.attributes["profile"]["k"] == [1]
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        {},
+        {"include_attributes": False},
+        {"include_state": False},
+        {"include_relations": False},
+        {"include_provenance": True, "include_context": True},
+        {
+            "include_attributes": False,
+            "include_state": False,
+            "include_relations": False,
+        },
+    ],
+)
+def test_llm_view_flags_apply_to_top_level_and_reality_alike(flags):
+    """One rule decides what a flag exposes, at the top level and in reality."""
+    actor = Actor(
+        id="actor-view-2",
+        attributes={"x": 1},
+        state={"s": 1},
+        provenance={"p": 1},
+        context={"c": 1},
+    )
+    actor.add_relation("goal", "goal-1")
+
+    view = LLMViewBuilder().actor_view(actor, context=LLMViewContext(**flags))
+    top_level = {
+        key: view[key]
+        for key in ("attributes", "state", "relations", "provenance", "context")
+        if key in view
+    }
+
+    assert top_level == view["reality"]
+    assert ("attributes" in view) is flags.get("include_attributes", True)
+    assert ("state" in view) is flags.get("include_state", True)
+    assert ("provenance" in view) is flags.get("include_provenance", False)
+    assert ("context" in view) is flags.get("include_context", False)

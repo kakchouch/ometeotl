@@ -23,7 +23,7 @@ Design notes:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, Generic, Mapping, TypeVar
+from typing import Any, Callable, Generic, Mapping, TypeVar
 
 from ometeotl_core.model.base import JsonMap, ObjectId, _canonical_json_map
 from ometeotl_core.model.spaces import Space

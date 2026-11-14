@@ -18,16 +18,23 @@ from dataclasses import dataclass, field
 from typing import Any, List, Mapping, Optional
 
 from .base import (
-    _base_kwargs_from_typed_payload,
-    _dict_from_data,
-    _str_from_data,
     JsonMap,
     ModelObject,
     ObjectId,
+    _base_kwargs_from_typed_payload,
     _canonical_json_map,
+    _context_payload,
+    _dict_from_data,
+    _first_node_on_cycle,
+    _generate_from_context,
+    _metadata_with_promoted_keys,
+    _nested_list_from_data,
+    _nested_mapping_from_data,
     _require_in,
+    _require_mapping_payload,
     _require_non_empty,
     _require_non_null_string,
+    _str_from_data,
     _validated_unit_interval,
 )
 
@@ -151,8 +158,12 @@ class Goal(ModelObject):
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "Goal":
         """Reconstruct a goal from its canonical representation."""
-        raw_priority = data.get("priority")
-        priority_value = float(raw_priority) if raw_priority is not None and raw_priority != "" else 1.0
+        raw_priority = _require_mapping_payload(data).get("priority")
+        priority_value = (
+            float(raw_priority)
+            if raw_priority is not None and raw_priority != ""
+            else 1.0
+        )
         return cls(
             **_base_kwargs_from_typed_payload(data, "goal"),
             actor_id=_require_non_null_string(data, "actor_id"),
@@ -169,59 +180,38 @@ class Goal(ModelObject):
             parent_goal_id=(
                 str(data["parent_goal_id"]) if data.get("parent_goal_id") else None
             ),
-            child_goal_ids=[str(gid) for gid in (data.get("child_goal_ids") or [])],
-            strategy_ids=[str(sid) for sid in (data.get("strategy_ids") or [])],
+            child_goal_ids=[
+                str(gid) for gid in _nested_list_from_data(data, "child_goal_ids")
+            ],
+            strategy_ids=[
+                str(sid) for sid in _nested_list_from_data(data, "strategy_ids")
+            ],
         )
 
     @classmethod
     def from_context(cls, context: Mapping[str, Any]) -> "Goal":
         """Build a goal from contextual payload via generation pipeline."""
-        from ometeotl_core.generation import (
-            ContextualGenerationPipeline,
-            GenerationContext,
-        )
+        from ometeotl_core.generation import GenerationContext
         from ometeotl_core.generation.context import _base_context_kwargs
-        from ometeotl_core.validation import (
-            StructuralValidator,
-            ValidationException,
-            ValidationPipeline,
-        )
 
-        payload = dict(context)
-        goal_id = str(payload.get("id") or "")
-        if not goal_id:
-            raise ValueError("Goal.from_context requires non-empty 'id'")
-
-        metadata = dict(payload.get("metadata") or {})
-        for key in (
-            "actor_id",
-            "kind",
-            "priority",
-            "status",
-            "horizon",
-            "target_condition",
-        ):
-            if key in payload and key not in metadata:
-                metadata[key] = payload[key]
-
+        payload, goal_id = _context_payload(context, cls.__name__)
         generation_context = GenerationContext(
             kind="goal",
             id=goal_id,
             **_base_context_kwargs(payload),
-            metadata=metadata,
+            metadata=_metadata_with_promoted_keys(
+                payload,
+                (
+                    "actor_id",
+                    "kind",
+                    "priority",
+                    "status",
+                    "horizon",
+                    "target_condition",
+                ),
+            ),
         )
-
-        pipeline = ContextualGenerationPipeline(
-            validation_pipeline=ValidationPipeline(validators=[StructuralValidator()])
-        )
-        result = pipeline.generate(generation_context)
-        if result.validation is not None and not result.validation.valid:
-            raise ValidationException(result.validation)
-        if not isinstance(result.generated, cls):
-            raise TypeError(
-                f"Goal.from_context expected generated Goal, got {type(result.generated).__name__}"
-            )
-        return result.generated
+        return _generate_from_context(cls, generation_context)
 
 
 @dataclass
@@ -240,12 +230,16 @@ class GoalDecompositionTree:
             self.root_goal_id,
             "GoalDecompositionTree root_goal_id cannot be empty",
         )
-        if self.root_goal_id not in self.goals:
+        self._require_valid_root()
+
+    def _require_valid_root(self) -> None:
+        """The root must be a registered goal without a parent."""
+        root_goal = self.goals.get(self.root_goal_id)
+        if root_goal is None:
             raise ValueError(
                 f"GoalDecompositionTree root_goal_id '{self.root_goal_id}' "
                 "must reference a registered goal"
             )
-        root_goal = self.goals[self.root_goal_id]
         if root_goal.parent_goal_id is not None:
             raise ValueError(
                 f"GoalDecompositionTree root goal '{self.root_goal_id}' "
@@ -282,17 +276,7 @@ class GoalDecompositionTree:
 
     def validate_tree(self) -> None:
         """Validate structural integrity: no cycles, all refs valid, root has no parent."""
-        # Validate root has no parent
-        root_goal = self.goals.get(self.root_goal_id)
-        if root_goal is None:
-            raise ValueError(
-                f"GoalDecompositionTree root_goal_id '{self.root_goal_id}' "
-                "must reference a registered goal"
-            )
-        if root_goal.parent_goal_id is not None:
-            raise ValueError(
-                "GoalDecompositionTree root goal must not have a parent_goal_id"
-            )
+        self._require_valid_root()
 
         # Validate all child references resolve to existing goals
         for goal_id, goal in self.goals.items():
@@ -308,24 +292,11 @@ class GoalDecompositionTree:
                         f"'{goal.parent_goal_id}'"
                     )
 
-        # Validate no cycles using DFS
-        visited: set[ObjectId] = set()
-        rec_stack: set[ObjectId] = set()
-
-        def has_cycle_from(goal_id: ObjectId) -> bool:
-            visited.add(goal_id)
-            rec_stack.add(goal_id)
-            goal = self.goals[goal_id]
-            for child_id in goal.child_goal_ids:
-                if child_id not in visited:
-                    if has_cycle_from(child_id):
-                        return True
-                elif child_id in rec_stack:
-                    return True
-            rec_stack.remove(goal_id)
-            return False
-
-        if has_cycle_from(self.root_goal_id):
+        # No cycle may be reachable from the root.
+        child_ids = {
+            goal_id: goal.child_goal_ids for goal_id, goal in self.goals.items()
+        }
+        if _first_node_on_cycle(child_ids, [self.root_goal_id]) is not None:
             raise ValueError("GoalDecompositionTree contains a cycle")
 
     def to_dict(self) -> JsonMap:
@@ -341,19 +312,13 @@ class GoalDecompositionTree:
     def from_dict(cls, data: Mapping[str, Any]) -> "GoalDecompositionTree":
         """Reconstruct a goal decomposition tree from mapping data."""
         root_goal_id = _require_non_null_string(data, "root_goal_id")
-        goals_data = data.get("goals") or {}
         goals = {
             goal_id: Goal.from_dict(goal_data)
-            for goal_id, goal_data in goals_data.items()
+            for goal_id, goal_data in _nested_mapping_from_data(data, "goals").items()
         }
         tree = cls(root_goal_id=root_goal_id, goals=goals)
         tree.validate_tree()
         return tree
-
-
-def _default_goal_id(index: int, actor_id: ObjectId, kind: str) -> ObjectId:
-    """Generate a deterministic goal ID."""
-    return f"goal-{index:04d}-{actor_id}-{kind}"
 
 
 def _default_hierarchy_goal_id(

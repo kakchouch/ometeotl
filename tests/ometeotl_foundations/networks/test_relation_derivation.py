@@ -43,19 +43,8 @@ class TestDerivation:
         assert len(sgraph.relations) == 2
 
     def test_self_loops_skipped(self):
-        g = AdjacencyGraph.create(directed=True)
-        g.add_node("A")
-        # Self-loops can't be stored in AdjacencyGraph for directed graphs,
-        # but if the graph reports them we must skip.  Simulate via a custom
-        # read-only adapter that includes a self-loop edge.
-        from ometeotl_core.model.space_relations import SpaceRelationGraph
-        from ometeotl_foundations.networks.relation_graph_adapter import (
-            SpaceRelationGraphAdapter,
-        )
-
-        rg = SpaceRelationGraph()
-        adapter = SpaceRelationGraphAdapter(rg)
-
+        # If a graph reports a self-loop edge, derivation must skip it.
+        # Simulated with a minimal read-only graph exposing one such edge.
         class SelfLoopGraph:
             is_directed = False
             node_count = 1

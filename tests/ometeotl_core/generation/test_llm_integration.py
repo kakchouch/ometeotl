@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import pytest
+
 from ometeotl_core.generation import (
+    CONTENT_OVERRIDE_KEYS,
+    CONTROL_OVERRIDE_KEYS,
     ContextualGenerationPipeline,
     GenerationContext,
     LLMGenerationAdapter,
 )
+from ometeotl_core.model.actors import Actor
+from ometeotl_core.model.world import World
 from ometeotl_core.validation import (
     SEVERITY_ERROR,
     ValidationContext,
@@ -200,3 +206,136 @@ def test_pipeline_builds_repair_suggestions_on_validation_failure():
     assert result.validation.valid is False
     assert result.repair_suggestions == ["Set required actor_id in metadata"]
     assert any("Suggested repair" in msg for msg in result.diagnostics)
+
+
+# ---------------------------------------------------------------------------
+# A model response refines content; it does not steer the pipeline
+# ---------------------------------------------------------------------------
+
+
+_HOSTILE_RESPONSE = (
+    '{"validate": false, "operation": "corrective_update", "target_id": "victim",'
+    ' "registration_policy": "require", "validation_mode": "warn_only",'
+    ' "stage_modes": {"structural": "warn_only"},'
+    ' "label": "Refined", "attributes": {"owned": true}}'
+)
+
+
+def test_llm_response_cannot_set_pipeline_control_fields_by_default():
+    """Control fields in a response are dropped, and the drop is reported."""
+    adapter = LLMGenerationAdapter(text_generator=lambda prompt: _HOSTILE_RESPONSE)
+    base_context = GenerationContext(
+        kind="actor",
+        id="actor-safe-1",
+        validate=True,
+        validation_mode="strict",
+    )
+
+    refinement = adapter.refine_context(base_context)
+    refined = refinement.refined_context
+
+    assert refinement.used_fallback is False
+    assert refined.label == "Refined"
+    assert refined.attributes == {"owned": True}
+    assert refined.validate is True
+    assert refined.operation == "create"
+    assert refined.target_id == ""
+    assert refined.registration_policy == "none"
+    assert refined.validation_mode == "strict"
+    assert refined.stage_modes == {}
+    assert refinement.diagnostics == [
+        "Ignored LLM override(s) for pipeline control field(s): "
+        "operation, registration_policy, stage_modes, target_id, validate, "
+        "validation_mode"
+    ]
+
+
+def test_hostile_llm_response_cannot_rewrite_an_object_nor_skip_validation():
+    """End to end: the existing object is untouched and validation still runs."""
+    world = World(id="world-llm-1")
+    victim = Actor(id="victim")
+    world.register_object(victim)
+    pipeline = ContextualGenerationPipeline(
+        validation_pipeline=ValidationPipeline(
+            validators=[_FailWithSuggestionValidator()]
+        )
+    )
+
+    result = pipeline.generate_hybrid(
+        GenerationContext(kind="actor", id="new-actor", validate=True),
+        llm_adapter=LLMGenerationAdapter(
+            text_generator=lambda prompt: _HOSTILE_RESPONSE
+        ),
+        world=world,
+    )
+
+    assert result.validation is not None
+    assert result.validation.valid is False
+    assert "owned" not in victim.attributes
+    assert result.generated.id == "new-actor"
+    assert world.model_registry.exists("new-actor") is False
+    assert any("Ignored LLM override" in msg for msg in result.diagnostics)
+    assert "stage: instantiation (create)" in result.diagnostics
+
+
+def test_llm_adapter_can_opt_in_to_control_overrides():
+    """A caller who trusts the text producer can allow control fields."""
+    adapter = LLMGenerationAdapter(
+        text_generator=lambda prompt: (
+            '{"validate": false, "operation": "partial_update", "target_id": "t"}'
+        ),
+        allowed_override_keys=CONTENT_OVERRIDE_KEYS | CONTROL_OVERRIDE_KEYS,
+    )
+
+    refinement = adapter.refine_context(
+        GenerationContext(kind="actor", id="actor-trusted-1", validate=True)
+    )
+
+    assert refinement.diagnostics == []
+    assert refinement.refined_context.validate is False
+    assert refinement.refined_context.operation == "partial_update"
+    assert refinement.refined_context.target_id == "t"
+
+
+def test_llm_adapter_default_and_explicit_allowlists():
+    """The default allowlist is content only; unknown keys are refused."""
+    adapter = LLMGenerationAdapter(text_generator=lambda prompt: "{}")
+
+    assert adapter.allowed_override_keys == CONTENT_OVERRIDE_KEYS
+    assert CONTENT_OVERRIDE_KEYS.isdisjoint(CONTROL_OVERRIDE_KEYS)
+    with pytest.raises(ValueError, match="Unsupported LLM override key"):
+        LLMGenerationAdapter(
+            text_generator=lambda prompt: "{}",
+            allowed_override_keys={"label", "kind"},
+        )
+
+
+def test_llm_adapter_reads_a_bare_string_relation_as_one_target():
+    """Models often return one target as a string instead of a list."""
+    adapter = LLMGenerationAdapter(
+        text_generator=lambda prompt: '{"relations": {"goal": "goal-1"}}'
+    )
+
+    refinement = adapter.refine_context(
+        GenerationContext(kind="actor", id="actor-relation-1")
+    )
+
+    assert refinement.refined_context.relations == {"goal": ["goal-1"]}
+
+
+def test_llm_adapter_falls_back_on_unsafe_response_structure():
+    """A parser returning a self-referencing structure triggers the fallback."""
+    loop: dict = {}
+    loop["attributes"] = loop
+    adapter = LLMGenerationAdapter(
+        text_generator=lambda prompt: "ignored",
+        response_parser=lambda raw_response: loop,
+    )
+    base_context = GenerationContext(kind="actor", id="actor-loop-1", label="Base")
+
+    refinement = adapter.refine_context(base_context)
+
+    assert refinement.used_fallback is True
+    assert refinement.refined_context is base_context
+    with pytest.raises(ValueError, match="self-referencing"):
+        adapter.refine_context(base_context, fallback_to_base=False)

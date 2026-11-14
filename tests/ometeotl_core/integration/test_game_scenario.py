@@ -9,10 +9,6 @@ Audit artifact written to local_lab/artifacts/generation/game_scenario.json.
 
 import json
 
-import pytest
-
-from tests.ometeotl_core._artifact_utils import write_json_artifact
-
 from ometeotl_core.game.best_response import BestResponseCalculator
 from ometeotl_core.game.game_state import GameState, PlayerProfile
 from ometeotl_core.game.normal_form import IndependentPayoffFunction, NormalFormGame
@@ -25,6 +21,7 @@ from ometeotl_core.model.projection import ProjectedPerceptionState
 from ometeotl_core.model.spaces import Space
 from ometeotl_core.model.strategies import Strategy, StrategyNode, StrategyOutcomeBranch
 from ometeotl_core.model.world import World
+from tests.ometeotl_core._artifact_utils import write_json_artifact
 
 
 def _build_world() -> World:

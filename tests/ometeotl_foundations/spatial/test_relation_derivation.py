@@ -1,7 +1,5 @@
 """Tests for derive_space_relations."""
 
-import pytest
-
 from ometeotl_core.model.spaces import Space
 from ometeotl_foundations.spatial.bounding_box import BoundingBox
 from ometeotl_foundations.spatial.geometric_space import GeometricSpace

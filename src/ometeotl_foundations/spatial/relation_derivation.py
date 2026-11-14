@@ -9,9 +9,11 @@ adjacency), enforcing all algebraic constraints defined in core.
 Design notes:
 - Containment is checked before intersection: if A contains B, they are
   not additionally recorded as intersecting.
-- Adjacency (adjacent_to) is derived only when a positive
-  ``adjacency_tolerance`` is given and no containment or intersection
-  relation was detected.
+- Adjacency (adjacent_to) is derived only when no containment or
+  intersection relation was detected. ``intersects`` follows DE-9IM, so
+  spaces that merely touch count as intersecting: with intersection
+  derivation enabled, adjacency needs a positive ``adjacency_tolerance``
+  and describes spaces separated by a small gap.
 - When two geometries have different concrete types, comparison falls
   back to their ``.bounds`` (both always return BoundingBox).  This is
   documented in the function docstring.
@@ -28,7 +30,6 @@ from typing import Iterable, List
 
 from ometeotl_core.model.space_relations import SpaceRelation, SpaceRelationGraph
 
-from .bounding_box import BoundingBox
 from .geometric_space import GeometricSpace
 from .geometry import Geometry
 
@@ -72,10 +73,14 @@ def derive_space_relations(
        ``A.geometry.contains(B.geometry)``.
     2. **contains_space** (B contains A): symmetric containment check.
     3. **intersects_with**: if ``derive_intersection`` and the geometries
-       share interior area (and neither contains the other).
+       have at least one point in common (and neither contains the other).
+       Boundary contact counts: two spaces sharing only an edge or a corner
+       are reported here, not as adjacent.
     4. **adjacent_to**: if ``derive_adjacency`` and
-       ``distance(A, B) <= adjacency_tolerance`` (with the default of
-       0.0, only touching boundaries qualify).
+       ``distance(A, B) <= adjacency_tolerance``. Since touching spaces are
+       already caught by step 3, this step reports spaces separated by a gap
+       of at most ``adjacency_tolerance``; pass ``derive_intersection=False``
+       to have touching spaces reported as adjacent instead.
 
     Args:
         spaces: GeometricSpace objects to include.  The caller decides
@@ -84,8 +89,10 @@ def derive_space_relations(
         skip_abstract: When True (default), spaces where
             ``space.is_abstract`` is True are silently excluded.
         adjacency_tolerance: Maximum distance (in the geometry's native
-            units) at which two non-overlapping spaces are considered
-            adjacent.  Set to 0.0 to require exact boundary contact.
+            units) at which two spaces with no point in common are
+            considered adjacent.  With 0.0, only exact boundary contact
+            qualifies, which step 3 already reports as an intersection
+            unless ``derive_intersection`` is False.
             Units are those of the respective coordinate systems — no
             conversion is performed.
         derive_containment: Include ``contains_space`` relations.
