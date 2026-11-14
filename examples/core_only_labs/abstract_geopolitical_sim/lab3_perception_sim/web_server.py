@@ -40,6 +40,7 @@ _autorun_thread: threading.Thread | None = None
 
 STATIC_DIR = Path(__file__).parent / "web"
 PORT = 8767  # Different port from Lab 2 to avoid conflicts
+MAX_BODY_BYTES = 1_000_000  # largest request body the lab will read
 
 
 # --------------------------------------------------------------------------- #
@@ -99,20 +100,47 @@ class _Handler(BaseHTTPRequestHandler):
         self._send_json({"error": msg}, status)
 
     def _read_json_body(self) -> dict:
-        length = int(self.headers.get("Content-Length", 0))
-        if length == 0:
+        """Return the JSON object sent by the client, or {} for anything else.
+
+        The body comes from the network: a missing, negative, oversized or
+        non-numeric Content-Length, invalid JSON, or a JSON value that is not
+        an object must not crash the handler.
+        """
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            return {}
+        if length <= 0 or length > MAX_BODY_BYTES:
             return {}
         raw = self.rfile.read(length)
         try:
-            return json.loads(raw)
-        except json.JSONDecodeError:
+            body = json.loads(raw)
+        except (ValueError, RecursionError):
             return {}
+        return body if isinstance(body, dict) else {}
+
+    @staticmethod
+    def _resolve_static_file(path: str) -> Path | None:
+        """Return the file to serve for *path*, or None if it is not servable.
+
+        Only regular files located inside STATIC_DIR are served. Without this
+        check a request such as "/../engine.py" or "/C:/Windows/win.ini" would
+        return any file readable by the user running the lab.
+        """
+        static_root = STATIC_DIR.resolve()
+        try:
+            file_path = (static_root / path.lstrip("/")).resolve()
+            if static_root not in file_path.parents or not file_path.is_file():
+                return None
+        except (OSError, ValueError):
+            return None
+        return file_path
 
     def _serve_static(self, path: str) -> None:
         if path == "/" or path == "":
             path = "/index.html"
-        file_path = STATIC_DIR / path.lstrip("/")
-        if not file_path.exists() or not file_path.is_file():
+        file_path = self._resolve_static_file(path)
+        if file_path is None:
             self.send_response(404)
             self.end_headers()
             return
