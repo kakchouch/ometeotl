@@ -26,7 +26,14 @@ permissions:
 
 jobs:
   update-contributors:
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    # Only a run of the trusted "Ometeotl Rank" definition may feed this job.
+    # A pull_request_target run always executes the workflow file of the base
+    # branch. Without the event check, a fork could ship its own workflow named
+    # "Ometeotl Rank" (triggered by pull_request) and upload a forged rank-data
+    # artifact, which this job would then commit to develop with the bot token.
+    if: >
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request_target'
     runs-on: ubuntu-latest
 
     steps:
