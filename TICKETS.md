@@ -1,0 +1,153 @@
+# TICKETS — feedback to fix
+
+One ticket per line: `- [ ] description`, ticked `- [x]` once fixed.
+Grouped by theme under `##` headings, created as needed.
+Roadmaps and design work go in [`PLAN.md`](PLAN.md).
+
+<!--
+Example:
+
+## Validation
+
+- [ ] Short description of the problem (file:line if known)
+-->
+
+<!-- Everything below comes from the full review of 2026-11-14 (code review, DRY,
+     security, performance). Ticked lines were fixed in that review, each with tests;
+     open lines need a design decision or belong to a separate piece of work. -->
+
+## Performance
+
+- [x] `copy.deepcopy` of a world-bound object followed its mutation guard and copied the whole world: `Sensor.sense()` took 7 s for 400 spaces and every perceived space carried a hidden copy of reality. `ModelObject.__deepcopy__` now detaches the copy (5 ms) (`src/ometeotl_core/model/base.py`).
+- [x] `SpaceRelationGraph.add_relation` re-sorted and re-keyed the whole list on every insertion (0.82 s for 4 000 relations); sorted insertion brings it to 0.01 s (`src/ometeotl_core/model/space_relations.py`).
+- [x] `relations_from`, `relations_to`, `neighbors_of`, `children_of`, `parents_of` scanned every relation; a source/target index answers in O(degree) and rebuilds itself if `relations` is edited directly.
+- [x] `AdjacencyGraph.neighbors` and `degree` scanned every node on undirected graphs; edges are now stored under both endpoints (`src/ometeotl_foundations/networks/adjacency_graph.py`).
+- [x] `AdjacencyNetworkSpace.neighbors`, `has_node`, `remove_node` and `SpaceRelationGraphAdapter.neighbors`, `has_node` scanned the whole relation list; they use the core index.
+- [x] A serialized world was parsed twice on import, by the importer then by the syntactic stage: `world_from_yaml` went from 967 ms to 500 ms on a 600-object world (`src/ometeotl_core/io/importers.py`).
+- [x] `_deep_plain_copy` called `copy.deepcopy` on every scalar, and per-node `isinstance` checks used `typing.Mapping`; both now take a fast path (`model/base.py`, `validation/syntactic.py`).
+- [x] `world_view` walked the registry six times to group members by type; one pass now (`src/ometeotl_core/io/llm_export.py`).
+
+## Authority
+
+- [x] `World.disable_authority_mode()` needed no token: any holder of the world could drop the boundary. The token is now required while the mode is on; `AuthorityCommandHandler.close()` passes it (`src/ometeotl_core/model/world.py`).
+- [x] `GuardedJsonDict |= …` and `GuardedJsonList *= n` wrote past the mutation guard (`model/base.py`).
+- [x] A guarded container placed in a second owner was re-bound in place: an object of a locked world became writable once its copy was registered in another world. Containers owned elsewhere are now copied.
+- [x] `ModelObject.from_dict` and `GenericObject.from_dict` aliased the nested containers of their payload (the root of the leak above).
+- [x] `AuthorityCommandHandler.submit` raised `AttributeError` / `RecursionError` on a malformed payload instead of rejecting the command (`src/ometeotl_core/generic/authority.py`).
+- [x] Authority tokens were generated with `uuid4` and compared with `!=`; now `secrets.token_hex` and a constant-time comparison.
+- [x] `GuardedJsonDict.pop(missing)` returned `None` where a plain dict raises `KeyError`: the same object behaved differently before and after registration.
+- [x] An unregistered object stayed frozen by, and kept a reference to, the world it had left; `unregister_object` releases its guard.
+- [x] `World.add_object_to_space` left the object registered when the target space did not exist.
+- [ ] Authority mode does not guard the two graphs: `world.space_object_graph` and `world.space_relation_graph` can be mutated directly without the token (`src/ometeotl_core/model/world.py`). Needs a design decision (a guard hook on the graphs, as the registry has).
+- [ ] `AuthorityCommandHandler.submit` holds a non-reentrant lock while a custom command handler runs: a handler calling `submit` or reading `audit_log` deadlocks (`src/ometeotl_core/generic/authority.py`).
+- [ ] Any known actor may issue any allowlisted command, including unregistering another actor; per-command authorization is not modelled (`authority.py`, `submit`).
+
+## Serialization and IO
+
+- [x] A 421-byte YAML alias bomb kept `world_from_yaml` busy for 40 s; a self-referencing or deeply nested document raised `RecursionError`. One guarded parser, `parse_serialized_payload`, now refuses them (`src/ometeotl_core/validation/syntactic.py`).
+- [x] JSON/YAML parsing was implemented twice, in `io/importers.py` and `validation/syntactic.py`; the importers now call the single parser.
+- [x] A world payload with a wrongly typed nested entry raised `AttributeError` / `TypeError` from deep inside `from_dict`; it is reported as a `ValidationException` (`IO-RECONSTRUCTION-FAILED`).
+- [x] Every core `from_dict` read nested containers with a bare `data.get(...)`: 20 sites now go through `_require_mapping_payload`, `_nested_mapping_from_data`, `_nested_list_from_data`, and fail with `TypeError` / `ValueError` only.
+- [x] A string given where a list of ids was expected was split into characters (relation targets, `child_goal_ids`, `strategy_ids`).
+- [x] YAML turned `2024-01-01` into a `date`, which `world_to_json` then refused; an impossible date raised a bare `ValueError`. Date-like scalars stay strings.
+- [x] `to_dict()` returned the live guarded containers of the model, unsorted below the first level. It now returns plain copies, canonical at every depth (`_canonical_json_map`).
+- [x] `UtilityFrame.to_dict` did not sort its metadata; `CommandEnvelope.to_dict` re-implemented the canonical ordering.
+- [x] `AdjacencyGraph.to_dict` only listed nodes that had metadata: an isolated node was lost on a round trip. All nodes are listed, sorted.
+- [x] `SpaceObjectGraph` sorted memberships by one key in its constructor and inserted them by another.
+- [x] The schema version literal `"1.0"` was repeated in `Perception` and in the perception builder.
+- [ ] `world_to_json` writes `NaN` / `Infinity` for non-finite floats: invalid JSON for strict parsers, and `NaN` breaks round-trip equality. Decide between refusing them and keeping them (`src/ometeotl_core/io/exporters.py`).
+- [ ] Explicit YAML tags (`!!set`, `!!binary`, `!!timestamp`) still yield values JSON cannot represent; only implicit date-like scalars are kept as strings (`src/ometeotl_core/validation/syntactic.py`).
+- [ ] `SpaceObjectGraph.from_dict`, `GoalDecompositionTree.from_dict` and `Perception.from_dict` do not check that a mapping key matches the `id` of the object stored under it (`WorldModelRegistry.from_dict` does).
+- [ ] Sub-spaces are always rebuilt as plain `Space`: a `Space` subclass loses its type on a world round trip (`src/ometeotl_core/model/spaces.py`, `SpaceObjectGraph.from_dict`).
+
+## Validation
+
+- [x] `SyntacticValidator` raised on text it could not parse (`RecursionError`, bare `ValueError` from PyYAML) instead of returning `SYN-PARSE-FAILED`.
+- [x] `EpistemicValidator` recursed once per nesting level and never terminated on a self-referencing payload; the scan is iterative and visits each mapping once.
+- [x] `TemporalValidator` read naive datetimes in the host's local time: the verdict depended on the machine's timezone and a date before 1970 raised `OSError` on Windows. Naive values are read as UTC.
+- [x] A `NaN` interaction time passed every validity interval.
+- [x] `StructuralValidator` let `AttributeError` escape when a strategy or goal-tree payload held a wrongly typed entry (fixed through the `from_dict` helpers).
+
+## LLM views (P-6)
+
+- [x] `space_view` reported `is_abstract: false` for an abstract space: it read the flag at the top level of the serialized space instead of in its attributes.
+- [x] `_build_base_view` and `_build_reality_block` implemented the same `include_*` rules twice; the fallback view of `ModelObject.to_llm_view` duplicated the epistemic block inside `model/`. One implementation each, in `io/llm_export.py`.
+- [x] The top-level fields of a view and its `reality` block shared their nested containers.
+- [ ] `goal_view` and `strategy_view` fill a `structure` block from relations the builders never set (always empty); the goal view omits `actor_id`, `kind`, `priority`, `status`, `target_condition` and the parent/child links (`src/ometeotl_core/io/llm_export.py`).
+- [ ] `LLMViewContext.seen_ids` and `reference_style` are written but never read: the cycle handling its docstring announces does not exist (`llm_export.py`).
+
+## Generation
+
+- [x] A model response could set `validate`, `validation_mode`, `stage_modes`, `operation`, `target_id` and `registration_policy`: it could switch off its own validation and rewrite another object of the world. `LLMGenerationAdapter` now accepts content fields only, unless `allowed_override_keys` says otherwise (`src/ometeotl_core/generation/llm_integration.py`).
+- [x] The pipeline registered a generated object, and wrote an update to its target, before validating. Validation now comes first and a failure leaves the world untouched (F-18) (`src/ometeotl_core/generation/pipeline.py`).
+- [x] A relation target given as a bare string, by a context or by a model, was split into characters (`relation_targets`).
+- [x] The four `from_context` methods repeated the same pipeline call, validation check and type check (`_generate_from_context`).
+- [x] `_apply_partial_update` and `_apply_corrective_update` differed by three lines; `generate_hybrid` and `generate_from_text_response` rebuilt the same result.
+- [x] The builders repeated "metadata first, then context" twenty times (`_generation_value`).
+- [ ] `build_world` silently drops the `goals`, `strategies` and `actions` of a world `GenerationContext` (`src/ometeotl_core/generation/builders.py`).
+- [ ] `GenerationContext.copy_with` lists every field by hand: a field added to the dataclass is silently lost by copies (`src/ometeotl_core/generation/context.py`).
+- [ ] `generation/examples.py` ships demo code with `print` calls and domain-flavoured data inside the core package (P-1).
+
+## Model
+
+- [x] Projection change ids ignored the effect index in five of six branches: two effects of one type on one resource got the same id. `resource_transfer` was emitted but missing from `VALID_PROJECTED_PERCEPTION_CHANGE_TYPES`.
+- [x] The resource-effect projection was written out six times (consume / produce / transfer × stock / membership); one projector per effect type and a single change record now (`src/ometeotl_core/model/projection.py`).
+- [x] `Strategy.validate_tree` accepted cyclic strategies and raised `KeyError` on an empty child id.
+- [x] `GoalDecompositionTree` checked its root twice with different messages and detected cycles recursively (`RecursionError` on a long chain). Cycle detection is shared with strategies and iterative (`_first_node_on_cycle`).
+- [x] A `NaN` metric made strategy ranking order-dependent; `resolve_numeric_metrics` treats it as an invalid value.
+- [x] The canonical relation key was computed in three places, two of them reaching into `SpaceRelationGraph._relation_keys` from foundations; `has_relation` is the public entry.
+- [x] Dead code: `_default_goal_id`, and 31 unused imports across `src/` and `tests/`.
+- [ ] `MinimalModelRegistry` is process-global mutable state without locking, used by tests only: deprecate or remove (`src/ometeotl_core/model/registry.py`).
+- [ ] `resolve_component_tree` and `get_real_world_base` recurse once per level: a component chain deeper than the recursion limit raises `RecursionError` (`src/ometeotl_core/model/actors.py`).
+- [ ] `SpaceRelationGraph(relations=[...])` skips the checks `add_relation` enforces: unknown type, self-relation, antisymmetry (`src/ometeotl_core/model/space_relations.py`, `__post_init__`).
+- [ ] `SpaceObjectGraph` membership queries scan every membership; unlike the relation graph they have no index (`src/ometeotl_core/model/spaces.py`).
+- [ ] The string-attribute property pattern (`kind`, `rivalry`, `composition_mode`…) is written out a dozen times across `Actor`, `Resource` and `Space`.
+
+## Foundations
+
+- [x] The docstrings of `Geometry.intersects`, `BoundingBox.intersects` and `derive_space_relations` said "shares interior area" where the code implements DE-9IM `intersects` (boundary contact counts).
+- [x] `AdjacencyGraph.from_dict` raised `IndexError` / `AttributeError` on a malformed payload.
+- [ ] `derive_space_relations` reports spaces that only touch as `intersects_with`, so `adjacent_to` is never derived at tolerance 0 unless `derive_intersection=False` (pinned by `test_adjacency_touching`). Confirm the intended semantics before the Shapely adapter (PLAN 1.1) copies it.
+- [ ] `GeometricSpace`, `SpatialExtent`, `NetworkSpace`, `NetworkExtent`, `BoundingBox` and `SpaceRelationGraphAdapter.from_dict` still raise `AttributeError` / `KeyError` on a payload that is not a mapping.
+- [ ] `derive_space_relations` and `build_proximity_network` compare every pair of spaces; no `SpatialIndex` pruning before the adapters exist.
+
+## Game
+
+- [x] `StrategyRanker.rank_strategies` broke ties by descending strategy id while `BestResponseCalculator` used ascending id: the two named a different "best" strategy. Both use `preference_sort_key`.
+- [x] `BestResponseCalculator` re-implemented the comparison-vector extraction of the ranker.
+- [ ] `IndependentPayoffFunction` re-evaluates each (player, strategy) once per profile: n·kⁿ evaluations where n·k would do (87 ms for 4 players × 6 strategies). Needs a batch hook on `PayoffFunction`.
+- [ ] `NormalFormGame.from_game_state` uses a random UUID when `game_id` is omitted, so `to_dict()` is not reproducible (`src/ometeotl_core/game/normal_form.py`).
+
+## Tests and tooling
+
+- [x] `test_rejects_empty_id` asserted nothing: its check had ended up in the next test (`tests/ometeotl_core/game/test_normal_form.py`).
+- [x] Three tests asserted `pytest.raises(Exception)` where `FrozenInstanceError` was meant.
+- [x] Ratchet: ruff now also runs `B` and `PLE`; findings went from 155 to 79 (all `E501`), Black from 6 files to 0, and `RUFF_MAX_OTHER=0` keeps every rule but `E501` at zero (`tools/check.sh`, `pyproject.toml`).
+- [x] `tools/check.sh` scored 0.00 as soon as a tracked `.py` file was deleted without being staged, and did not lint new untracked files.
+- [x] New boundary check: `yaml.load*` / `json.loads` only in `validation/syntactic.py` and `generation/llm_integration.py`.
+- [x] An empty `src/examples/` package shadowed the real `examples/` everywhere except at the repository root; removed.
+- [x] `.gitattributes` keeps `*.sh` in LF so `tools/check.sh` survives a Windows checkout.
+
+## CI and workflows
+
+- [x] `contributors_update.yaml` trusted the `rank-data` artifact of any run named "Ometeotl Rank", including one a fork could start with its own workflow file, and committed it to `develop` with the bot token. The job now requires `workflow_run.event == 'pull_request_target'`. Not testable locally.
+- [x] `pylint.yml` used the deprecated `actions/setup-python@v3` and the default token permissions; now `@v5` and `contents: read`.
+- [ ] No workflow runs the test suite; CI only runs pylint. Add a job running `bash tools/check.sh`.
+- [ ] `pylint.yml` installs pylint without the project's dependencies, so its score differs from the local one.
+- [ ] `leaderboard_update.yaml` and `contributors_update.yaml` keep the bot PAT in `.git/config` (checkout default) while running unpinned `pip install` and processing a downloaded artifact: set `persist-credentials: false` and pin the dependencies.
+- [ ] `contributors_update.yaml` never runs on `schedule` or `workflow_dispatch` (its `if` needs a `workflow_run`), and writes PR titles into `CONTRIBUTORS.md` unescaped.
+- [ ] `ometeotl_ranks.yaml` requests `actions: write` without needing it.
+
+## Examples
+
+- [x] The 15 lab web servers served any local file: `GET /../engine.py` and `GET /C:/Windows/win.ini` were answered. `_resolve_static_file` only serves regular files inside `STATIC_DIR` (`examples/**/web_server.py`, `tests/example_labs/`).
+- [x] The same servers crashed their handler on a non-numeric or negative `Content-Length` and on a JSON body that was not an object; `_read_json_body` returns `{}` and refuses bodies over 1 MB.
+- [ ] The lab servers send `Access-Control-Allow-Origin: *` on state-changing endpoints: any page open in the browser can drive or reset a running lab. The UI is served from the same origin and does not need the header.
+- [ ] `strategy_game/web_server.py` mutates `GAME_STATE` from request threads without a lock.
+
+## Documentation
+
+- [x] `specs_EN.md` and `specs_FR.md`, "Current repository state": authority, import, LLM adapter, pipeline order, `AdjacencyGraph` storage and test baseline (1178) brought in line with the code.
+- [x] `CLAUDE.md`: third-party-data rules, contracts, technology and boundary tables, ratchet state and five new verified pitfalls.
+- [ ] Doc-site pages to update once the review changes are validated: authority (`disable_authority_mode(token)`), generation (override allowlist, validation before any write), IO (safe parser, `IO-RECONSTRUCTION-FAILED`), networks (`AdjacencyGraph` storage and serialized `nodes`), model (`SpaceRelationGraph.has_relation`).
+- [ ] `PLAN.md` cites line ranges that moved with the review (`projection.py:152-175` and `:505-735`, `authority.py:188-194`, `temporal.py:43`, `resources.py:67`). The resource-effect semantics now live in the `_project_*_effect` functions of `projection.py`, which is the starting point of task 2.1.

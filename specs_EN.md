@@ -165,7 +165,7 @@ The project delivers a broad functional V1 core. All layers from model through v
 10. Core runtime infrastructure in `src/ometeotl_core/generic/`:
     - `AuthorityCommandHandler`, `CommandEnvelope`, `CommandResult`, `AuditEntry`.
     - `RuntimeContext` and `build_runtime(...)`.
-    - Optional authority mode for server-owned mutation boundaries.
+    - Optional authority mode for server-owned mutation boundaries: the authority token is required to mutate the world and to switch the mode off, and a malformed command is rejected, never raised.
 11. Validation layer in `src/ometeotl_core/validation/`:
     - Validation contracts (`ValidationIssue`, `ValidationContext`, `ValidationResult`, `ValidationException`) and staged `ValidationPipeline`.
     - Validator families: syntactic, structural, temporal, spatial, admissibility, epistemic, completeness.
@@ -175,7 +175,7 @@ The project delivers a broad functional V1 core. All layers from model through v
     - `Serializable`, `Validatable`, `LLMExportable`, `ContextualBuildable`.
 13. IO layer in `src/ometeotl_core/io/`:
     - Canonical JSON and YAML world export (`world_to_json`, `world_to_yaml`, `write_world_json`, `write_world_yaml`).
-    - Validated world import (`world_from_json`, `world_from_yaml`, `WorldImportResult`).
+    - Validated world import (`world_from_json`, `world_from_yaml`, `WorldImportResult`). Third-party text goes through one safe parser (`parse_serialized_payload`) that refuses self-referencing structures, excessive nesting and alias expansion; a payload that cannot be rebuilt is reported as a `ValidationException`.
     - LLM/SLM view exporter (`llm_export.py`) implementing F-5: `world_to_llm_view`, `actor_to_llm_view`, `perception_to_llm_view`, and `ModelObject.to_llm_view()` with explicit reality/perception/belief/hypothesis/projection separation.
 14. Generation layer in `src/ometeotl_core/generation/`:
     - `GenerationContext` declarative input dataclass with nested child contexts, placement instructions, constraint declarations, and `copy_with` for rule-safe mutation.
@@ -184,8 +184,8 @@ The project delivers a broad functional V1 core. All layers from model through v
     - Pluggable `GenerationRule` / `GenerationRuleSet` / `RuleRegistry` rule engine.
     - Built-in constraint propagation rules: `temporal_constraint_rules`, `spatial_constraint_rules`, `admissibility_constraint_rules`, and `combined_generation_rules`.
     - `default_rule_registry()` pre-populated with `"default"`, `"temporal"`, `"spatial"`, `"admissibility"`, `"combined"`.
-    - `LLMGenerationAdapter` for optional provider-agnostic LLM-assisted context refinement with fallback.
-    - `ContextualGenerationPipeline` orchestrating rules → build → optional registration → optional validation → `GenerationResult`.
+    - `LLMGenerationAdapter` for optional provider-agnostic LLM-assisted context refinement with fallback. A model response may only override content fields by default; pipeline-control fields (`operation`, `target_id`, `validate`, …) require an explicit `allowed_override_keys`.
+    - `ContextualGenerationPipeline` orchestrating rules → build → optional validation → registration or update only when validation passed → `GenerationResult`.
     - `from_context()` classmethods on `World`, `Actor`, `Strategy`, and `Goal`.
     - Four runnable demo scenarios in `generation/examples.py`.
 15. **Spatial foundations layer** in `src/ometeotl_foundations/spatial/`:
@@ -201,7 +201,7 @@ The project delivers a broad functional V1 core. All layers from model through v
     - `NodeId = str` type alias (matches `ObjectId`; nodes correspond to Space/Object IDs in `ometeotl_core`).
     - Graph vocabulary: `GraphKind` (str enum), `GraphSpec` frozen dataclass with `to_dict`/`from_dict`, predefined singletons `UNDIRECTED_SIMPLE`, `DIRECTED_SIMPLE`, `UNDIRECTED_WEIGHTED`, `DIRECTED_WEIGHTED`.
     - Structural protocols (`runtime_checkable`): `Graph` (10 members: `is_directed`, `node_count`, `edge_count`, `nodes`, `edges`, `has_node`, `has_edge`, `neighbors`, `degree`, `to_dict`) and `GraphBackend` (adapter factory: `make_graph`, `make_from_edges`, `make_from_adjacency`).
-    - `AdjacencyGraph`: standalone pure-Python mutable graph satisfying `Graph` Protocol; directed and undirected modes; canonical `u ≤ v` edge storage for undirected; full CRUD (`add_node`, `remove_node`, `add_edge`, `remove_edge`); serialisation round-trip.
+    - `AdjacencyGraph`: standalone pure-Python mutable graph satisfying `Graph` Protocol; directed and undirected modes; undirected edges stored under both endpoints (O(degree) neighbour queries) and reported once in canonical `u ≤ v` form; full CRUD (`add_node`, `remove_node`, `add_edge`, `remove_edge`); serialisation round-trip.
     - `SpaceRelationGraphAdapter`: read-only `Graph` Protocol view of a `SpaceRelationGraph` filtered to one relation type; `is_directed` derived from `SPACE_RELATION_TYPES` symmetry (symmetric → undirected, antisymmetric → directed); O(1) `has_edge`; `from_dict` classmethod.
     - `NetworkSpace[G]`: frozen generic dataclass composing a core `Space` with a concrete graph; proxy properties (`id`, `kind`, `is_abstract`, `dimensions`); injected-deserializer `from_dict`; mirrors `GeometricSpace[G]`.
     - `AdjacencyNetworkSpace`: mutable foundations-layer class whose `_relations: SpaceRelationGraph` IS the canonical topology — single source of truth; `add_node`, `remove_node`, `add_connection`, `remove_connection`; query methods (`nodes`, `has_node`, `has_connection`, `neighbors`, `connections_of`); `as_graph()` → `SpaceRelationGraphAdapter`; `to_network_space()` frozen snapshot; serialisation round-trip with `ValueError` on missing keys.
@@ -211,7 +211,7 @@ The project delivers a broad functional V1 core. All layers from model through v
     - `spatial_bridge.build_proximity_network()`: optional spatial-network coupling (not exported from `__init__.py`); builds an `AdjacencyNetworkSpace` from geometric proximity.
 17. Quality gate:
     - Automated tests in `tests/ometeotl_core/model/`, `tests/ometeotl_core/generic/`, `tests/ometeotl_core/game/`, `tests/ometeotl_core/io/`, `tests/ometeotl_core/validation/`, `tests/ometeotl_core/generation/`, `tests/ometeotl_foundations/spatial/`, and `tests/ometeotl_foundations/networks/`.
-    - Current baseline: `757` collected tests.
+    - Current baseline: `1178` collected tests.
 
 ### Present but still incomplete or scaffolded
 

@@ -167,7 +167,7 @@ Les tests locaux révèlent que l'architecture actuelle est trop abstraite pour 
 10. Infrastructure runtime dans `src/ometeotl_core/generic/` :
     - `AuthorityCommandHandler`, `CommandEnvelope`, `CommandResult`, `AuditEntry`.
     - `RuntimeContext` et `build_runtime(...)`.
-    - Mode autoritaire optionnel pour les mutations possédées par le serveur.
+    - Mode autoritaire optionnel pour les mutations possédées par le serveur : le jeton d'autorité est requis pour modifier le monde et pour désactiver le mode, et une commande mal formée est rejetée, jamais levée en exception.
 11. Couche validation dans `src/ometeotl_core/validation/` :
     - Contrats de validation (`ValidationIssue`, `ValidationContext`, `ValidationResult`, `ValidationException`) et `ValidationPipeline` par étapes.
     - Familles de validateurs : syntaxique, structurel, temporel, spatial, admissibilité, épistémique, complétude.
@@ -177,7 +177,7 @@ Les tests locaux révèlent que l'architecture actuelle est trop abstraite pour 
     - `Serializable`, `Validatable`, `LLMExportable`, `ContextualBuildable`.
 13. Couche IO dans `src/ometeotl_core/io/` :
     - Export mondial JSON et YAML canonique (`world_to_json`, `world_to_yaml`, `write_world_json`, `write_world_yaml`).
-    - Import mondial validé (`world_from_json`, `world_from_yaml`, `WorldImportResult`).
+    - Import mondial validé (`world_from_json`, `world_from_yaml`, `WorldImportResult`). Tout texte tiers passe par un analyseur sûr unique (`parse_serialized_payload`) qui refuse les structures auto-référentes, l'imbrication excessive et l'expansion d'alias ; une charge utile impossible à reconstruire est signalée par une `ValidationException`.
     - Exporteur de vue LLM/SLM (`llm_export.py`) implémentant F-5 : `world_to_llm_view`, `actor_to_llm_view`, `perception_to_llm_view`, et `ModelObject.to_llm_view()` avec séparation explicite réalité/perception/croyance/hypothèse/projection.
 14. Couche de génération dans `src/ometeotl_core/generation/` :
     - `GenerationContext` dataclass d'entrée déclarative avec contextes enfants imbriqués, instructions de placement, déclarations de contraintes, et `copy_with` pour mutation sûre dans les règles.
@@ -186,8 +186,8 @@ Les tests locaux révèlent que l'architecture actuelle est trop abstraite pour 
     - Moteur de règles `GenerationRule` / `GenerationRuleSet` / `RuleRegistry` enfichable.
     - Règles de propagation de contraintes intégrées : `temporal_constraint_rules`, `spatial_constraint_rules`, `admissibility_constraint_rules`, et `combined_generation_rules`.
     - `default_rule_registry()` pré-rempli avec `"default"`, `"temporal"`, `"spatial"`, `"admissibility"`, `"combined"`.
-    - `LLMGenerationAdapter` pour le raffinement de contexte assisté par LLM optionnel, agnostique vis-à-vis du fournisseur, avec fallback.
-    - `ContextualGenerationPipeline` orchestrant règles → construction → enregistrement optionnel → validation optionnelle → `GenerationResult`.
+    - `LLMGenerationAdapter` pour le raffinement de contexte assisté par LLM optionnel, agnostique vis-à-vis du fournisseur, avec fallback. Une réponse de modèle ne peut, par défaut, redéfinir que les champs de contenu ; les champs de pilotage du pipeline (`operation`, `target_id`, `validate`, …) exigent un `allowed_override_keys` explicite.
+    - `ContextualGenerationPipeline` orchestrant règles → construction → validation optionnelle → enregistrement ou mise à jour seulement si la validation a réussi → `GenerationResult`.
     - Méthodes de classe `from_context()` sur `World`, `Actor`, `Strategy`, et `Goal`.
     - Quatre scénarios de démonstration exécutables dans `generation/examples.py`.
 15. **Couche foundations spatiale** dans `src/ometeotl_foundations/spatial/` :
@@ -203,7 +203,7 @@ Les tests locaux révèlent que l'architecture actuelle est trop abstraite pour 
     - Alias de type `NodeId = str` (correspond à `ObjectId` ; les nœuds correspondent aux IDs Space/Object dans `ometeotl_core`).
     - Vocabulaire des graphes : `GraphKind` (str enum), `GraphSpec` dataclass gelée avec `to_dict`/`from_dict`, singletons prédéfinis `UNDIRECTED_SIMPLE`, `DIRECTED_SIMPLE`, `UNDIRECTED_WEIGHTED`, `DIRECTED_WEIGHTED`.
     - Protocoles structurels (`runtime_checkable`) : `Graph` (10 membres : `is_directed`, `node_count`, `edge_count`, `nodes`, `edges`, `has_node`, `has_edge`, `neighbors`, `degree`, `to_dict`) et `GraphBackend` (fabrique d'adaptateurs : `make_graph`, `make_from_edges`, `make_from_adjacency`).
-    - `AdjacencyGraph` : graphe mutable pure-Python satisfaisant le protocole `Graph` ; modes orienté et non orienté ; stockage canonique `u ≤ v` des arêtes non orientées ; CRUD complet (`add_node`, `remove_node`, `add_edge`, `remove_edge`) ; aller-retour de sérialisation.
+    - `AdjacencyGraph` : graphe mutable pure-Python satisfaisant le protocole `Graph` ; modes orienté et non orienté ; arêtes non orientées stockées sous leurs deux extrémités (requêtes de voisinage en O(degré)) et restituées une fois sous forme canonique `u ≤ v` ; CRUD complet (`add_node`, `remove_node`, `add_edge`, `remove_edge`) ; aller-retour de sérialisation.
     - `SpaceRelationGraphAdapter` : vue `Graph` Protocol en lecture seule d'un `SpaceRelationGraph` filtrée sur un type de relation ; `is_directed` déduit de la symétrie de `SPACE_RELATION_TYPES` (symétrique → non orienté, antisymétrique → orienté) ; `has_edge` en O(1) ; méthode de classe `from_dict`.
     - `NetworkSpace[G]` : dataclass générique gelée composant un `Space` central avec un graphe concret ; propriétés proxy (`id`, `kind`, `is_abstract`, `dimensions`) ; `from_dict` avec désérialiseur injecté ; miroir de `GeometricSpace[G]`.
     - `AdjacencyNetworkSpace` : classe mutable de la couche foundations dont `_relations: SpaceRelationGraph` EST la topologie canonique — source de vérité unique ; `add_node`, `remove_node`, `add_connection`, `remove_connection` ; méthodes de requête (`nodes`, `has_node`, `has_connection`, `neighbors`, `connections_of`) ; `as_graph()` → `SpaceRelationGraphAdapter` ; snapshot gelé `to_network_space()` ; aller-retour de sérialisation avec `ValueError` sur les clés manquantes.
@@ -213,7 +213,7 @@ Les tests locaux révèlent que l'architecture actuelle est trop abstraite pour 
     - `spatial_bridge.build_proximity_network()` : couplage optionnel spatial-réseau (non exporté depuis `__init__.py`) ; construit un `AdjacencyNetworkSpace` à partir de la proximité géométrique.
 17. Contrôle qualité :
     - Tests automatisés dans `tests/ometeotl_core/model/`, `tests/ometeotl_core/generic/`, `tests/ometeotl_core/game/`, `tests/ometeotl_core/io/`, `tests/ometeotl_core/validation/`, `tests/ometeotl_core/generation/`, `tests/ometeotl_foundations/spatial/`, et `tests/ometeotl_foundations/networks/`.
-    - Base actuelle : `757` tests collectés.
+    - Base actuelle : `1178` tests collectés.
 
 ### Présent mais encore incomplet ou partiellement scaffoldé
 
