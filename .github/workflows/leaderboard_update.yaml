@@ -13,9 +13,10 @@ on:
   # Manual trigger for testing or recalibration
   workflow_dispatch:
 
+# The push goes through the bot PAT, not the job token: the job token only
+# reads pull requests and opens an issue on a merge conflict.
 permissions:
-  contents: write
-  actions: read
+  contents: read
   pull-requests: read
   issues: write
 
@@ -33,6 +34,9 @@ jobs:
         with:
           token: ${{ secrets.OMETEOTL_BOT_TOKEN_CONTRIBUTORS }}
           ref: develop
+          # Keep the PAT out of .git/config while third-party packages are
+          # installed and run; the commit step sets it on the remote itself.
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -40,7 +44,8 @@ jobs:
           python-version: '3.12'
 
       - name: Install dependencies
-        run: pip install PyGithub numpy
+        # Every package is pinned by hash (see leaderboard/requirements.txt).
+        run: pip install --require-hashes --only-binary=:all: -r leaderboard/requirements.txt
 
       - name: Compute leaderboard
         env:

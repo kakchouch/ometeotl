@@ -1,0 +1,24 @@
+# Dependencies of the leaderboard workflow (.github/workflows/leaderboard_update.yaml).
+#
+# Every package, transitive ones included, is pinned with the hash of the wheel
+# used on the CI runner (CPython 3.12, manylinux x86_64): the job runs with a
+# write-capable token, so pip must not be able to pick up any other file.
+# compute_leaderboard.py only imports PyGithub (numpy was installed but unused).
+#
+# To upgrade: pip download PyGithub==<version> -d wheels --only-binary=:all: \
+#   --python-version 3.12 --implementation cp --platform manylinux_2_28_x86_64 \
+#   --platform manylinux2014_x86_64 --platform manylinux_2_17_x86_64
+# then write one '<name>==<version> --hash=sha256:<digest>' line per wheel.
+
+certifi==2026.11.20 --hash=sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f
+cffi==2.1.1 --hash=sha256:c1453022f490d2459a11819d83ad1d586e9ff65a12ac3e705ffebd46d3685dcf
+charset-normalizer==3.5.3 --hash=sha256:e5e4785d8a0adeadfbdf75f4efc357911842674651cbafd7e97f69b11ec3cbc6
+cryptography==51.0.1 --hash=sha256:da039a0be9bf0d9f45d9993dc73335791f254049fb0acedf83b8af86d6dd99d4
+idna==3.21 --hash=sha256:387ab0bbea1ee7a196ea5b24eb007bad0242cc3127fe96713939942bc9e720d7
+pycparser==3.12 --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e
+pygithub==2.11.0 --hash=sha256:0e6889aacd0eafc1dae4bf704bd6fa00710ff3070bf554ba69b6c4ff2c964a89
+pyjwt==2.15.1 --hash=sha256:42d59d631f7768a1028a64c7ff581a9bf7519804daf91fc5b6c56e30eec5e193
+pynacl==1.6.2 --hash=sha256:8a66d6fb6ae7661c58995f9c6435bda2b1e68b54b598a6a10247bfcdadac996c
+requests==2.34.2 --hash=sha256:2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0
+typing-extensions==4.16.0 --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
+urllib3==2.8.0 --hash=sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3

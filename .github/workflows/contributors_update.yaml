@@ -6,23 +6,18 @@ name: Ometeotl Contributors
 # in contributors
 
 on:
-  # Recalculate daily at 06:00 UTC (recency factors change every day)
-  schedule:
-    - cron: '0 6 * * *'
-
-  # Recalculate after every rank assignment (i.e. after every merged PR)
+  # Runs after every rank assignment (i.e. after every merged PR). It has no
+  # schedule or manual trigger: it only republishes the rank-data artifact of
+  # the triggering run, which those events do not have.
   workflow_run:
     workflows: ["Ometeotl Rank"]
     types: [completed]
 
-  # Manual trigger for testing or recalibration
-  workflow_dispatch:
-
+# The push and the failure issue go through the bot PAT. The job token only
+# downloads the artifact of the triggering run.
 permissions:
-  contents: write
+  contents: read
   actions: read
-  pull-requests: read
-  issues: write
 
 jobs:
   update-contributors:
@@ -44,6 +39,9 @@ jobs:
           token: ${{ secrets.OMETEOTL_BOT_TOKEN_CONTRIBUTORS }}
           # Always update target branch directly. Trigger source branches may be deleted.
           ref: develop
+          # Keep the PAT out of .git/config while the downloaded artifact is
+          # processed; the commit step sets it on the remote itself.
+          persist-credentials: false
 
       - name: Download rank artifact from triggering workflow
         env:
@@ -130,18 +128,52 @@ jobs:
           EOF
 
       - name: Update CONTRIBUTORS.md
+        env:
+          REPOSITORY: ${{ github.repository }}
         run: |
           node <<'EOF'
           // ADDED: rebuild CONTRIBUTORS.md from rank-data.json without recomputing rank or PR count
           const fs = require("fs");
 
-          const rankData = JSON.parse(fs.readFileSync("rank-data.json", "utf8"));
-          const username = rankData.username;
-          const mergedCount = rankData.merged_count;
-          const rankTitle = rankData.rank_title;
+          // PR titles are written by contributors and end up in a committed
+          // Markdown file: every field is checked or escaped before use.
+          function fail(message) {
+            console.error(`Invalid rank-data.json: ${message}`);
+            process.exit(1);
+          }
 
+          function escapeMarkdown(value) {
+            return String(value)
+              .replace(/[\u0000-\u001f\u007f]+/g, " ")
+              .replace(/[\\`*_{}\[\]()<>#+!|~]/g, "\\$&")
+              .trim();
+          }
+
+          const rankData = JSON.parse(fs.readFileSync("rank-data.json", "utf8"));
+          const username = String(rankData.username || "");
+          // GitHub logins: letters, digits and hyphens; apps end in [bot].
+          if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}(\[bot\])?$/.test(username)) {
+            fail(`unexpected username ${JSON.stringify(username)}`);
+          }
+          const mergedCount = Number(rankData.merged_count);
+          if (!Number.isInteger(mergedCount) || mergedCount < 0) {
+            fail("merged_count must be a non-negative integer");
+          }
+          const rankTitle = escapeMarkdown(rankData.rank_title || "");
+          if (!Array.isArray(rankData.prs)) {
+            fail("prs must be a list");
+          }
+
+          const prUrlPrefix = `https://github.com/${process.env.REPOSITORY}/pull/`;
           const prLines = rankData.prs
-            .map((item) => `- [#${item.number} ${item.title}](${item.url})`)
+            .map((item) => {
+              const number = Number(item.number);
+              const url = String(item.url || "");
+              if (!Number.isInteger(number) || url !== `${prUrlPrefix}${number}`) {
+                fail(`unexpected pull request entry ${JSON.stringify(item)}`);
+              }
+              return `- [#${number} ${escapeMarkdown(item.title || "")}](${url})`;
+            })
             .join("\n");
 
           const contributorBlock = [
