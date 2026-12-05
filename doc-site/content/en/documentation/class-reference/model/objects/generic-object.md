@@ -20,7 +20,7 @@ Parameters and fields:
 Methods:
 - metadata properties: `label`, `description`, `tags`, `profile`
 - metadata mutators: `add_tag`, `remove_tag`, `set_profile_item`
-- space binding helpers: `add_space_membership`, `remove_space_membership` via [SpaceObjectGraph](/ometeotl/documentation/class-reference/model/spaces/space-object-graph/)
+- space binding helpers: `add_space_membership`, `remove_space_membership` via [SpaceObjectGraph](/ometeotl/documentation/class-reference/model/spaces/space-object-graph/); both accept `authority_token=` for a world's graph in authority mode
 
 Example:
 

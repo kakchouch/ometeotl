@@ -12,14 +12,15 @@ Big-picture role:
 Topology query and validation layer used by [World](/ometeotl/documentation/class-reference/model/world/world/) and by [Sensor](/ometeotl/documentation/class-reference/model/sensor/sensor/) through [Perception](/ometeotl/documentation/class-reference/model/perception/perception/).
 
 Inheritance:
-- dataclass
+- dataclass, `TokenGuardedStore`
 
 Parameters and fields:
 - relations: List[[SpaceRelation](/ometeotl/documentation/class-reference/model/space-relations/space-relation/)] — kept in canonical order, without duplicates
 - internal lookup index (`_outgoing`, `_incoming`, `_relation_keys`), excluded from equality and `repr`
 
 Methods:
-- mutation: `add_relation`, `remove_relation`
+- mutation: `add_relation(relation, authority_token=None)`, `remove_relation(source_space_id, target_space_id, relation_type, authority_token=None)`
+- guard wiring: `set_mutation_guard(guard)`; `None` detaches it
 - membership: `has_relation(source_space_id, target_space_id, relation_type) -> bool`
 - queries: `relations_from`, `relations_to`, `children_of`, `parents_of`, `neighbors_of`, `intersects_with`
 - serialization: `to_dict`, `from_dict`
@@ -28,6 +29,8 @@ Notes:
 - Queries by source or target use an index and cost O(degree), not O(relations).
 - `has_relation` is the public existence check. Symmetric relation types (`adjacent_to`, `intersects_with`) match in either direction, since they are stored in canonical form.
 - `relations` stays a public list. If it is edited directly, the index notices (list object or length changed), restores canonical order and rebuilds itself on the next query.
+- Inside a [World](/ometeotl/documentation/class-reference/model/world/world/) the graph is guarded: in authority mode `add_relation` / `remove_relation` need the authority token, checked before anything else, and `relations` refuses direct edits. A standalone graph has no guard.
+- A deep copy of the graph alone is detached from its world (no guard).
 - Known gap: `SpaceRelationGraph(relations=[...])` skips the checks `add_relation` enforces (unknown type, self-relation, antisymmetry).
 
 Example:

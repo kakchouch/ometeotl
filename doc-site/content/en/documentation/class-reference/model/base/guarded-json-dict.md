@@ -6,7 +6,7 @@ Source:
 - [src/ometeotl_core/model/base.py](https://github.com/kakchouch/ometeotl/blob/main/src/ometeotl_core/model/base.py)
 
 Local role:
-Guarded dictionary wrapper used in mutable fields of [ModelObject](/ometeotl/documentation/class-reference/model/base/model-object/).
+Guarded dictionary wrapper used in mutable fields of [ModelObject](/ometeotl/documentation/class-reference/model/base/model-object/), and for `spaces` of a world's [SpaceObjectGraph](/ometeotl/documentation/class-reference/model/spaces/space-object-graph/).
 
 Big-picture role:
 Prevents direct mutations when authority lock is active through [World](/ometeotl/documentation/class-reference/model/world/world/).

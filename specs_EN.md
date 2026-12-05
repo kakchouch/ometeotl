@@ -211,7 +211,7 @@ The project delivers a broad functional V1 core. All layers from model through v
     - `spatial_bridge.build_proximity_network()`: optional spatial-network coupling (not exported from `__init__.py`); builds an `AdjacencyNetworkSpace` from geometric proximity.
 17. Quality gate:
     - Automated tests in `tests/ometeotl_core/model/`, `tests/ometeotl_core/generic/`, `tests/ometeotl_core/game/`, `tests/ometeotl_core/io/`, `tests/ometeotl_core/validation/`, `tests/ometeotl_core/generation/`, `tests/ometeotl_foundations/spatial/`, and `tests/ometeotl_foundations/networks/`.
-    - Current baseline: `1438` collected tests.
+    - Current baseline: `1484` collected tests.
 
 ### Present but still incomplete or scaffolded
 

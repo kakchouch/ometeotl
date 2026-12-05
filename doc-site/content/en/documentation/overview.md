@@ -153,7 +153,7 @@ This realizes reality/perception dissociation from the spec: decisions can be ba
 
 ### 3. Authority boundary
 
-When authority mode is enabled in [World](/ometeotl/documentation/class-reference/model/world/world/), direct mutations require a token, and so does switching authority mode off. Objects owned by the world refuse direct edits. Known gap: the world's two graphs (`space_object_graph`, `space_relation_graph`) can still be mutated directly.
+When authority mode is enabled in [World](/ometeotl/documentation/class-reference/model/world/world/), direct mutations require a token, and so does switching authority mode off. Objects owned by the world, its registry and its two graphs (`space_object_graph`, `space_relation_graph`) refuse direct edits.
 
 [AuthorityCommandHandler](/ometeotl/documentation/class-reference/generic/authority-command-handler/) provides a single command path that enforces:
 

@@ -35,13 +35,14 @@ Authority mode:
 - `enable_authority_mode(token)` makes every mutating world API require `authority_token=token`. Objects owned by the world (its sub-spaces and registered objects) refuse direct edits of their `attributes`, `state`, `relations`… with `PermissionError`.
 - `disable_authority_mode(authority_token)` needs the same token while authority mode is on; a wrong or missing token raises `PermissionError`. Otherwise any holder of the world could drop the boundary and then mutate it freely. On a world that is not in authority mode the call is a no-op and needs no token.
 - Tokens are compared in constant time.
-- Known gap: `space_object_graph` and `space_relation_graph` can still be mutated directly, without the token.
+- The two graphs are guarded too. `space_object_graph.add_space`, `add_object_membership`, `remove_object_membership` and `space_relation_graph.add_relation`, `remove_relation` take `authority_token`; a direct edit of `spaces`, `object_memberships` or `relations` (`append`, `pop`, `[...] = …`) raises `PermissionError`. Queries are unaffected.
+- Known gap: rebinding an attribute (`world.space_object_graph = …`) is not guarded.
 
 Notes:
 - `is_space_abstract(space_id)` is a convenience query over registered spaces and returns `False` for unknown space ids.
 - `add_object_to_space` registers and places the object as one step: an unknown sub-space is refused before anything is registered.
 - `unregister_object` releases the object's mutation guard, so a removed object no longer references the world and can be edited again. An object that is also one of the world's sub-spaces stays guarded.
-- A deep copy of a world-owned object does not carry the world with it: the copy is detached and editable.
+- A deep copy of a world-owned object, of the registry or of one graph does not carry the world with it: the copy is detached and editable. A deep copy of the whole world keeps its graphs guarded by the copied world.
 
 Example:
 

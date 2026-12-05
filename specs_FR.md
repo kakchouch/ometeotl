@@ -213,7 +213,7 @@ Les tests locaux révèlent que l'architecture actuelle est trop abstraite pour 
     - `spatial_bridge.build_proximity_network()` : couplage optionnel spatial-réseau (non exporté depuis `__init__.py`) ; construit un `AdjacencyNetworkSpace` à partir de la proximité géométrique.
 17. Contrôle qualité :
     - Tests automatisés dans `tests/ometeotl_core/model/`, `tests/ometeotl_core/generic/`, `tests/ometeotl_core/game/`, `tests/ometeotl_core/io/`, `tests/ometeotl_core/validation/`, `tests/ometeotl_core/generation/`, `tests/ometeotl_foundations/spatial/`, et `tests/ometeotl_foundations/networks/`.
-    - Base actuelle : `1438` tests collectés.
+    - Base actuelle : `1484` tests collectés.
 
 ### Présent mais encore incomplet ou partiellement scaffoldé
 
