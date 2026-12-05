@@ -292,6 +292,17 @@ def build_world(context: GenerationContext) -> World:
     for resource_context in context.resources:
         world.register_object(build_resource(resource_context))
 
+    # Goals, strategies and actions are registered after the actors and
+    # resources they refer to. Before, a world context silently dropped them.
+    for goal_context in context.goals:
+        world.register_object(build_goal(goal_context))
+
+    for strategy_context in context.strategies:
+        world.register_object(build_strategy(strategy_context))
+
+    for action_context in context.actions:
+        world.register_object(build_action(action_context))
+
     for placement in context.placements:
         world.place_object(placement.object_id, placement.space_id, role=placement.role)
 

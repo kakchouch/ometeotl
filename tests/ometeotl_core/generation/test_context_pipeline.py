@@ -1,5 +1,6 @@
 """Tests for contextual generation pipeline."""
 
+from dataclasses import fields
 from typing import Any, cast
 
 import pytest
@@ -77,6 +78,96 @@ def test_pipeline_generates_world_with_registered_objects_and_placements():
     assert "actor-a" in result.generated.space_object_graph.list_objects_in_space(
         "zone-a"
     )
+
+
+def test_pipeline_world_registers_goals_strategies_and_actions():
+    """A world context no longer drops its goals, strategies and actions."""
+    world_context = GenerationContext(
+        kind="world",
+        id="world-gen-full",
+        spaces=[GenerationContext(kind="space", id="zone-a")],
+        actors=[GenerationContext(kind="actor", id="actor-a")],
+        goals=[
+            GenerationContext(
+                kind="goal", id="goal-a", metadata={"actor_id": "actor-a"}
+            )
+        ],
+        strategies=[
+            GenerationContext(
+                kind="strategy",
+                id="strategy-a",
+                metadata={"actor_id": "actor-a", "goal_id": "goal-a"},
+            )
+        ],
+        actions=[
+            GenerationContext(
+                kind="action",
+                id="action-a",
+                metadata={
+                    "actor_id": "actor-a",
+                    "world_id": "world-gen-full",
+                    "space_id": "zone-a",
+                },
+            )
+        ],
+    )
+
+    world = ContextualGenerationPipeline().generate(world_context).generated
+
+    assert isinstance(world.model_registry.get("goal-a"), Goal)
+    assert isinstance(world.model_registry.get("strategy-a"), Strategy)
+    assert isinstance(world.model_registry.get("action-a"), Action)
+    restored = World.from_dict(world.to_dict())
+    assert isinstance(restored.model_registry.get("goal-a"), Goal)
+    assert isinstance(restored.model_registry.get("action-a"), Action)
+
+
+def test_pipeline_world_rejects_an_invalid_nested_goal():
+    """A nested goal without actor fails loudly instead of being skipped."""
+    world_context = GenerationContext(
+        kind="world",
+        id="world-gen-bad-goal",
+        goals=[GenerationContext(kind="goal", id="goal-orphan")],
+    )
+
+    with pytest.raises(ValueError, match="actor_id"):
+        ContextualGenerationPipeline().generate(world_context)
+
+
+def test_copy_with_carries_every_field_and_shares_no_container():
+    """A copy keeps all fields, so a field added later cannot be lost."""
+    original = GenerationContext(
+        kind="world",
+        id="ctx-copy",
+        label="Original",
+        attributes={"a": 1},
+        relations={"r": ["x"]},
+        spaces=[GenerationContext(kind="space", id="zone-a")],
+        placements=[GenerationPlacement(object_id="o", space_id="zone-a")],
+        rules={"rule": True},
+        constraints={"c": 1},
+        operation="partial_update",
+        target_id="target",
+        registration_policy="if_available",
+        validate=True,
+        validation_mode="strict",
+        stage_modes={"structural": "strict"},
+    )
+
+    copy = original.copy_with()
+    changed = original.copy_with(label="Changed")
+
+    for item in fields(GenerationContext):
+        assert getattr(copy, item.name) == getattr(original, item.name), item.name
+        value = getattr(original, item.name)
+        if isinstance(value, (dict, list)):
+            assert getattr(copy, item.name) is not value, item.name
+    assert changed.label == "Changed"
+    assert changed.attributes == {"a": 1}
+    copy.attributes["b"] = 2
+    assert original.attributes == {"a": 1}
+    with pytest.raises(TypeError):
+        original.copy_with(not_a_field=1)
 
 
 def test_pipeline_generates_actor_with_label_promoted_to_attributes():
