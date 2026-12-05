@@ -63,6 +63,8 @@ class World(Space):
         self.attributes["kind"] = "world"
         self.attributes["is_root_world"] = self.is_root_world
         self.model_registry.set_mutation_guard(self._assert_mutation_allowed)
+        self.space_object_graph.set_mutation_guard(self._assert_mutation_allowed)
+        self.space_relation_graph.set_mutation_guard(self._assert_mutation_allowed)
         self.set_mutation_guard(self._assert_bound_object_mutation_allowed)
         self._bind_existing_objects()
 
@@ -142,7 +144,7 @@ class World(Space):
     def add_space(self, space: Space, authority_token: Optional[str] = None) -> None:
         """Add a sub-space to this world's space object graph."""
         self._assert_mutation_allowed(authority_token)
-        self.space_object_graph.add_space(space)
+        self.space_object_graph.add_space(space, authority_token=authority_token)
         space.set_mutation_guard(self._assert_bound_object_mutation_allowed)
 
     def get_space(self, space_id: SpaceId) -> Optional[Space]:
@@ -156,7 +158,9 @@ class World(Space):
     ) -> None:
         """Add a directional or symmetric relation between two sub-spaces."""
         self._assert_mutation_allowed(authority_token)
-        self.space_relation_graph.add_relation(relation)
+        self.space_relation_graph.add_relation(
+            relation, authority_token=authority_token
+        )
 
     # --- Object placement ---------------------------------------------------
 
@@ -178,7 +182,9 @@ class World(Space):
             space_id=space_id,
             role=role,
         )
-        self.space_object_graph.add_object_membership(membership)
+        self.space_object_graph.add_object_membership(
+            membership, authority_token=authority_token
+        )
 
     # --- Registry operations ------------------------------------------------
 

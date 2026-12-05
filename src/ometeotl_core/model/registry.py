@@ -14,6 +14,7 @@ from .base import (
     JsonMap,
     ModelObject,
     ObjectId,
+    TokenGuardedStore,
     _nested_mapping_from_data,
     _require_mapping_payload,
     _str_from_data,
@@ -72,7 +73,7 @@ def reconstruct_model_object(
     return factory(object_payload)
 
 
-class WorldModelRegistry:
+class WorldModelRegistry(TokenGuardedStore):
     """World-scoped in-memory registry.
 
     This registry is intended to support authoritative world operations without
@@ -81,22 +82,6 @@ class WorldModelRegistry:
 
     def __init__(self) -> None:
         self._instances: Dict[ObjectId, ModelObject] = {}
-        self._mutation_guard: Optional[Callable[[Optional[str]], None]] = None
-
-    def set_mutation_guard(
-        self,
-        guard: Optional[Callable[[Optional[str]], None]],
-    ) -> None:
-        """Attach an optional mutation guard callback.
-
-        The callback is expected to raise when mutation is not allowed.
-        """
-        self._mutation_guard = guard
-
-    def _assert_mutation_allowed(self, authority_token: Optional[str]) -> None:
-        if self._mutation_guard is None:
-            return
-        self._mutation_guard(authority_token)
 
     def register(
         self,

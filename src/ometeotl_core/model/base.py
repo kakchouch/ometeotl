@@ -14,10 +14,12 @@ from dataclasses import dataclass, field
 from typing import (
     Any,
     Callable,
+    ClassVar,
     Collection,
     Dict,
     Iterable,
     List,
+    Optional,
     SupportsIndex,
     TypeVar,
 )
@@ -52,6 +54,8 @@ RelationMap = Dict[str, List[ObjectId]]
 JsonMap = Dict[str, Any]
 SUPPORTED_SCHEMA_VERSION = "1.0"
 MutationGuard = Callable[[], None]
+# Guard of a store an owner gates behind a token: raises if the token is refused.
+TokenMutationGuard = Callable[[Optional[str]], None]
 _ModelT = TypeVar("_ModelT")
 
 # Immutable JSON scalars: safe to share between a model and its copies/exports.
@@ -71,10 +75,20 @@ def _guard_for_copy(guard: MutationGuard, memo: dict[int, Any]) -> MutationGuard
     world keeps guarding its own copied objects); otherwise the copy is
     detached and freely mutable.
     """
+    rebound = _rebind_guard_for_copy(guard, memo)
+    return _no_mutation_guard if rebound is None else rebound
+
+
+def _rebind_guard_for_copy(guard: Any, memo: dict[int, Any]) -> Any:
+    """Return *guard* bound to the copy of its owner, or None.
+
+    None means the owner is not part of the current deep copy: the copy must
+    be detached rather than carry (and copy) the original owner.
+    """
     owner = getattr(guard, "__self__", None)
     if isinstance(guard, types.MethodType) and id(owner) in memo:
         return types.MethodType(guard.__func__, memo[id(owner)])
-    return _no_mutation_guard
+    return None
 
 
 def _wrap_mutable_value(value: Any, mutation_guard: MutationGuard) -> Any:
@@ -330,6 +344,65 @@ class GuardedJsonList(list[Any]):
 
     def __deepcopy__(self, memo: dict[int, Any]) -> list[Any]:
         return [copy.deepcopy(value, memo) for value in self]
+
+
+class TokenGuardedStore:
+    """Mutable store an owner can put behind its authority token.
+
+    The owner (a ``World``) attaches a guard that raises unless it receives
+    the authority token while authority mode is on. Mutating methods take an
+    ``authority_token`` argument and check it first.
+
+    The containers named in ``_GUARDED_CONTAINERS`` are public attributes, so
+    they are wrapped as well: a direct edit reaches the guard without a token
+    and is refused in authority mode. The store's own mutating methods
+    therefore write to them through the plain ``dict`` / ``list`` methods,
+    once their token check has passed.
+    """
+
+    _GUARDED_CONTAINERS: ClassVar[tuple[str, ...]] = ()
+    _mutation_guard: Optional[TokenMutationGuard] = None
+
+    def set_mutation_guard(self, guard: Optional[TokenMutationGuard]) -> None:
+        """Attach the owner's guard, or detach it with None.
+
+        The guard is expected to raise when a mutation is not allowed.
+        """
+        self._mutation_guard = guard
+        for name in self._GUARDED_CONTAINERS:
+            value = getattr(self, name)
+            if guard is None:
+                value = dict(value) if isinstance(value, dict) else list(value)
+            else:
+                value = _wrap_mutable_value(
+                    value, self._assert_container_mutation_allowed
+                )
+            setattr(self, name, value)
+
+    def _assert_mutation_allowed(self, authority_token: Optional[str]) -> None:
+        if self._mutation_guard is not None:
+            self._mutation_guard(authority_token)
+
+    def _assert_container_mutation_allowed(self) -> None:
+        """Guard of the public containers: a direct edit carries no token."""
+        self._assert_mutation_allowed(None)
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> Any:
+        """Deep-copy the store without following the owner's guard.
+
+        Same rule as ``ModelObject.__deepcopy__``: the guard is a bound method
+        of the owning world, so copying it would copy that whole world. The
+        copy stays guarded only when its owner is part of the same copy.
+        """
+        clone = type(self).__new__(type(self))
+        memo[id(self)] = clone
+        for name, value in vars(self).items():
+            if name != "_mutation_guard":
+                object.__setattr__(clone, name, copy.deepcopy(value, memo))
+        guard = _rebind_guard_for_copy(self._mutation_guard, memo)
+        if guard is not None:
+            clone.set_mutation_guard(guard)
+        return clone
 
 
 def _default_schema_version() -> str:

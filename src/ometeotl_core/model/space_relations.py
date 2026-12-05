@@ -21,6 +21,8 @@ from typing import Any, Dict, List, Mapping, Optional
 
 from .base import (
     JsonMap,
+    TokenGuardedStore,
+    TokenMutationGuard,
     _canonical_json_map,
     _dict_from_data,
     _nested_list_from_data,
@@ -149,8 +151,12 @@ class SpaceRelation:
 
 
 @dataclass
-class SpaceRelationGraph:
+class SpaceRelationGraph(TokenGuardedStore):
     """Represents a graph of space-to-space relations.
+
+    A world guards its graph: under authority mode, the mutating methods need
+    the authority token and ``relations`` refuses direct edits (see
+    ``TokenGuardedStore``).
 
     Warning:
     This class manages only relations between spaces.
@@ -178,6 +184,8 @@ class SpaceRelationGraph:
         default=None, init=False, repr=False, compare=False
     )
     _indexed_count: int = field(default=-1, init=False, repr=False, compare=False)
+
+    _GUARDED_CONTAINERS = ("relations",)
 
     def __post_init__(self) -> None:
         unique_relations = {}
@@ -210,7 +218,9 @@ class SpaceRelationGraph:
     def _rebuild_index(self) -> None:
         # A list edited directly may no longer be in canonical order: restore
         # it, since sorted insertion and the per-space lists both rely on it.
-        self.relations.sort(key=self._relation_key)
+        # list.sort, not self.relations.sort: restoring the order is not an
+        # edit, and a guarded list would refuse it during a plain query.
+        list.sort(self.relations, key=self._relation_key)
         outgoing: Dict[SpaceId, List[SpaceRelation]] = {}
         incoming: Dict[SpaceId, List[SpaceRelation]] = {}
         for relation in self.relations:
@@ -224,6 +234,16 @@ class SpaceRelationGraph:
     def _mark_index_current(self) -> None:
         self._indexed_relations = self.relations
         self._indexed_count = len(self.relations)
+
+    def set_mutation_guard(self, guard: Optional[TokenMutationGuard]) -> None:
+        """Attach or detach the owner's guard, keeping the index current.
+
+        Wrapping replaces the ``relations`` list object, which the index
+        would otherwise read as an edit made behind its back.
+        """
+        self._ensure_index()
+        super().set_mutation_guard(guard)
+        self._mark_index_current()
 
     def _ensure_index(self) -> None:
         if self._indexed_relations is not self.relations or self._indexed_count != len(
@@ -250,7 +270,11 @@ class SpaceRelationGraph:
         ).canonicalize()
         return self._relation_key(canonical) in self._relation_keys
 
-    def add_relation(self, relation: SpaceRelation) -> None:
+    def add_relation(
+        self,
+        relation: SpaceRelation,
+        authority_token: Optional[str] = None,
+    ) -> None:
         """Add a relation between two spaces.
 
         No duplicate relations are allowed (same source, target, and relation type).
@@ -258,7 +282,7 @@ class SpaceRelationGraph:
         Antisymmetric relations are not automatically canonicalized, as direction matters.
         Self-relations are not allowed for non-reflexive relation types.
         """
-
+        self._assert_mutation_allowed(authority_token)
         self._ensure_index()
         normalized_relation = relation.canonicalize()
         relation_def = SPACE_RELATION_TYPES.get(normalized_relation.relation_type)
@@ -307,7 +331,10 @@ class SpaceRelationGraph:
 
         # Sorted insertion keeps ``relations`` and both index lists ordered
         # without re-sorting (and re-keying) the whole list on every add.
-        bisect.insort(self.relations, normalized_relation, key=self._relation_key)
+        index = bisect.bisect_right(
+            self.relations, relation_key, key=self._relation_key
+        )
+        list.insert(self.relations, index, normalized_relation)
         bisect.insort(
             self._outgoing.setdefault(normalized_relation.source_space_id, []),
             normalized_relation,
@@ -326,8 +353,10 @@ class SpaceRelationGraph:
         source_space_id: SpaceId,
         target_space_id: SpaceId,
         relation_type: str,
+        authority_token: Optional[str] = None,
     ) -> None:
         """Remove a relation between two spaces."""
+        self._assert_mutation_allowed(authority_token)
         if not self.has_relation(source_space_id, target_space_id, relation_type):
             return
         relation_key = self._relation_key(
@@ -338,9 +367,8 @@ class SpaceRelationGraph:
             ).canonicalize()
         )
 
-        self.relations = [
-            r for r in self.relations if self._relation_key(r) != relation_key
-        ]
+        remaining = [r for r in self.relations if self._relation_key(r) != relation_key]
+        list.__setitem__(self.relations, slice(None), remaining)
         for index, space_id in (
             (self._outgoing, relation_key[0]),
             (self._incoming, relation_key[1]),

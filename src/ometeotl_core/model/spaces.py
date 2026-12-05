@@ -25,6 +25,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional
 from .base import (
     JsonMap,
     ObjectId,
+    TokenGuardedStore,
     _base_kwargs_from_typed_payload,
     _canonical_json_map,
     _dict_from_data,
@@ -217,8 +218,15 @@ def _membership_sort_key(
 
 
 @dataclass
-class SpaceObjectGraph:
-    """Minimal graph structure to represent spaces and their relations with objects."""
+class SpaceObjectGraph(TokenGuardedStore):
+    """Minimal graph structure to represent spaces and their relations with objects.
+
+    A world guards its graph: under authority mode, the mutating methods need
+    the authority token and ``spaces`` / ``object_memberships`` refuse direct
+    edits (see ``TokenGuardedStore``).
+    """
+
+    _GUARDED_CONTAINERS = ("spaces", "object_memberships")
 
     spaces: Dict[ObjectId, Space] = field(default_factory=dict)
     object_memberships: List[SpaceObjectMembership] = field(default_factory=list)
@@ -250,11 +258,12 @@ class SpaceObjectGraph:
             membership.role,
         )
 
-    def add_space(self, space: Space) -> None:
+    def add_space(self, space: Space, authority_token: Optional[str] = None) -> None:
         """Add a space to the graph, ensuring no duplicate IDs."""
+        self._assert_mutation_allowed(authority_token)
         if space.id in self.spaces:
             raise ValueError(f"Space with id {space.id} already exists in the graph")
-        self.spaces[space.id] = space
+        dict.__setitem__(self.spaces, space.id, space)
 
     def get_space(self, space_id: ObjectId) -> Optional[Space]:
         """Retrieve a space by its ID, or return None if it does not exist."""
@@ -267,38 +276,44 @@ class SpaceObjectGraph:
             raise ValueError(f"Space with id {space_id} does not exist in the graph")
         return space
 
-    def add_object_membership(self, object_membership: SpaceObjectMembership) -> None:
+    def add_object_membership(
+        self,
+        object_membership: SpaceObjectMembership,
+        authority_token: Optional[str] = None,
+    ) -> None:
         """Add an object membership relation and update the corresponding space."""
+        self._assert_mutation_allowed(authority_token)
         self.require_space(object_membership.space_id)
 
         membership_key = self._membership_key(object_membership)
         if membership_key in self._membership_keys:
             return
 
-        bisect.insort(
+        index = bisect.bisect_right(
             self.object_memberships,
-            object_membership,
+            _membership_sort_key(object_membership),
             key=_membership_sort_key,
         )
+        list.insert(self.object_memberships, index, object_membership)
         self._membership_keys.add(membership_key)
 
     def remove_object_membership(
-        self, object_membership: SpaceObjectMembership
+        self,
+        object_membership: SpaceObjectMembership,
+        authority_token: Optional[str] = None,
     ) -> None:
         """Remove a membership relation and update the corresponding space."""
+        self._assert_mutation_allowed(authority_token)
         membership_key = self._membership_key(object_membership)
         if membership_key not in self._membership_keys:
             return
 
-        self.object_memberships = [
+        remaining = [
             existing
             for existing in self.object_memberships
-            if not (
-                existing.object_id == object_membership.object_id
-                and existing.space_id == object_membership.space_id
-                and existing.role == object_membership.role
-            )
+            if self._membership_key(existing) != membership_key
         ]
+        list.__setitem__(self.object_memberships, slice(None), remaining)
         self._membership_keys.discard(membership_key)
 
     def spaces_where_object_exists(self, object_id: ObjectId) -> List[Space]:
