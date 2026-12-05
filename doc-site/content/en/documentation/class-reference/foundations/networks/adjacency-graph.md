@@ -24,7 +24,7 @@ Prefer this over the dataclass constructor `AdjacencyGraph(_directed=True)` — 
 ## Fields (internal)
 
 - `_directed: bool` — set at construction time; cannot be changed afterwards
-- `_adj: Dict[NodeId, Dict[NodeId, float]]` — adjacency dict; undirected graphs store the canonical `(u, v)` with `u ≤ v` form
+- `_adj: Dict[NodeId, Dict[NodeId, float]]` — adjacency dict; an undirected edge is stored under **both** endpoints, so `neighbors` and `degree` cost O(degree)
 - `_node_meta: Dict[NodeId, Dict[str, Any]]` — per-node metadata (stored separately from edge weights)
 
 ## Graph Protocol properties
@@ -38,26 +38,28 @@ Prefer this over the dataclass constructor `AdjacencyGraph(_directed=True)` — 
 - `nodes() -> List[NodeId]` — sorted
 - `edges() -> List[Tuple[NodeId, NodeId]]` — sorted; undirected returns canonical `(u, v)` with `u ≤ v`
 - `has_node(node_id) -> bool`
-- `has_edge(source, target) -> bool` — undirected: checks both orderings
+- `has_edge(source, target) -> bool` — undirected: true in both orderings
 - `neighbors(node_id) -> List[NodeId]` — out-neighbours (directed) or all adjacent nodes (undirected); sorted
 - `degree(node_id) -> int` — out-degree (directed) or total degree (undirected)
 
 ## Mutation methods
 
 - `add_node(node_id, metadata=None) -> None` — idempotent; attaches optional metadata dict
-- `remove_node(node_id) -> None` — removes the node and all its incident edges; no-op if absent
-- `add_edge(source, target, weight=1.0) -> None` — auto-creates nodes if absent; undirected stores canonical `u ≤ v`
+- `remove_node(node_id) -> None` — removes the node and all its incident edges; no-op if absent. O(degree) when undirected; a directed graph has no incoming-edge index, so every node is checked
+- `add_edge(source, target, weight=1.0) -> None` — auto-creates nodes if absent; adding an existing edge replaces its weight; undirected records the edge under both endpoints
 - `remove_edge(source, target) -> None` — no-op if not present
 
 ## Convenience methods (not on Graph Protocol)
 
-- `get_edge_weight(source, target) -> Optional[float]` — `None` if the edge does not exist; undirected respects canonical direction
+- `get_edge_weight(source, target) -> Optional[float]` — `None` if the edge does not exist; undirected: same weight in both orderings
 - `get_node_metadata(node_id) -> Dict[str, Any]` — returns a copy; empty dict if no metadata was set
 
 ## Serialisation
 
 - `to_dict() -> JsonMap` — includes `"type": "adjacency_graph"`, `"directed": bool`, `"nodes": {id: meta}`, `"edges": [[u, v, weight], …]`
-- `@classmethod from_dict(data) -> AdjacencyGraph` — raises `ValueError` if the `"type"` discriminator is wrong
+  - `nodes` lists **every** node in sorted order, with its metadata or `{}`. An isolated node without metadata survives a round trip.
+  - `edges` lists each edge once: undirected edges in canonical `(u, v)` form with `u ≤ v`, sorted.
+- `@classmethod from_dict(data) -> AdjacencyGraph` — raises `ValueError` if the `"type"` discriminator is wrong, a required key is missing or an edge is not `[source, target, weight]`; raises `TypeError` if the payload or one of its containers has the wrong type. No other exception escapes.
 
 Example:
 
@@ -83,9 +85,11 @@ dg.add_edge("X", "Y")
 dg.add_edge("Y", "Z")
 assert dg.neighbors("Y") == ["Z"]      # out-neighbours only
 
-# Round-trip
+# Round-trip, isolated nodes included
+g.add_node("D")
 restored = AdjacencyGraph.from_dict(g.to_dict())
 assert restored.edges() == g.edges()
+assert restored.nodes() == ["A", "B", "C", "D"]
 ```
 
 See also:

@@ -9,7 +9,7 @@ Local role:
 Root simulation container and orchestration hub.
 
 Big-picture role:
-Aggregates [SpaceObjectGraph](/ometeotl/documentation/class-reference/model/spaces/space-object-graph/), [SpaceRelationGraph](/ometeotl/documentation/class-reference/model/space-relations/space-relation-graph/), and [WorldModelRegistry](/ometeotl/documentation/class-reference/model/registry/world-model-registry/), while enabling authority mode used by [AuthorityCommandHandler](/ometeotl/documentation/class-reference/core/authority-command-handler/).
+Aggregates [SpaceObjectGraph](/ometeotl/documentation/class-reference/model/spaces/space-object-graph/), [SpaceRelationGraph](/ometeotl/documentation/class-reference/model/space-relations/space-relation-graph/), and [WorldModelRegistry](/ometeotl/documentation/class-reference/model/registry/world-model-registry/), while enabling authority mode used by [AuthorityCommandHandler](/ometeotl/documentation/class-reference/generic/authority-command-handler/).
 
 Inheritance:
 - [Space](/ometeotl/documentation/class-reference/model/spaces/space/)
@@ -24,14 +24,24 @@ Parameters and fields:
 - model_registry: [WorldModelRegistry](/ometeotl/documentation/class-reference/model/registry/world-model-registry/)
 
 Methods:
-- authority mode: `enable_authority_mode`, `disable_authority_mode`
+- authority mode: `enable_authority_mode(token)`, `disable_authority_mode(authority_token=None)`
 - topology operations: `add_space`, `add_space_relation`, `place_object`, `get_space`
+- combined operation: `add_object_to_space(obj, space_id, role="occupies")`
 - abstract-space helper: `is_space_abstract`
 - registry operations: `register_object`, `unregister_object`
 - serialization: `to_dict`, `from_dict`
 
+Authority mode:
+- `enable_authority_mode(token)` makes every mutating world API require `authority_token=token`. Objects owned by the world (its sub-spaces and registered objects) refuse direct edits of their `attributes`, `state`, `relations`… with `PermissionError`.
+- `disable_authority_mode(authority_token)` needs the same token while authority mode is on; a wrong or missing token raises `PermissionError`. Otherwise any holder of the world could drop the boundary and then mutate it freely. On a world that is not in authority mode the call is a no-op and needs no token.
+- Tokens are compared in constant time.
+- Known gap: `space_object_graph` and `space_relation_graph` can still be mutated directly, without the token.
+
 Notes:
 - `is_space_abstract(space_id)` is a convenience query over registered spaces and returns `False` for unknown space ids.
+- `add_object_to_space` registers and places the object as one step: an unknown sub-space is refused before anything is registered.
+- `unregister_object` releases the object's mutation guard, so a removed object no longer references the world and can be edited again. An object that is also one of the world's sub-spaces stays guarded.
+- A deep copy of a world-owned object does not carry the world with it: the copy is detached and editable.
 
 Example:
 

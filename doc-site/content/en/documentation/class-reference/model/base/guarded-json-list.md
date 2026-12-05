@@ -19,9 +19,9 @@ Parameters and fields:
 - `mutation_guard: MutationGuard`
 
 Methods:
-- `set_mutation_guard(...)`
-- guarded mutators: `append`, `extend`, `insert`, `pop`, `remove`, `reverse`, `sort`, `__setitem__`, `__delitem__`, `__iadd__`
-- `__deepcopy__(...)`
+- `set_mutation_guard(...)`, `is_guarded_by(mutation_guard) -> bool`
+- guarded mutators: `append`, `clear`, `extend`, `insert`, `pop`, `remove`, `reverse`, `sort`, `__setitem__`, `__delitem__`, `+=`, `*=`
+- `__deepcopy__(...)` — returns a plain `list`; the copy is not guarded
 
 Example:
 
@@ -33,7 +33,7 @@ lst.append("tag-c")        # allowed — no guard active
 lst.remove("tag-a")
 
 # When a World enables authority mode, the mutation guard fires
-# and lst.append(value) raises RuntimeError until authority mode is disabled.
+# and lst.append(value) raises PermissionError until authority mode is disabled.
 ```
 
 See also:

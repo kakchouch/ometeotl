@@ -21,8 +21,13 @@ Parameters and fields:
 
 Methods:
 - mutation: `add_space`, `add_object_membership`, `remove_object_membership`
-- queries: `get_space`, `spaces_where_object_exists`, `shared_spaces_ids_for_objects`, `list_objects_in_space`
+- queries: `get_space`, `require_space`, `spaces_where_object_exists`, `shared_spaces_ids_for_objects`, `list_objects_in_space`
 - serialization: `to_dict`, `from_dict`
+
+Notes:
+- `get_space(space_id)` returns `None` for an unknown id; `require_space(space_id)` raises `ValueError`. Mutations that need an existing space (`add_object_membership`) go through `require_space`.
+- `from_dict` raises only `TypeError` or `ValueError` on a malformed payload and never keeps references to the payload's containers.
+- Membership queries scan every membership; unlike `SpaceRelationGraph` they have no index yet.
 
 Example:
 

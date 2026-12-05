@@ -9,7 +9,7 @@ Local role:
 World-scoped in-memory registry of [ModelObject](/ometeotl/documentation/class-reference/model/base/model-object/) instances.
 
 Big-picture role:
-Identity boundary used by [World](/ometeotl/documentation/class-reference/model/world/world/) and by [AuthorityCommandHandler](/ometeotl/documentation/class-reference/core/authority-command-handler/).
+Identity boundary used by [World](/ometeotl/documentation/class-reference/model/world/world/) and by [AuthorityCommandHandler](/ometeotl/documentation/class-reference/generic/authority-command-handler/).
 
 Inheritance:
 - standard class

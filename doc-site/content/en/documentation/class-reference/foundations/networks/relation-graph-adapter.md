@@ -53,14 +53,14 @@ adapter = SpaceRelationGraphAdapter(rg, _relation_type="contains_space")
 - `nodes() -> List[NodeId]` — sorted union of `_node_ids` and IDs in filtered relations
 - `edges() -> List[Tuple[NodeId, NodeId]]` — sorted; filtered to `_relation_type`
 - `has_node(node_id) -> bool`
-- `has_edge(source, target) -> bool` — **O(1)** via `SpaceRelationGraph._relation_keys`; symmetric types check both orderings
-- `neighbors(node_id) -> List[NodeId]` — for symmetric types collects both directions; for directed types returns out-neighbours only; sorted
+- `has_edge(source, target) -> bool` — **O(1)**, delegated to the public `SpaceRelationGraph.has_relation`; symmetric types match both orderings
+- `neighbors(node_id) -> List[NodeId]` — for symmetric types collects both directions; for directed and unknown types returns out-neighbours only; sorted. O(degree), via the relation graph's source/target index (`relation_neighbors`)
 - `degree(node_id) -> int`
 
 ## Serialisation
 
 - `to_dict() -> JsonMap` — includes `"type": "relation_graph_adapter"`, `"relation_type"`, `"is_directed"`, `"node_ids"`, `"edges"`
-- `@classmethod from_dict(data) -> SpaceRelationGraphAdapter` — reconstructs a fresh `SpaceRelationGraph` from the saved edges; raises `ValueError` on wrong type discriminator or missing `"relation_type"`
+- `@classmethod from_dict(data) -> SpaceRelationGraphAdapter` — reconstructs a fresh `SpaceRelationGraph` from the saved edges; raises `ValueError` on wrong type discriminator or missing `"relation_type"` (a payload that is not a mapping still raises `AttributeError`; see `TICKETS.md`)
 
 Example:
 

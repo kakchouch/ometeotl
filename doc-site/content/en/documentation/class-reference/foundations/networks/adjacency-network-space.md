@@ -46,8 +46,8 @@ Design principle: **composition over inheritance** — `AdjacencyNetworkSpace` w
 
 - `nodes() -> List[ObjectId]` — sorted union of `_node_ids` and all IDs in `_relations`
 - `has_node(space_id) -> bool`
-- `has_connection(source, target, relation_type="adjacent_to") -> bool` — **O(1)** via `SpaceRelationGraph._relation_keys`
-- `neighbors(space_id, relation_type="adjacent_to") -> List[ObjectId]` — delegates to `as_graph().neighbors()`; sorted
+- `has_connection(source, target, relation_type="adjacent_to") -> bool` — **O(1)**, delegated to `SpaceRelationGraph.has_relation`
+- `neighbors(space_id, relation_type="adjacent_to") -> List[ObjectId]` — O(degree) through the relation graph's index, with the same semantics as `as_graph().neighbors()`; sorted
 - `connections_of(space_id, relation_type=None) -> List[SpaceRelation]` — all relations from `space_id`; filtered by type if provided
 - `node_count -> int` (property)
 - `connection_count -> int` (property)

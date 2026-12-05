@@ -25,9 +25,18 @@ Parameters and fields:
 - `provenance: JsonMap`
 
 Methods:
-- mutation helpers: `set_mutation_guard`, `add_relation`, `remove_relation`, `_manage_relation`
+- mutation helpers: `set_mutation_guard`, `release_mutation_guard`, `add_relation`, `remove_relation`, `_manage_relation`
 - map/list helpers: `set_attribute`, `set_state`, `set_provenance`, `add_to_attribute_list`, `remove_from_attribute_list`
 - serialization: `to_dict`, `from_dict`, `_base_kwargs`
+- AI export: `to_llm_view` (delegates to `LLMViewBuilder().view_for`)
+
+Deserialization contract:
+- `from_dict` raises only `TypeError` or `ValueError` on a malformed payload, and the rebuilt object never shares containers with the payload.
+- Subclasses read nested fields through the helpers of `model/base.py` (`_require_mapping_payload`, `_nested_mapping_from_data`, `_nested_list_from_data`, `_dict_from_data`) instead of a bare `data.get(...)`.
+
+Copying:
+- `copy.deepcopy(obj)` does not follow the mutation guard. The guard is a bound method of the owning `World`, so following it would copy the whole world. The copy is detached and editable, unless the owner is copied in the same operation, in which case the copy is bound to the copied owner.
+- A subclass that overrides `__deepcopy__` must call `super().__deepcopy__(memo)`.
 
 Example:
 

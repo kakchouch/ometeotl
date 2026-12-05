@@ -61,11 +61,11 @@ an action against the real `World`.
 
 | GDL concept | Current state in ometeotl | Reference |
 |---|---|---|
-| `legal` | `ActionPrerequisite`s are declared but never evaluated (`satisfied: None`) | `src/ometeotl_core/model/projection.py:152-175` |
-| `next` (subjective) | Effect semantics (consume / produce / transfer, stock vs membership, `context_updates`) exist **only** for perceptions | `src/ometeotl_core/model/projection.py:505-735` |
-| `next` (objective) | Absent. The authority boundary only knows structural commands | `src/ometeotl_core/generic/authority.py:188-194` |
-| Time / past (A-2, A-8) | No clock or history on `World`; time is an `interaction_time` passed to validation metadata | `src/ometeotl_core/model/world.py`, `src/ometeotl_core/validation/temporal.py:43` |
-| Stock quantity | `Resource` has `resource_mode="stock"` but no real quantity; projection only tracks deltas | `src/ometeotl_core/model/resources.py:67` |
+| `legal` | `ActionPrerequisite`s are declared but never evaluated (`satisfied: None`) | `src/ometeotl_core/model/projection.py`, prerequisite loop of the assumption builder |
+| `next` (subjective) | Effect semantics (consume / produce / transfer, stock vs membership, `context_updates`) exist **only** for perceptions | `src/ometeotl_core/model/projection.py`: `_project_consume_effect`, `_project_produce_effect`, `_project_transfer_effect`, `_RESOURCE_EFFECT_PROJECTORS`, `_build_projected_perception_state` |
+| `next` (objective) | Absent. The authority boundary only knows structural commands | `src/ometeotl_core/generic/authority.py`, `_command_handlers` in `AuthorityCommandHandler.__init__` |
+| Time / past (A-2, A-8) | No clock or history on `World`; time is an `interaction_time` passed to validation metadata | `src/ometeotl_core/model/world.py`, `src/ometeotl_core/validation/temporal.py` (`TemporalValidator.validate`) |
+| Stock quantity | `Resource` has `resource_mode="stock"` but no real quantity; projection only tracks deltas | `src/ometeotl_core/model/resources.py` (`Resource.__post_init__`, `resource_mode`) |
 | Action admissibility | `AdmissibilityValidator` only checks `Goal`s | `src/ometeotl_core/validation/admissibility.py` |
 | Real-world usage | ≥ 15 labs each hand-write `step(state: SimState)` outside `World` | `examples/**/engine.py`, `examples/core_only_labs/reports/ometeotl-foundations-priority.md` |
 
@@ -114,6 +114,9 @@ Add to `specs_EN.md` (then `specs_FR.md`), and update "Current repository state"
 - New `src/ometeotl_core/model/effects.py`: `Action` + resource index → ordered neutral
   `EffectDelta`s (`membership_remove`, `membership_add`, `stock_delta`, `context_update`) with
   resolved space ids.
+- Starting point: the per-effect functions `_project_consume_effect` / `_project_produce_effect` /
+  `_project_transfer_effect` and their dispatch table `_RESOURCE_EFFECT_PROJECTORS` in
+  `projection.py` already isolate each effect's semantics; extract them rather than rewrite them.
 - `_build_projected_perception_state` consumes these deltas.
 - **Verify:** existing suite unchanged and green; audit artifacts for projection under
   `local_lab/artifacts/` are byte-identical (diff).

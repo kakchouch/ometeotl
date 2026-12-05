@@ -15,13 +15,20 @@ Inheritance:
 - dataclass
 
 Parameters and fields:
-- relations: List[[SpaceRelation](/ometeotl/documentation/class-reference/model/space-relations/space-relation/)]
-- `_relation_keys: set[...]`
+- relations: List[[SpaceRelation](/ometeotl/documentation/class-reference/model/space-relations/space-relation/)] — kept in canonical order, without duplicates
+- internal lookup index (`_outgoing`, `_incoming`, `_relation_keys`), excluded from equality and `repr`
 
 Methods:
 - mutation: `add_relation`, `remove_relation`
+- membership: `has_relation(source_space_id, target_space_id, relation_type) -> bool`
 - queries: `relations_from`, `relations_to`, `children_of`, `parents_of`, `neighbors_of`, `intersects_with`
 - serialization: `to_dict`, `from_dict`
+
+Notes:
+- Queries by source or target use an index and cost O(degree), not O(relations).
+- `has_relation` is the public existence check. Symmetric relation types (`adjacent_to`, `intersects_with`) match in either direction, since they are stored in canonical form.
+- `relations` stays a public list. If it is edited directly, the index notices (list object or length changed), restores canonical order and rebuilds itself on the next query.
+- Known gap: `SpaceRelationGraph(relations=[...])` skips the checks `add_relation` enforces (unknown type, self-relation, antisymmetry).
 
 Example:
 
@@ -30,13 +37,14 @@ from ometeotl_core.model.space_relations import SpaceRelationGraph, SpaceRelatio
 
 graph = SpaceRelationGraph()
 graph.add_relation(SpaceRelation(
-    source_space_id="zone-1", target_space_id="zone-2", relation_type="adjacent"
+    source_space_id="zone-1", target_space_id="zone-2", relation_type="adjacent_to"
 ))
 graph.add_relation(SpaceRelation(
-    source_space_id="zone-2", target_space_id="zone-3", relation_type="adjacent"
+    source_space_id="zone-2", target_space_id="zone-3", relation_type="adjacent_to"
 ))
 
 neighbors = graph.neighbors_of("zone-1")      # ["zone-2"]
+assert graph.has_relation("zone-2", "zone-1", "adjacent_to")  # symmetric
 children = graph.children_of("zone-1")        # directed children
 data = graph.to_dict()
 ```

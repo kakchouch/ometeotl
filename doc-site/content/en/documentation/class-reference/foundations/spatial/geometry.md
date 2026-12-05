@@ -20,7 +20,7 @@ Properties:
 
 Methods:
 - `contains(other: Geometry) -> bool` — True if this geometry fully contains `other`
-- `intersects(other: Geometry) -> bool` — True if they share any interior area
+- `intersects(other: Geometry) -> bool` — True if they have at least one point in common (DE-9IM: boundary contact counts, so geometries that only touch also intersect)
 - `touches(other: Geometry) -> bool` — True if they share a boundary but their open interiors are disjoint (DE-9IM semantics)
 - `distance(other: Geometry) -> float` — minimum distance; 0.0 if they overlap
 - `to_dict() -> JsonMap` — serialise to a plain dict; the dict **must** include a `"type"` discriminator key (e.g. `"bounding_box"`) so downstream callers can dispatch to the correct `from_dict`

@@ -12,11 +12,11 @@ Repository source:
 
 ## Ometeotl Core
 ## Generic
-- [CommandEnvelope](/ometeotl/documentation/class-reference/core/command-envelope/)
-- [CommandResult](/ometeotl/documentation/class-reference/core/command-result/)
-- [AuditEntry](/ometeotl/documentation/class-reference/core/audit-entry/)
-- [AuthorityCommandHandler](/ometeotl/documentation/class-reference/core/authority-command-handler/)
-- [RuntimeContext](/ometeotl/documentation/class-reference/core/runtime-context/)
+- [CommandEnvelope](/ometeotl/documentation/class-reference/generic/command-envelope/)
+- [CommandResult](/ometeotl/documentation/class-reference/generic/command-result/)
+- [AuditEntry](/ometeotl/documentation/class-reference/generic/audit-entry/)
+- [AuthorityCommandHandler](/ometeotl/documentation/class-reference/generic/authority-command-handler/)
+- [RuntimeContext](/ometeotl/documentation/class-reference/generic/runtime-context/)
 
 ### Validation
 - [Validation index](/ometeotl/documentation/class-reference/validation/)

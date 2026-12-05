@@ -19,9 +19,9 @@ Parameters and fields:
 - `mutation_guard: MutationGuard`
 
 Methods:
-- `set_mutation_guard(...)`
-- guarded mutators: `__setitem__`, `__delitem__`, `clear`, `pop`, `popitem`, `setdefault`, `update`
-- `__deepcopy__(...)`
+- `set_mutation_guard(...)`, `is_guarded_by(mutation_guard) -> bool`
+- guarded mutators: `__setitem__`, `__delitem__`, `clear`, `pop(key, *default)`, `popitem`, `setdefault`, `update`, `|=`
+- `__deepcopy__(...)` — returns a plain `dict`; the copy is not guarded
 
 Example:
 
@@ -33,7 +33,7 @@ d["status"] = "inactive"   # allowed — no guard active
 d["new_key"] = 42
 
 # When a World enables authority mode, the mutation guard fires
-# and d["key"] = value raises RuntimeError until authority mode is disabled.
+# and d["key"] = value raises PermissionError until authority mode is disabled.
 ```
 
 See also:

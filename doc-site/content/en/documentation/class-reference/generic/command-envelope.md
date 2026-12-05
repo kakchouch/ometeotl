@@ -6,7 +6,7 @@ Source:
 - [src/ometeotl_core/generic/authority.py](https://github.com/kakchouch/ometeotl/blob/main/src/ometeotl_core/generic/authority.py)
 
 Local role:
-Canonical command payload consumed by [AuthorityCommandHandler](/ometeotl/documentation/class-reference/core/authority-command-handler/).
+Canonical command payload consumed by [AuthorityCommandHandler](/ometeotl/documentation/class-reference/generic/authority-command-handler/).
 
 Big-picture role:
 Transport object that standardizes authoritative world mutation requests targeting [World](/ometeotl/documentation/class-reference/model/world/world/).
@@ -24,7 +24,7 @@ Parameters and fields:
 
 Methods:
 - `to_dict() -> JsonMap`
-- from_dict(data) -> [CommandEnvelope](/ometeotl/documentation/class-reference/core/command-envelope/)
+- from_dict(data) -> [CommandEnvelope](/ometeotl/documentation/class-reference/generic/command-envelope/)
 
 Example:
 
@@ -45,5 +45,5 @@ envelope2 = CommandEnvelope.from_dict(data)
 ```
 
 See also:
-- [CommandResult](/ometeotl/documentation/class-reference/core/command-result/)
-- [AuditEntry](/ometeotl/documentation/class-reference/core/audit-entry/)
+- [CommandResult](/ometeotl/documentation/class-reference/generic/command-result/)
+- [AuditEntry](/ometeotl/documentation/class-reference/generic/audit-entry/)
