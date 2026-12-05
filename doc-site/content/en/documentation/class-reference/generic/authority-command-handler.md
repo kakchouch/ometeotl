@@ -42,6 +42,12 @@ Authority token:
 Malformed payloads:
 - A command payload is third-party data. It must be a plain tree (no self-reference, nesting within `MAX_PAYLOAD_DEPTH`); a payload whose content cannot be read or reconstructed is rejected with `accepted=False` and a reason starting with `Invalid command payload:`. No internal exception escapes `submit`.
 
+Custom command handlers and reentrancy:
+- A custom handler is called as `handler(command, world, authority_token)` while the authority lock is held. The lock is reentrant: the handler may read `audit_log` or call `close()` (the session then ends after the current command).
+- A `submit` called from inside a handler is **rejected**, not run: the result has `accepted=False` and the reason `Nested submit from inside a command handler`, and the rejection is audited. Running it would commit, sequence and audit the nested command before the command that caused it, whatever that command's outcome. Its command id and sequence are not consumed, so the same command can be submitted once the handler has returned.
+- A handler that needs composite changes applies them directly to `world` with `authority_token`.
+- Other threads calling `submit` wait for the current command to finish, as before.
+
 Validation behavior:
 - Runs a staged validation pipeline before command application when `validation_soft_gate` is enabled.
 - Includes syntactic, structural, completeness, temporal, spatial, admissibility, and epistemic validators.

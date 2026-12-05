@@ -39,7 +39,7 @@ Example:
 - [x] An unregistered object stayed frozen by, and kept a reference to, the world it had left; `unregister_object` releases its guard.
 - [x] `World.add_object_to_space` left the object registered when the target space did not exist.
 - [ ] Authority mode does not guard the two graphs: `world.space_object_graph` and `world.space_relation_graph` can be mutated directly without the token (`src/ometeotl_core/model/world.py`). Needs a design decision (a guard hook on the graphs, as the registry has).
-- [ ] `AuthorityCommandHandler.submit` holds a non-reentrant lock while a custom command handler runs: a handler calling `submit` or reading `audit_log` deadlocks (`src/ometeotl_core/generic/authority.py`).
+- [x] `AuthorityCommandHandler.submit` held a non-reentrant lock while a custom command handler ran: a handler calling `submit` or reading `audit_log` deadlocked. The lock is now an `RLock`; `audit_log` and `close()` work from a handler, and a nested `submit` is rejected (`Nested submit from inside a command handler`) without consuming its id or sequence (`tests/ometeotl_core/generic/test_authority_reentrancy.py`).
 - [ ] Any known actor may issue any allowlisted command, including unregistering another actor; per-command authorization is not modelled (`authority.py`, `submit`).
 
 ## Serialization and IO
@@ -84,8 +84,8 @@ Example:
 - [x] The four `from_context` methods repeated the same pipeline call, validation check and type check (`_generate_from_context`).
 - [x] `_apply_partial_update` and `_apply_corrective_update` differed by three lines; `generate_hybrid` and `generate_from_text_response` rebuilt the same result.
 - [x] The builders repeated "metadata first, then context" twenty times (`_generation_value`).
-- [ ] `build_world` silently drops the `goals`, `strategies` and `actions` of a world `GenerationContext` (`src/ometeotl_core/generation/builders.py`).
-- [ ] `GenerationContext.copy_with` lists every field by hand: a field added to the dataclass is silently lost by copies (`src/ometeotl_core/generation/context.py`).
+- [x] `build_world` silently dropped the `goals`, `strategies` and `actions` of a world `GenerationContext`; they are now built and registered after actors and resources, and an invalid one raises instead of vanishing (`src/ometeotl_core/generation/builders.py`).
+- [x] `GenerationContext.copy_with` listed every field by hand; it now iterates `dataclasses.fields`, so a new field cannot be lost by copies (`src/ometeotl_core/generation/context.py`).
 - [ ] `generation/examples.py` ships demo code with `print` calls and domain-flavoured data inside the core package (P-1).
 
 ## Model
@@ -132,18 +132,19 @@ Example:
 
 - [x] `contributors_update.yaml` trusted the `rank-data` artifact of any run named "Ometeotl Rank", including one a fork could start with its own workflow file, and committed it to `develop` with the bot token. The job now requires `workflow_run.event == 'pull_request_target'`. Not testable locally.
 - [x] `pylint.yml` used the deprecated `actions/setup-python@v3` and the default token permissions; now `@v5` and `contents: read`.
-- [ ] No workflow runs the test suite; CI only runs pylint. Add a job running `bash tools/check.sh`.
-- [ ] `pylint.yml` installs pylint without the project's dependencies, so its score differs from the local one.
-- [ ] `leaderboard_update.yaml` and `contributors_update.yaml` keep the bot PAT in `.git/config` (checkout default) while running unpinned `pip install` and processing a downloaded artifact: set `persist-credentials: false` and pin the dependencies.
-- [ ] `contributors_update.yaml` never runs on `schedule` or `workflow_dispatch` (its `if` needs a `workflow_run`), and writes PR titles into `CONTRIBUTORS.md` unescaped.
-- [ ] `ometeotl_ranks.yaml` requests `actions: write` without needing it.
+- [x] No workflow ran the test suite; `.github/workflows/ci.yml` now runs `bash tools/check.sh` on every push and pull request to `main` and `develop` (read-only token). Checked against the latest Black and ruff releases: same findings as locally.
+- [x] `pylint.yml` installed pylint without the project's dependencies; it now installs `.[dev]`. It duplicates the pylint step of `ci.yml` and can be removed once `Check` is the required status check.
+- [x] `leaderboard_update.yaml` and `contributors_update.yaml` kept the bot PAT in `.git/config` while running unpinned `pip install` and processing a downloaded artifact. Both check out with `persist-credentials: false`; the leaderboard installs `leaderboard/requirements.txt`, every package pinned by hash (unused `numpy` dropped); both job tokens went from `contents: write` to `contents: read`, since pushes use the PAT.
+- [x] `contributors_update.yaml` declared `schedule` and `workflow_dispatch` triggers that could never run (removed), and wrote PR titles into `CONTRIBUTORS.md` unescaped. Titles and rank titles are now Markdown-escaped; the username, counts and PR URLs are validated and a forged entry fails the job.
+- [x] `ometeotl_ranks.yaml` requested `actions: write` without needing it (removed; `upload-artifact` does not use the job token).
 
 ## Examples
 
 - [x] The 15 lab web servers served any local file: `GET /../engine.py` and `GET /C:/Windows/win.ini` were answered. `_resolve_static_file` only serves regular files inside `STATIC_DIR` (`examples/**/web_server.py`, `tests/example_labs/`).
 - [x] The same servers crashed their handler on a non-numeric or negative `Content-Length` and on a JSON body that was not an object; `_read_json_body` returns `{}` and refuses bodies over 1 MB.
-- [ ] The lab servers send `Access-Control-Allow-Origin: *` on state-changing endpoints: any page open in the browser can drive or reset a running lab. The UI is served from the same origin and does not need the header.
-- [ ] `strategy_game/web_server.py` mutates `GAME_STATE` from request threads without a lock.
+- [x] The lab servers sent `Access-Control-Allow-Origin: *`, so any page open in the browser could drive or reset a running lab. Removing the header was not enough (a `text/plain` POST still runs, only its response is hidden): the 15 servers drop the header and `do_OPTIONS`, and refuse with 403 any request whose `Origin` is foreign or whose `Host` is not loopback (DNS rebinding). Their `app.js` called `http://127.0.0.1:<port>` in absolute form, which is why the wildcard existed; it now uses relative paths, so a lab opened on `localhost` works too.
+- [x] `strategy_game/web_server.py` mutated `GAME_STATE` from request threads without a lock; reads, actions and resets now hold `_state_lock`. It also gets the origin check, and a malformed `Content-Length` or body answers 400 instead of raising.
+- [ ] `lab10_complex_behavior_sim` and `lab11_technology` both listen on port 8774: the two labs cannot run at the same time.
 
 ## Documentation
 

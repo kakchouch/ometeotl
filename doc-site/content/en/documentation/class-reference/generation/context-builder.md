@@ -24,7 +24,7 @@ Methods (`ContextualBuilder`):
 - `build(context) -> TGenerated` — abstract; must be implemented by subclasses
 
 Concrete builders:
-- `WorldContextualBuilder` — `kind = "world"`, delegates to `build_world(context)`
+- `WorldContextualBuilder` — `kind = "world"`, delegates to `build_world(context)`, which builds and registers every nested child context (spaces, actors, resources, goals, strategies, actions) and applies the placements
 - `ActorContextualBuilder` — `kind = "actor"`, delegates to `build_actor(context)`
 - `StrategyContextualBuilder` — `kind = "strategy"`, delegates to `build_strategy(context)`
 - `GoalContextualBuilder` — `kind = "goal"`, delegates to `build_goal(context)`
