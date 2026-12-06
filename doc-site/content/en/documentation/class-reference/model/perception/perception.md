@@ -32,6 +32,7 @@ Methods:
 - serialization: `to_dict`, `from_dict`
 
 Notes:
+- Each key of `perceived_spaces` must equal the id of the space stored under it, at construction and in `from_dict` (`ValueError` otherwise). A `NoiseRule` that renames a perceived space therefore makes `Sensor.sense` fail with a clear message instead of producing a perception that cannot be re-imported. An entry assigned after construction is only checked on the next round trip.
 - A perception can now carry perceived composition edges independently from space memberships and space-to-space relations.
 - Each perceived component link has its own epistemic status, allowing composition knowledge to remain uncertain, believed, projected, or erroneous without mutating ontological actor relations.
 

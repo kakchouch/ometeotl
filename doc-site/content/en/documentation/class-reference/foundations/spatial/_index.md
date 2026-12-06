@@ -33,6 +33,13 @@ ometeotl_adapters      â€” library-backed implementations (Shapely, NetworkX, â€
 | `spatial_map.py` | `SpatialMap[G]` |
 | `relation_derivation.py` | `derive_space_relations()` |
 
+## Payload and number rules
+
+Shared by every value type and `from_dict` of this layer:
+
+- `from_dict` raises only `TypeError` (wrong payload or container type) or `ValueError` (missing key, bad value) and never keeps references to the payload's containers. An identifier or name that is `null` is refused, never turned into the string `"None"`.
+- Numbers are finite: coordinates, bounding boxes, grid cells and edge weights refuse `NaN` and the infinities at construction, as the core does on import and export.
+
 ## Pages in this section
 
 - [Coordinate2D / Coordinate3D / GeoCoordinate / GridCell](/ometeotl/documentation/class-reference/foundations/spatial/coordinates/)

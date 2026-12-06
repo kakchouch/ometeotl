@@ -23,7 +23,7 @@ Methods:
 - `get_goal(goal_id) -> Optional[Goal]`
 - `children_of(goal_id) -> list[Goal]`
 - `parent_of(goal_id) -> Optional[Goal]`
-- `validate_tree() -> None`
+- `validate_tree() -> None` — also checks that each key of `goals` equals the id of the goal stored under it (checked at construction and in `from_dict` as well)
 - `to_dict() -> dict`
 - `from_dict(data) -> GoalDecompositionTree`
 

@@ -60,7 +60,8 @@ Example:
 - [x] `world_to_json` wrote `NaN` / `Infinity` for non-finite floats: invalid JSON for strict parsers, and `NaN` broke round-trip equality. Decision: refuse them. Both exports raise `ValueError`; every entry point refuses them as values or mapping keys (JSON `NaN` / `Infinity` / `1e400`, YAML `.nan` / `.inf`, native mappings, float subclasses) with `NonFiniteNumberError` (`tests/ometeotl_core/io/test_non_finite_numbers.py`).
 - [x] In `auto` mode, a JSON document whose content was refused fell back to YAML, which re-read `NaN` or `1e400` as strings. Content refusals now raise `UnsafePayloadError` (a `ValueError`) at once, in `parse_serialized_payload` and in the importer's own loop.
 - [ ] Explicit YAML tags (`!!set`, `!!binary`, `!!timestamp`) still yield values JSON cannot represent; only implicit date-like scalars are kept as strings (`src/ometeotl_core/validation/syntactic.py`).
-- [ ] `SpaceObjectGraph.from_dict`, `GoalDecompositionTree.from_dict` and `Perception.from_dict` do not check that a mapping key matches the `id` of the object stored under it (`WorldModelRegistry.from_dict` does).
+- [x] `SpaceObjectGraph.from_dict`, `GoalDecompositionTree.from_dict` and `Perception.from_dict` did not check that a mapping key matches the `id` of the object stored under it. One helper, `_require_matching_id` (`model/base.py`), now checks it on import and at construction (and in `Sensor` after the noise rule), so the library cannot produce an object it would refuse to re-import (`tests/ometeotl_core/model/test_id_keyed_payloads.py`).
+- [ ] An entry assigned after construction (`perception.perceived_spaces[k] = …`) is not checked against its key until the next `to_dict` / `from_dict`.
 - [ ] Sub-spaces are always rebuilt as plain `Space`: a `Space` subclass loses its type on a world round trip (`src/ometeotl_core/model/spaces.py`, `SpaceObjectGraph.from_dict`).
 
 ## Validation
@@ -102,7 +103,7 @@ Example:
 - [x] Dead code: `_default_goal_id`, and 31 unused imports across `src/` and `tests/`.
 - [ ] `MinimalModelRegistry` is process-global mutable state without locking, used by tests only: deprecate or remove (`src/ometeotl_core/model/registry.py`).
 - [ ] `resolve_component_tree` and `get_real_world_base` recurse once per level: a component chain deeper than the recursion limit raises `RecursionError` (`src/ometeotl_core/model/actors.py`).
-- [ ] `SpaceRelationGraph(relations=[...])` skips the checks `add_relation` enforces: unknown type, self-relation, antisymmetry (`src/ometeotl_core/model/space_relations.py`, `__post_init__`).
+- [x] `SpaceRelationGraph(relations=[...])` skipped the checks `add_relation` enforces. Both now go through `_checked_relation`, and both keep the first of two duplicates.
 - [ ] `SpaceObjectGraph` membership queries scan every membership; unlike the relation graph they have no index (`src/ometeotl_core/model/spaces.py`).
 - [ ] The string-attribute property pattern (`kind`, `rivalry`, `composition_mode`…) is written out a dozen times across `Actor`, `Resource` and `Space`.
 
@@ -112,11 +113,12 @@ Example:
 - [x] `AdjacencyGraph.from_dict` raised `IndexError` / `AttributeError` on a malformed payload.
 - [x] `derive_space_relations` reported spaces that only touch as `intersects_with`, so `adjacent_to` was never derived at tolerance 0. Decision: DE-9IM `touches` gives `adjacent_to`, interior overlap gives `intersects_with` (even with a shared edge), a gap within `adjacency_tolerance` gives `adjacent_to`. Each flag now suppresses only its own relation: an overlapping pair was reported as adjacent when `derive_intersection=False`.
 - [x] `BoundingBox.touches` treated two overlapping collinear segments (zero-height boxes) as touching; interiors are now compared per axis, a zero-extent axis having the coordinate itself as interior.
-- [ ] `GeometricSpace`, `SpatialExtent`, `NetworkSpace`, `NetworkExtent`, `BoundingBox` and `SpaceRelationGraphAdapter.from_dict` still raise `AttributeError` / `KeyError` on a payload that is not a mapping.
+- [x] Ten foundations `from_dict` raised `AttributeError` / `KeyError` / `IndexError` / `OverflowError` on a hostile payload, aliased nested metadata, and turned a null id into `"None"`. They now raise only `TypeError` / `ValueError` (`_required_field`, `_required_string` in `model/base.py`); `tests/ometeotl_foundations/test_hostile_payloads.py` walks every entry at every depth.
 - [ ] `derive_space_relations` and `build_proximity_network` compare every pair of spaces. A `SpatialIndex` now exists (`ShapelySpatialIndex`), but neither function uses one for pruning: 262 ms for 300 Shapely-backed spaces.
-- [ ] `BoundingBox` and `BoundingBox.from_dict` accept NaN (it slips past the `min > max` checks) and infinities, against the project's no-NaN/Infinity rule (`src/ometeotl_foundations/spatial/bounding_box.py`).
+- [x] `BoundingBox`, the coordinate types, `GridCell` and `AdjacencyGraph` weights accepted NaN and infinities. They refuse them at construction (`_require_finite`). `BoundingBox.area` / `distance` raise `ValueError` instead of returning `inf`, `distance` uses `math.hypot`, and `centroid` neither overflows nor loses subnormals.
 - [ ] `derive_space_relations` `_safe_*` helpers compare by bounds whenever `type(a) is not type(b)`: a `ShapelyGeometry` beside a `BoundingBox` is approximated although the adapter answers exactly. Ask the left operand first, or let a geometry declare it handles the other type.
-- [ ] `Geometry.contains` says "fully contains"; the code everywhere means closed-set containment (DE-9IM `covers`). State it in the protocol docstring (`src/ometeotl_foundations/spatial/geometry.py`).
+- [x] `Geometry.contains` said "fully contains"; the protocol docstring now says closed-set containment (DE-9IM `covers`).
+- [ ] `SpaceRelationGraphAdapter` treats an unknown relation type as directed in its constructor, a branch no longer reachable from a `SpaceRelationGraph` (which refuses unknown types): simplify it.
 - [ ] `SpatialIndex` and `SpatialBackend` protocols are silent on re-inserting an id, non-finite input, result order, zero/negative buffers, empty results and 3-D semantics; `ShapelySpatialIndex` / `ShapelySpatialBackend` decided each (see their docstrings). Lift those decisions into the protocols.
 
 ## Adapters
@@ -138,7 +140,7 @@ Example:
 - [x] `StrategyRanker.rank_strategies` broke ties by descending strategy id while `BestResponseCalculator` used ascending id: the two named a different "best" strategy. Both use `preference_sort_key`.
 - [x] `BestResponseCalculator` re-implemented the comparison-vector extraction of the ranker.
 - [ ] `IndependentPayoffFunction` re-evaluates each (player, strategy) once per profile: n·kⁿ evaluations where n·k would do (87 ms for 4 players × 6 strategies). Needs a batch hook on `PayoffFunction`.
-- [ ] `NormalFormGame.from_game_state` uses a random UUID when `game_id` is omitted, so `to_dict()` is not reproducible (`src/ometeotl_core/game/normal_form.py`).
+- [x] `NormalFormGame.from_game_state` used a random UUID when `game_id` was omitted. The default id is now a SHA-256 of the canonical game content; it falls back to a UUID only when a payoff frame is not JSON-serializable.
 
 ## Tests and tooling
 
@@ -166,7 +168,7 @@ Example:
 - [x] The same servers crashed their handler on a non-numeric or negative `Content-Length` and on a JSON body that was not an object; `_read_json_body` returns `{}` and refuses bodies over 1 MB.
 - [x] The lab servers sent `Access-Control-Allow-Origin: *`, so any page open in the browser could drive or reset a running lab. Removing the header was not enough (a `text/plain` POST still runs, only its response is hidden): the 15 servers drop the header and `do_OPTIONS`, and refuse with 403 any request whose `Origin` is foreign or whose `Host` is not loopback (DNS rebinding). Their `app.js` called `http://127.0.0.1:<port>` in absolute form, which is why the wildcard existed; it now uses relative paths, so a lab opened on `localhost` works too.
 - [x] `strategy_game/web_server.py` mutated `GAME_STATE` from request threads without a lock; reads, actions and resets now hold `_state_lock`. It also gets the origin check, and a malformed `Content-Length` or body answers 400 instead of raising.
-- [ ] `lab10_complex_behavior_sim` and `lab11_technology` both listen on port 8774: the two labs cannot run at the same time.
+- [x] `lab10_complex_behavior_sim` and `lab11_technology` both listened on port 8774; lab11 now uses 8779.
 
 ## Documentation
 

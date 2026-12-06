@@ -216,7 +216,7 @@ The project delivers a broad functional V1 core. All layers from model through v
     - Every ordinate entering the adapter is finite and within `MAX_ABS_ORDINATE = 1e75` (GEOS centroids overflow from about 1e103); `area`, `centroid` and `distance` never return a non-finite value. GEOS errors surface as `ValueError`.
 18. Quality gate:
     - Automated tests in `tests/ometeotl_core/model/`, `tests/ometeotl_core/generic/`, `tests/ometeotl_core/game/`, `tests/ometeotl_core/io/`, `tests/ometeotl_core/validation/`, `tests/ometeotl_core/generation/`, `tests/ometeotl_foundations/spatial/`, `tests/ometeotl_foundations/networks/`, and `tests/ometeotl_adapters/spatial_shapely/` (skipped when Shapely is absent; `tools/check.sh` then fails).
-    - Current baseline: `1921` collected tests.
+    - Current baseline: `2178` collected tests.
 
 ### Present but still incomplete or scaffolded
 

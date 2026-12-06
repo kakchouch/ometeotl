@@ -59,7 +59,7 @@ Prefer this over the dataclass constructor `AdjacencyGraph(_directed=True)` — 
 - `to_dict() -> JsonMap` — includes `"type": "adjacency_graph"`, `"directed": bool`, `"nodes": {id: meta}`, `"edges": [[u, v, weight], …]`
   - `nodes` lists **every** node in sorted order, with its metadata or `{}`. An isolated node without metadata survives a round trip.
   - `edges` lists each edge once: undirected edges in canonical `(u, v)` form with `u ≤ v`, sorted.
-- `@classmethod from_dict(data) -> AdjacencyGraph` — raises `ValueError` if the `"type"` discriminator is wrong, a required key is missing or an edge is not `[source, target, weight]`; raises `TypeError` if the payload or one of its containers has the wrong type. No other exception escapes.
+- `@classmethod from_dict(data) -> AdjacencyGraph` — raises `ValueError` if the `"type"` discriminator is wrong, a required key is missing or an edge is not a list or tuple of exactly `[source, target, weight]`, a node id is null or a weight is not finite; raises `TypeError` if the payload or one of its containers has the wrong type. No other exception escapes.
 
 Example:
 

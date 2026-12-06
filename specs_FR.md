@@ -218,7 +218,7 @@ Les tests locaux révèlent que l'architecture actuelle est trop abstraite pour 
     - Toute ordonnée qui entre dans l'adaptateur est finie et bornée par `MAX_ABS_ORDINATE = 1e75` (les centroïdes GEOS débordent vers 1e103) ; `area`, `centroid` et `distance` ne renvoient jamais de valeur non finie. Les erreurs GEOS deviennent des `ValueError`.
 18. Contrôle qualité :
     - Tests automatisés dans `tests/ometeotl_core/model/`, `tests/ometeotl_core/generic/`, `tests/ometeotl_core/game/`, `tests/ometeotl_core/io/`, `tests/ometeotl_core/validation/`, `tests/ometeotl_core/generation/`, `tests/ometeotl_foundations/spatial/`, `tests/ometeotl_foundations/networks/`, et `tests/ometeotl_adapters/spatial_shapely/` (ignorés sans Shapely ; `tools/check.sh` échoue alors).
-    - Base actuelle : `1921` tests collectés.
+    - Base actuelle : `2178` tests collectés.
 
 ### Présent mais encore incomplet ou partiellement scaffoldé
 

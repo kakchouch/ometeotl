@@ -22,8 +22,8 @@ Raises `ValueError` on construction if `min_x > max_x` or `min_y > max_y`.
 
 ## Geometry protocol — properties
 
-- `area -> float` — zero for degenerate (point or line) boxes
-- `centroid -> Coordinate2D` — centre of the box
+- `area -> float` — zero for degenerate (point or line) boxes; `ValueError` if the true area exceeds the float range
+- `centroid -> Coordinate2D` — centre of the box, computed without overflow or loss of subnormal values
 - `bounds -> BoundingBox` — returns `self`; a BoundingBox is its own AABB
 
 ## Geometry protocol — predicate methods
@@ -31,7 +31,7 @@ Raises `ValueError` on construction if `min_x > max_x` or `min_y > max_y`.
 - `contains(other: Geometry) -> bool` — True if every point of `other` lies within or on the boundary of this box. Falls back to `other.bounds` for non-BoundingBox operands.
 - `intersects(other: Geometry) -> bool` — True if the boxes share any common point (including boundary). Falls back to `other.bounds`.
 - `touches(other: Geometry) -> bool` — DE-9IM semantics: at least one common point **and** disjoint interiors. Interiors are compared per axis: open intervals, except on an axis where a box has zero extent (a segment or a point), whose interior there is the coordinate itself. Two overlapping collinear segments therefore do not touch; a segment ending on another one, or a point on a box edge, does. Falls back to `other.bounds`.
-- `distance(other: Geometry) -> float` — minimum Euclidean distance; 0.0 if they share any point. Falls back to `other.bounds`.
+- `distance(other: Geometry) -> float` — minimum Euclidean distance (`math.hypot`, exact where squaring would overflow); 0.0 if they share any point; `ValueError` if the true distance exceeds the float range. Falls back to `other.bounds`.
 
 ## Convenience methods (not on Geometry protocol)
 
@@ -48,7 +48,7 @@ Raises `ValueError` on construction if `min_x > max_x` or `min_y > max_y`.
 ## Serialisation
 
 - `to_dict() -> JsonMap` — `{"type": "bounding_box", "min_x": …, "min_y": …, "max_x": …, "max_y": …}`
-- `@classmethod from_dict(data) -> BoundingBox` — raises `ValueError` if `"type"` discriminator does not match or required keys are missing
+- `@classmethod from_dict(data) -> BoundingBox` — raises `ValueError` if the `"type"` discriminator does not match, a required key is missing or a bound is not finite; `TypeError` if the payload is not a mapping. Bounds are finite at construction too: `NaN` and infinities raise `ValueError`.
 
 Example:
 

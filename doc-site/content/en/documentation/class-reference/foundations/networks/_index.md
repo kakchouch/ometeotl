@@ -52,6 +52,13 @@ A NetworkX adapter wraps `networkx.Graph` in a thin `NetworkXGraph: Graph` class
 | `relation_derivation.py` | `derive_space_relations_from_network()` |
 | `spatial_bridge.py` | `build_proximity_network()` *(explicit import only — not in `__init__.py`)* |
 
+## Payload and number rules
+
+Shared by every value type and `from_dict` of this layer:
+
+- `from_dict` raises only `TypeError` (wrong payload or container type) or `ValueError` (missing key, bad value) and never keeps references to the payload's containers. An identifier or name that is `null` is refused, never turned into the string `"None"`.
+- Numbers are finite: coordinates, bounding boxes, grid cells and edge weights refuse `NaN` and the infinities at construction, as the core does on import and export.
+
 ## Pages in this section
 
 - [GraphKind / GraphSpec / predefined singletons](/ometeotl/documentation/class-reference/foundations/networks/graph-kind/)

@@ -23,6 +23,7 @@ Class methods:
   - enumerates the Cartesian product of all players' strategy lists
   - evaluates each combination through `payoff_function`
   - complexity: O(∏ strategy counts) — intentionally bounded for V1 small-game scope
+  - without `game_id`, the id is `game-<16 hex>`, a SHA-256 of the canonical players and payoff vectors: the same game always gets the same id, so `to_dict()` is reproducible (F-1). If a payoff frame holds a value JSON cannot represent (a set, a datetime…), the id falls back to a random UUID; pass `game_id` to stay reproducible then.
 
 Fields:
 - `id: str`

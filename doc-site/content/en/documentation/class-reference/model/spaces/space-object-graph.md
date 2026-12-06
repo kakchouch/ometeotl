@@ -28,6 +28,7 @@ Methods:
 Notes:
 - `get_space(space_id)` returns `None` for an unknown id; `require_space(space_id)` raises `ValueError`. Mutations that need an existing space (`add_object_membership`) go through `require_space`.
 - `from_dict` raises only `TypeError` or `ValueError` on a malformed payload and never keeps references to the payload's containers.
+- Each key of `spaces` must equal the id of the space stored under it, at construction as on import (`ValueError` otherwise).
 - Inside a [World](/ometeotl/documentation/class-reference/model/world/world/) the graph is guarded: in authority mode each mutating method needs the authority token, checked before anything else, and `spaces` / `object_memberships` become guarded containers that refuse direct edits. A standalone graph has no guard and behaves as before.
 - A deep copy of the graph alone is detached from its world (no guard).
 - Membership queries scan every membership; unlike `SpaceRelationGraph` they have no index yet.
