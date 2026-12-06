@@ -10,23 +10,21 @@ import functools
 import importlib
 import inspect
 import pkgutil
-import re
 from collections import defaultdict
-from typing import Any
+from typing import Any, Optional
 
 import pytest
 
 from tests.ometeotl_core._artifact_utils import (
+    ADAPTER_SLUG_LIMIT,
+    SHAPELY_TO_DICT_LAYER,
+    artifact_stem,
     write_json_artifact,
     write_text_artifact,
 )
 
 _CURRENT_TEST_NODEID = ""
 _LAYER_COUNTERS: defaultdict[str, int] = defaultdict(int)
-
-
-def _slug(value: str) -> str:
-    return re.sub(r"[^a-zA-Z0-9_-]+", "_", value).strip("_").lower()
 
 
 def _safe_write_json(*, layer: str, name: str, payload: Any) -> None:
@@ -43,12 +41,14 @@ def _safe_write_json(*, layer: str, name: str, payload: Any) -> None:
         )
 
 
-def _record_json_artifact(*, layer: str, label: str, payload: Any) -> None:
+def _record_json_artifact(
+    *, layer: str, label: str, payload: Any, max_slug: Optional[int] = None
+) -> None:
     if not _CURRENT_TEST_NODEID:
         return
     _LAYER_COUNTERS[layer] += 1
     counter = _LAYER_COUNTERS[layer]
-    name = f"{_slug(_CURRENT_TEST_NODEID)}__{_slug(label)}__{counter:03d}"
+    name = artifact_stem(_CURRENT_TEST_NODEID, label, counter, max_slug=max_slug)
     _safe_write_json(layer=layer, name=name, payload=payload)
 
 
@@ -59,7 +59,7 @@ def _record_text_artifact(
         return
     _LAYER_COUNTERS[layer] += 1
     counter = _LAYER_COUNTERS[layer]
-    name = f"{_slug(_CURRENT_TEST_NODEID)}__{_slug(label)}__{counter:03d}"
+    name = artifact_stem(_CURRENT_TEST_NODEID, label, counter)
     try:
         write_text_artifact(
             layer=layer,
@@ -72,7 +72,12 @@ def _record_text_artifact(
         pass
 
 
-def _wrap_method(cls: type[Any], method_name: str, layer: str) -> None:
+def _wrap_method(
+    cls: type[Any],
+    method_name: str,
+    layer: str,
+    max_slug: Optional[int] = None,
+) -> None:
     method = getattr(cls, method_name, None)
     if method is None or not callable(method):
         return
@@ -86,6 +91,7 @@ def _wrap_method(cls: type[Any], method_name: str, layer: str) -> None:
             layer=layer,
             label=f"{cls.__name__}_{method_name}",
             payload=result,
+            max_slug=max_slug,
         )
         return result
 
@@ -152,8 +158,27 @@ def _install_io_export_wrappers() -> None:
     )
 
 
+def _install_adapter_export_wrappers() -> None:
+    """Register the export surfaces of the optional adapters that are installed.
+
+    An adapter whose third-party library is absent cannot be imported and is
+    skipped: the capture must never make Shapely (or any extra) a requirement.
+    """
+    try:
+        shapely_adapter = importlib.import_module("ometeotl_adapters.spatial_shapely")
+    except ImportError:
+        return
+    _wrap_method(
+        shapely_adapter.ShapelyGeometry,
+        "to_dict",
+        SHAPELY_TO_DICT_LAYER,
+        max_slug=ADAPTER_SLUG_LIMIT,
+    )
+
+
 _install_model_export_wrappers()
 _install_io_export_wrappers()
+_install_adapter_export_wrappers()
 
 
 @pytest.hookimpl(hookwrapper=True)

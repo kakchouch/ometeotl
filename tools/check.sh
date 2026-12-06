@@ -89,7 +89,19 @@ elif [ "$pylint_rc" -ne 0 ]; then
   failed+=("pylint: score below $PYLINT_FAIL_UNDER")
 fi
 
-# --- 4. Pytest --------------------------------------------------------------
+# --- 4. Optional extras -------------------------------------------------------
+# tests/ometeotl_adapters/*/conftest.py leaves an adapter's tests uncollected
+# when its library is missing, so a plain pytest run reports OK without having
+# run them. The control command must not: it fails here instead, loudly.
+step "optional extras"
+if "$PY" -c "import shapely" >/dev/null 2>&1; then
+  echo "shapely importable: the spatial_shapely adapter tests run"
+else
+  echo "Shapely is not importable: the spatial_shapely adapter tests would be skipped."
+  failed+=("shapely missing, adapter tests not run — install: $PY -m pip install -e \".[dev,spatial]\"")
+fi
+
+# --- 5. Pytest --------------------------------------------------------------
 step "pytest"
 pytest_out=$("$PY" -m pytest -o addopts="-ra --import-mode=importlib" 2>&1)
 pytest_rc=$?
@@ -99,7 +111,7 @@ if [ "$pytest_rc" -ne 0 ]; then
   failed+=("pytest")
 fi
 
-# --- 5. Layer boundaries (see CLAUDE.md "Boundary checks") -------------------
+# --- 6. Layer boundaries (see CLAUDE.md "Boundary checks") -------------------
 step "boundaries"
 boundary_failed=0
 chk() {
@@ -119,6 +131,12 @@ chk "src imports examples/local_lab/tests" \
   'grep -rnE "^\s*(from|import) (examples|local_lab|tests)\b" src'
 chk "third-party lib outside adapters" \
   'grep -rnE "^\s*(from|import) (shapely|networkx|numpy|pydantic|simpy)\b" src/ometeotl_core src/ometeotl_foundations'
+chk "third-party lib outside its own adapter subpackage" \
+  'for pair in shapely:spatial_shapely networkx:networks_networkx \
+      numpy:stochastic_numpy pydantic:io_pydantic simpy:temporal_simpy; do
+     grep -rnE "^\s*(from|import) ${pair%%:*}\b" src/ometeotl_adapters |
+       grep -vE "src/ometeotl_adapters[/\\\\]${pair#*:}[/\\\\]"
+   done'
 chk "yaml outside io.exporters/validation.syntactic" \
   'grep -rlE "^\s*(import|from) yaml" src | grep -vE "ometeotl_core[/\\\\](io[/\\\\]exporters|validation[/\\\\]syntactic)\.py"'
 chk "third-party text parsed outside the safe parser" \
