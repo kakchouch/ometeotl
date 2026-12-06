@@ -67,6 +67,11 @@ dev = [
   "black>=24.0",
   "pylint>=3.0"
 ]
+# Spatial adapter (ometeotl_adapters.spatial_shapely): Shapely is an optional
+# extra, never a runtime dependency of the library.
+spatial = [
+  "shapely>=2.0"
+]
 
 [project.urls]
 Homepage = "https://kakchouch.github.io/ometeotl/"

@@ -30,7 +30,7 @@ jobs:
         # Install the project and its dev tools: without PyYAML and the
         # package itself, pylint reports import errors that the local run
         # (tools/check.sh) does not, and the two scores drift apart.
-        pip install -e ".[dev]"
+        pip install -e ".[dev,spatial]"
     - name: Analysing the code with pylint
       run: |
         pylint $(git ls-files '*.py' | grep -v '^examples/') \
