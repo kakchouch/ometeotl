@@ -28,6 +28,23 @@ JsonMap = Dict[str, Any]
 _BOUNDING_BOX_TYPE = "bounding_box"
 
 
+def _interiors_overlap(lo1: float, hi1: float, lo2: float, hi2: float) -> bool:
+    """Return True if two intervals' interiors meet on one axis.
+
+    The interior of ``[lo, hi]`` is the open interval ``(lo, hi)``, except for
+    a degenerate interval (``lo == hi``), whose interior is the point itself.
+    A box's interior is the product of its per-axis interiors, so two boxes'
+    interiors meet exactly when they meet on every axis.
+    """
+    if lo1 == hi1 and lo2 == hi2:
+        return lo1 == lo2
+    if lo1 == hi1:
+        return lo2 < lo1 < hi2
+    if lo2 == hi2:
+        return lo1 < lo2 < hi1
+    return lo2 < hi1 and hi2 > lo1
+
+
 @dataclass(frozen=True)
 class BoundingBox:
     """Axis-aligned bounding box implementing the Geometry protocol.
@@ -112,8 +129,11 @@ class BoundingBox:
     def touches(self, other: Geometry) -> bool:
         """Return True if the boxes share a boundary but not interior area.
 
-        Uses DE-9IM semantics: at least one point in common, but open
-        interiors are disjoint.  Falls back to ``other.bounds`` for
+        Uses DE-9IM semantics: at least one point in common, but
+        interiors are disjoint.  A box with zero extent on an axis is a
+        segment or a point, whose interior on that axis is the coordinate
+        itself: two overlapping collinear segments do not touch, a segment
+        ending on another one does.  Falls back to ``other.bounds`` for
         non-BoundingBox operands.
         """
         b = other if isinstance(other, BoundingBox) else other.bounds
@@ -124,13 +144,9 @@ class BoundingBox:
             or b.min_y > self.max_y
             or b.max_y < self.min_y
         )
-        # Open interiors overlap (strict inequalities):
-        interior_overlap = (
-            b.min_x < self.max_x
-            and b.max_x > self.min_x
-            and b.min_y < self.max_y
-            and b.max_y > self.min_y
-        )
+        interior_overlap = _interiors_overlap(
+            self.min_x, self.max_x, b.min_x, b.max_x
+        ) and _interiors_overlap(self.min_y, self.max_y, b.min_y, b.max_y)
         return not_disjoint and not interior_overlap
 
     def distance(self, other: Geometry) -> float:

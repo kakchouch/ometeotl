@@ -167,6 +167,35 @@ class TestTouches:
         assert not inner.touches(outer)
 
 
+DEGENERATE_TOUCH_CASES = {
+    # name: (a, b, touches) - zero extent on an axis makes a segment or a point
+    "collinear segments overlapping": ((0, 0, 4, 0), (2, 0, 6, 0), False),
+    "collinear segments end to end": ((0, 0, 2, 0), (2, 0, 4, 0), True),
+    "segments crossing": ((0, 1, 2, 1), (1, 0, 1, 2), False),
+    "segment ending on a segment (T)": ((0, 1, 2, 1), (1, 0, 1, 1), True),
+    "segment lying on a box edge": ((0, 0, 4, 4), (1, 0, 3, 0), True),
+    "segment crossing a box": ((0, 0, 4, 4), (-1, 2, 5, 2), False),
+    "point on a box edge": ((0, 0, 4, 4), (2, 0, 2, 0), True),
+    "point at a box corner": ((0, 0, 4, 4), (4, 4, 4, 4), True),
+    "point inside a box": ((0, 0, 4, 4), (2, 2, 2, 2), False),
+    "same point": ((1, 1, 1, 1), (1, 1, 1, 1), False),
+    "point at a segment end": ((0, 0, 2, 0), (2, 0, 2, 0), True),
+    "point inside a segment": ((0, 0, 2, 0), (1, 0, 1, 0), False),
+}
+
+
+@pytest.mark.parametrize(
+    "a, b, expected",
+    DEGENERATE_TOUCH_CASES.values(),
+    ids=DEGENERATE_TOUCH_CASES,
+)
+def test_touches_on_degenerate_boxes(a, b, expected):
+    """DE-9IM: touch = common point, disjoint interiors, on every axis."""
+    box_a, box_b = BoundingBox(*a), BoundingBox(*b)
+    assert box_a.touches(box_b) is expected
+    assert box_b.touches(box_a) is expected
+
+
 # ---------------------------------------------------------------------------
 # distance
 # ---------------------------------------------------------------------------

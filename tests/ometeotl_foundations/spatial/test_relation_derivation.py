@@ -13,6 +13,26 @@ def _gs(space_id: str, box: BoundingBox, abstract: bool = False) -> GeometricSpa
     return GeometricSpace(space=s, geometry=box)
 
 
+def _relations(graph) -> list[tuple[str, str, str]]:
+    return [
+        (r.source_space_id, r.target_space_id, r.relation_type) for r in graph.relations
+    ]
+
+
+class _BoxLike:
+    """Minimal non-BoundingBox Geometry: forces the bounding-box fallback."""
+
+    def __init__(self, box: BoundingBox) -> None:
+        self._box = box
+
+    @property
+    def bounds(self) -> BoundingBox:
+        return self._box
+
+    def to_dict(self) -> dict:
+        return {"type": "box_like", **self._box.to_dict()}
+
+
 # ---------------------------------------------------------------------------
 # Basic topology
 # ---------------------------------------------------------------------------
@@ -56,13 +76,57 @@ class TestBasicTopology:
         assert "contains_space" not in types
 
     def test_adjacency_touching(self):
+        """Spaces sharing an edge and no area are adjacent (DE-9IM touches)."""
         a = _gs("a", BoundingBox(0, 0, 5, 5))
         b = _gs("b", BoundingBox(5, 0, 10, 5))
         graph = derive_space_relations([a, b], adjacency_tolerance=0.0)
-        # touching distance == 0, intersects is True for touching boxes
-        # → intersects_with takes priority over adjacent_to
-        types = [r.relation_type for r in graph.relations]
-        assert "intersects_with" in types
+        assert _relations(graph) == [("a", "b", "adjacent_to")]
+
+    def test_adjacency_corner_contact(self):
+        """A single shared corner is boundary contact too."""
+        a = _gs("a", BoundingBox(0, 0, 5, 5))
+        b = _gs("b", BoundingBox(5, 5, 10, 10))
+        assert _relations(derive_space_relations([a, b])) == [("a", "b", "adjacent_to")]
+
+    def test_overlap_with_shared_edge_is_an_intersection(self):
+        """Common area wins over a shared boundary segment."""
+        a = _gs("a", BoundingBox(0, 0, 6, 5))
+        b = _gs("b", BoundingBox(4, 0, 10, 5))  # same bottom and top edges
+        assert _relations(derive_space_relations([a, b])) == [
+            ("a", "b", "intersects_with")
+        ]
+
+    def test_inner_space_touching_the_outer_boundary_is_contained(self):
+        outer = _gs("outer", BoundingBox(0, 0, 10, 10))
+        inner = _gs("inner", BoundingBox(0, 0, 4, 4))
+        assert _relations(derive_space_relations([outer, inner])) == [
+            ("outer", "inner", "contains_space")
+        ]
+
+    def test_overlapping_collinear_segments_intersect(self):
+        """Zero-height boxes sharing a stretch: interiors overlap (DE-9IM)."""
+        a = _gs("a", BoundingBox(0, 0, 4, 0))
+        b = _gs("b", BoundingBox(2, 0, 6, 0))
+        assert _relations(derive_space_relations([a, b])) == [
+            ("a", "b", "intersects_with")
+        ]
+
+    def test_collinear_segments_meeting_at_an_end_are_adjacent(self):
+        a = _gs("a", BoundingBox(0, 0, 2, 0))
+        b = _gs("b", BoundingBox(2, 0, 4, 0))
+        assert _relations(derive_space_relations([a, b])) == [("a", "b", "adjacent_to")]
+
+    def test_touching_spaces_ignore_the_tolerance(self):
+        a = _gs("a", BoundingBox(0, 0, 5, 5))
+        b = _gs("b", BoundingBox(5, 0, 10, 5))
+        graph = derive_space_relations([a, b], adjacency_tolerance=3.0)
+        assert _relations(graph) == [("a", "b", "adjacent_to")]
+
+    def test_mixed_geometry_types_compare_bounding_boxes(self):
+        """A non-BoundingBox geometry falls back to its bounds for touches."""
+        a = _gs("a", BoundingBox(0, 0, 5, 5))
+        b = _gs("b", _BoxLike(BoundingBox(5, 0, 10, 5)))
+        assert _relations(derive_space_relations([a, b])) == [("a", "b", "adjacent_to")]
 
     def test_adjacency_with_gap(self):
         a = _gs("a", BoundingBox(0, 0, 5, 5))
@@ -124,6 +188,27 @@ class TestDeriveFlags:
         graph = derive_space_relations([a, b], derive_intersection=False)
         types = [r.relation_type for r in graph.relations]
         assert "intersects_with" not in types
+
+    def test_overlap_is_never_adjacent_when_intersection_is_off(self):
+        """An overlapping pair is not passed on to the distance step."""
+        a = _gs("a", BoundingBox(0, 0, 6, 6))
+        b = _gs("b", BoundingBox(4, 4, 10, 10))
+        graph = derive_space_relations(
+            [a, b], adjacency_tolerance=1.0, derive_intersection=False
+        )
+        assert graph.relations == []
+
+    def test_touching_is_not_an_intersection_when_adjacency_is_off(self):
+        a = _gs("a", BoundingBox(0, 0, 5, 5))
+        b = _gs("b", BoundingBox(5, 0, 10, 5))
+        graph = derive_space_relations([a, b], derive_adjacency=False)
+        assert graph.relations == []
+
+    def test_touching_stays_adjacent_when_intersection_is_off(self):
+        a = _gs("a", BoundingBox(0, 0, 5, 5))
+        b = _gs("b", BoundingBox(5, 0, 10, 5))
+        graph = derive_space_relations([a, b], derive_intersection=False)
+        assert _relations(graph) == [("a", "b", "adjacent_to")]
 
     def test_derive_adjacency_false_suppresses_adjacency(self):
         a = _gs("a", BoundingBox(0, 0, 5, 5))
