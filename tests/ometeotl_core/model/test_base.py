@@ -10,9 +10,11 @@ from ometeotl_core.model.base import (
     ModelObject,
     _canonical_json_map,
     _dict_from_data,
+    _finite_float,
     _nested_list_from_data,
     _nested_mapping_from_data,
     _no_mutation_guard,
+    _payload_bool,
     _str_from_data,
     _wrap_mutable_value,
 )
@@ -358,3 +360,51 @@ def test_nested_mapping_from_data_contract():
     for wrong in ("abc", [1], 5):
         with pytest.raises(TypeError, match="must be a mapping"):
             _nested_mapping_from_data({"items": wrong}, "items")
+
+
+class TestStrictPayloadReaders:
+    """_finite_float and _payload_bool read; they never coerce."""
+
+    @pytest.mark.parametrize("value", [1, 2.5, -0.0, 10**20])
+    def test_finite_float_returns_a_float(self, value):
+        """Plain numbers come back as floats."""
+        result = _finite_float(value, "w")
+        assert type(result) is float and result == value
+
+    def test_finite_float_accepts_other_real_numbers(self):
+        """A Fraction (or a numpy scalar) is a real number too."""
+        from fractions import Fraction
+
+        assert _finite_float(Fraction(1, 4), "w") == 0.25
+
+    @pytest.mark.parametrize("value", ["1.5", "nan", True, False, None, [1], 1j])
+    def test_finite_float_refuses_what_is_no_real_number(self, value):
+        """``float("1.5")`` and ``float(True)`` would convert: refused instead."""
+        with pytest.raises(TypeError, match="w must be a real number"):
+            _finite_float(value, "w")
+
+    @pytest.mark.parametrize(
+        "value", [float("nan"), float("inf"), -float("inf"), 10**400]
+    )
+    def test_finite_float_refuses_non_finite_numbers(self, value):
+        """NaN, the infinities and ints beyond float range are ValueError."""
+        with pytest.raises(ValueError, match="^w "):
+            _finite_float(value, "w")
+
+    def test_payload_bool_reads_booleans_and_defaults(self):
+        """A real boolean is returned; an absent key gives the default."""
+        assert _payload_bool({"f": True}, "f", "Owner") is True
+        assert _payload_bool({"f": False}, "f", "Owner", default=True) is False
+        assert _payload_bool({}, "f", "Owner") is False
+        assert _payload_bool({}, "f", "Owner", default=True) is True
+
+    @pytest.mark.parametrize("value", ["false", "true", 0, 1, None, []])
+    def test_payload_bool_refuses_what_is_no_boolean(self, value):
+        """``bool("false")`` is True: anything but a bool is a TypeError."""
+        with pytest.raises(TypeError, match="Owner: 'f' must be a boolean"):
+            _payload_bool({"f": value}, "f", "Owner")
+
+    def test_payload_bool_refuses_a_payload_that_is_no_mapping(self):
+        """The payload itself is checked first."""
+        with pytest.raises(TypeError):
+            _payload_bool(["f"], "f", "Owner")

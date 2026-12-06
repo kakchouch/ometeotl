@@ -6,6 +6,7 @@ import bisect
 import copy
 import json
 import math
+import numbers
 import types
 
 # collections.abc.Mapping, not typing.Mapping: isinstance() against the typing
@@ -453,6 +454,53 @@ def _require_finite(value: Any, name: str) -> None:
         return
     if not finite:
         raise ValueError(f"{name} must be a finite number, got {value!r}")
+
+
+def _finite_float(value: Any, name: str) -> float:
+    """Return *value* as a float after checking it is a finite real number.
+
+    The strict reader for numbers that arrive in a payload or cross an adapter
+    boundary: unlike ``float()``, it refuses the string ``"1.5"`` and ``True``
+    instead of converting them, so a hostile payload cannot smuggle a number
+    in under another type.
+
+    Raises:
+        TypeError: If *value* is a ``bool`` or not a real number.
+        ValueError: If *value* is NaN, an infinity or too large for a float.
+    """
+    value_type = type(value)
+    if value_type is not float and value_type is not int:
+        # Slow path: numpy scalars, Fraction... and everything that is no number.
+        if isinstance(value, bool) or not isinstance(value, numbers.Real):
+            raise TypeError(f"{name} must be a real number, got {value_type.__name__}")
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{name} is too large for a float") from exc
+    if not math.isfinite(number):
+        raise ValueError(f"{name} must be finite (no NaN or Infinity), got {number}")
+    return number
+
+
+def _payload_bool(data: Any, key: str, owner: str, default: bool = False) -> bool:
+    """Read an optional boolean field, refusing anything that is not a ``bool``.
+
+    ``bool("false")`` is ``True``: coercing would turn a string, a number or a
+    null into the opposite of what the payload says.
+
+    Raises:
+        TypeError: If *data* is not a mapping, or the field is present and is
+            not a ``bool``.
+    """
+    payload = _require_mapping_payload(data)
+    if key not in payload:
+        return default
+    value = payload[key]
+    if not isinstance(value, bool):
+        raise TypeError(
+            f"{owner}: '{key}' must be a boolean, got {type(value).__name__}"
+        )
+    return value
 
 
 def _require_matching_id(key: Any, object_id: ObjectId, label: str) -> None:

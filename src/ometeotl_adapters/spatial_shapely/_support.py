@@ -17,11 +17,12 @@ same way:
 from __future__ import annotations
 
 import math
-import numbers
 from contextlib import contextmanager
 from typing import Iterator
 
 from shapely.errors import ShapelyError  # type: ignore[import-untyped]
+
+from ometeotl_core.model.base import _finite_float
 
 MAX_ABS_ORDINATE = 1e75
 """Largest absolute value of any x, y or z the adapter accepts.
@@ -59,27 +60,14 @@ def geos_errors_as_value_error(action: str) -> Iterator[None]:
 def finite_float(value: object, name: str) -> float:
     """Return *value* as a float after checking that it is a finite real number.
 
-    Args:
-        value: The candidate number. ``bool`` is refused: ``True`` is not a
-            coordinate.
-        name: What the number is, for the error message.
+    ``bool`` is refused (``True`` is not a coordinate). The rule is the
+    project's strict number reader, ``_finite_float`` in ``ometeotl_core.model.base``.
 
     Raises:
         TypeError: If *value* is not a real number.
         ValueError: If *value* is NaN, an infinity or too large for a float.
     """
-    value_type = type(value)
-    if value_type is not float and value_type is not int:
-        # Slow path: numpy scalars, Fraction... and everything that is no number.
-        if isinstance(value, bool) or not isinstance(value, numbers.Real):
-            raise TypeError(f"{name} must be a real number, got {value_type.__name__}")
-    try:
-        number = float(value)  # type: ignore[arg-type]
-    except OverflowError as exc:
-        raise ValueError(f"{name} is too large for a float") from exc
-    if not math.isfinite(number):
-        raise ValueError(f"{name} must be finite (no NaN or Infinity), got {number}")
-    return number
+    return _finite_float(value, name)
 
 
 def ordinate_float(value: object, name: str) -> float:

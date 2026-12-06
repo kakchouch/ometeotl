@@ -337,9 +337,41 @@ class TestNonFiniteWeights:
             g.add_edge("a", "b", bad)
         assert g.node_count == 0
 
-    @pytest.mark.parametrize("bad", ["nan", "inf", 10**400, float("nan")])
+    @pytest.mark.parametrize("bad", [10**400, float("nan"), float("inf")])
     def test_from_dict_refuses(self, bad):
         """from_dict refuses a non-finite edge weight."""
         payload = {"type": "adjacency_graph", "edges": [["a", "b", bad]]}
         with pytest.raises(ValueError):
             AdjacencyGraph.from_dict(payload)
+
+    @pytest.mark.parametrize("bad", ["nan", "2.5", True, None, [1]])
+    def test_from_dict_refuses_a_weight_that_is_no_number(self, bad):
+        """A string, a boolean or a null weight is refused, never converted."""
+        payload = {"type": "adjacency_graph", "edges": [["a", "b", bad]]}
+        with pytest.raises(TypeError, match="real number"):
+            AdjacencyGraph.from_dict(payload)
+
+    def test_from_dict_keeps_int_and_float_weights(self):
+        """Plain numbers still load, ints as floats."""
+        payload = {"type": "adjacency_graph", "edges": [["a", "b", 2], ["b", "c", 0.5]]}
+        g = AdjacencyGraph.from_dict(payload)
+        assert g.get_edge_weight("a", "b") == 2.0
+        assert g.get_edge_weight("b", "c") == 0.5
+
+
+class TestStrictDirectedFlag:
+    @pytest.mark.parametrize("bad", ["false", "true", 0, 1, None, []])
+    def test_from_dict_refuses_a_non_boolean_directed(self, bad):
+        """``bool("false")`` is True: the flag is read, never coerced."""
+        payload = {"type": "adjacency_graph", "directed": bad, "edges": []}
+        with pytest.raises(TypeError, match="'directed' must be a boolean"):
+            AdjacencyGraph.from_dict(payload)
+
+    @pytest.mark.parametrize("directed", [True, False])
+    def test_from_dict_reads_a_boolean_and_defaults_to_undirected(self, directed):
+        """A real boolean is kept; an absent flag means undirected."""
+        payload = {"type": "adjacency_graph", "directed": directed, "edges": []}
+        assert AdjacencyGraph.from_dict(payload).is_directed is directed
+        assert (
+            AdjacencyGraph.from_dict({"type": "adjacency_graph"}).is_directed is False
+        )

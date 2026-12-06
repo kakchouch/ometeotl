@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, Mapping
 
 from ometeotl_core.model.base import (
+    _finite_float,
     _require_finite,
     _require_mapping_payload,
     _required_field,
@@ -305,12 +306,7 @@ class BoundingBox:
         bounds = {}
         for key in ("min_x", "min_y", "max_x", "max_y"):
             raw = _required_field(payload, key, "BoundingBox.from_dict")
-            try:
-                bounds[key] = float(raw)
-            except OverflowError as exc:
-                raise ValueError(
-                    f"BoundingBox.from_dict: {key} is too large for a float"
-                ) from exc
+            bounds[key] = _finite_float(raw, f"BoundingBox.from_dict: {key}")
         return cls(**bounds)
 
 

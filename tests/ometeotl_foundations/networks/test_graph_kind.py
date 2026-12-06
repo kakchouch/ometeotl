@@ -70,6 +70,18 @@ class TestGraphSpec:
         with pytest.raises(ValueError, match="invalid 'kind'"):
             GraphSpec.from_dict({"name": "x", "kind": "hexagonal"})
 
+    @pytest.mark.parametrize("bad", ["false", "true", 0, 1, None])
+    def test_from_dict_refuses_a_non_boolean_self_loop_flag(self, bad):
+        """``bool("false")`` is True: the flag is read, never coerced."""
+        payload = {"name": "x", "kind": "undirected", "allows_self_loops": bad}
+        with pytest.raises(TypeError, match="must be a boolean"):
+            GraphSpec.from_dict(payload)
+
+    def test_from_dict_defaults_the_self_loop_flag_to_false(self):
+        """An absent flag means no self-loops, as in the constructor."""
+        spec = GraphSpec.from_dict({"name": "x", "kind": "undirected"})
+        assert spec.allows_self_loops is False
+
     def test_to_dict_includes_all_fields(self):
         spec = UNDIRECTED_SIMPLE
         d = spec.to_dict()

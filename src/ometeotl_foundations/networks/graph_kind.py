@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, Mapping
 
 from ometeotl_core.model.base import (
+    _payload_bool,
     _require_mapping_payload,
     _required_field,
     _required_string,
@@ -62,7 +63,8 @@ class GraphSpec:
         """Reconstruct from a dict produced by :meth:`to_dict`.
 
         Raises:
-            TypeError: If *data* is not a mapping.
+            TypeError: If *data* is not a mapping, or ``allows_self_loops`` is
+                present and not a boolean.
             ValueError: If required keys are missing or ``kind`` is invalid.
         """
         owner = "GraphSpec.from_dict"
@@ -74,7 +76,7 @@ class GraphSpec:
         except ValueError as exc:
             raise ValueError(f"{owner}: invalid 'kind' value: {raw_kind!r}") from exc
 
-        allows_self_loops = bool(payload.get("allows_self_loops", False))
+        allows_self_loops = _payload_bool(payload, "allows_self_loops", owner)
         return cls(name=name, kind=kind, allows_self_loops=allows_self_loops)
 
 

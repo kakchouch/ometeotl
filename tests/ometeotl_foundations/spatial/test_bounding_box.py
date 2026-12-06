@@ -311,14 +311,25 @@ class TestNonFinite:
         with pytest.raises(ValueError, match="finite"):
             BoundingBox(*bounds)
 
-    @pytest.mark.parametrize("bad", _NON_FINITE + ["nan", "inf", "-Infinity", "1e999"])
+    @pytest.mark.parametrize("bad", _NON_FINITE)
     @pytest.mark.parametrize("key", _KEYS)
     def test_from_dict_refuses(self, bad, key):
-        """from_dict refuses a non-finite bound, as a number or as a string."""
+        """from_dict refuses a non-finite bound."""
         payload = BoundingBox(0, 0, 1, 1).to_dict()
         payload[key] = bad
         with pytest.raises(ValueError):
             BoundingBox.from_dict(payload)
+
+    @pytest.mark.parametrize("bad", ["nan", "1e999", "1.5", True, None, [1]])
+    @pytest.mark.parametrize("key", _KEYS)
+    def test_from_dict_refuses_a_bound_that_is_no_number(self, bad, key):
+        """A string or a boolean is refused as a type, never converted."""
+        payload = BoundingBox(0, 0, 1, 1).to_dict()
+        payload[key] = bad
+        with pytest.raises((TypeError, ValueError)) as caught:
+            BoundingBox.from_dict(payload)
+        if bad is not None:  # None is a missing required field: ValueError
+            assert caught.type is TypeError
 
     @pytest.mark.parametrize("bad", _NON_FINITE[:3], ids=_IDS[:3])
     def test_convenience_constructors_refuse(self, bad):
