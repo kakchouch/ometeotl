@@ -12,6 +12,7 @@ from ometeotl_core.validation import (
     SEVERITY_ERROR,
     StructuralValidator,
     SyntacticValidator,
+    UnsafePayloadError,
     ValidationContext,
     ValidationException,
     ValidationIssue,
@@ -321,7 +322,9 @@ def _parse_world_payload(
     """Parse world text through the shared safe parser; require a mapping.
 
     In ``auto`` mode a JSON document that is not a mapping still gets its
-    chance as YAML, so the two formats are tried one at a time here.
+    chance as YAML, so the two formats are tried one at a time here. A
+    document whose content is refused (``UnsafePayloadError``) does not: it
+    parsed, and YAML would only re-read it differently.
     """
     normalized_format = str(format_hint).lower()
     if normalized_format not in SUPPORTED_WORLD_INPUT_FORMATS:
@@ -334,6 +337,8 @@ def _parse_world_payload(
     for candidate in ("json", "yaml"):
         try:
             return _parse_world_mapping(payload, candidate), candidate
+        except UnsafePayloadError:
+            raise
         except ValueError as exc:
             errors.append(f"{candidate}={exc}")
     raise ValueError("Cannot parse world payload as JSON or YAML: " + "; ".join(errors))

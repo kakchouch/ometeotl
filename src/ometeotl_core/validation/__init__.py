@@ -45,7 +45,9 @@ from .syntactic import (
     MAX_ALIAS_EXPANSION_NODES,
     MAX_PAYLOAD_DEPTH,
     SUPPORTED_PAYLOAD_FORMATS,
+    NonFiniteNumberError,
     SyntacticValidator,
+    UnsafePayloadError,
     check_payload_shape,
     parse_serialized_payload,
 )
@@ -73,6 +75,8 @@ __all__ = [
     "VALID_POLICY_PROFILES",
     "build_stage_modes",
     "SyntacticValidator",
+    "UnsafePayloadError",
+    "NonFiniteNumberError",
     "check_payload_shape",
     "parse_serialized_payload",
     "MAX_PAYLOAD_DEPTH",
