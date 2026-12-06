@@ -8,7 +8,7 @@ Source:
 
 ## Purpose
 
-`ometeotl_foundations/spatial/` is the first-order spatial specialization of `ometeotl_core`. It provides concrete geometry types, coordinate value types, structural protocols, and generic containers — all in pure Python with no library dependency. A Shapely-backed adapter (`ometeotl_adapters/spatial_shapely/`) will implement the same protocols for production use.
+`ometeotl_foundations/spatial/` is the first-order spatial specialization of `ometeotl_core`. It provides concrete geometry types, coordinate value types, structural protocols, and generic containers — all in pure Python with no library dependency. The [Shapely adapter](/ometeotl/documentation/class-reference/adapters/spatial_shapely/) (`ometeotl_adapters/spatial_shapely/`, extra `spatial`) implements the same protocols with exact geometry.
 
 ## Layer role in the three-tier architecture
 

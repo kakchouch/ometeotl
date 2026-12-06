@@ -26,7 +26,7 @@ Every task carries a difficulty, a model and an effort level.
 
 | # | Roadmap | Status | Date |
 |---|---|---|---|
-| 1 | [Spec TODO priorities](#roadmap-1--spec-todo-priorities) | validated | 2026-11-14 |
+| 1 | [Spec TODO priorities](#roadmap-1--spec-todo-priorities) | in progress | 2026-12-06 |
 | 2 | [Objective transition](#roadmap-2--objective-transition) | validated (design) | 2026-11-14 |
 | — | [Future roadmaps (backlog)](#future-roadmaps-backlog) | proposed | 2026-11-14 |
 
@@ -34,11 +34,11 @@ Every task carries a difficulty, a model and an effort level.
 
 ## Roadmap 1 — Spec TODO priorities
 
-**Status:** validated · **Source:** `specs_EN.md`, "Current TODO priorities"
+**Status:** in progress (1.1 done) · **Source:** `specs_EN.md`, "Current TODO priorities"
 
 | # | Task | Difficulty | Model | Effort |
 |---|---|---|---|---|
-| 1.1 | `adapters/spatial_shapely`: Shapely `SpatialBackend` + `SpatialIndex` | ●●●○○ (DE-9IM edge semantics must match `BoundingBox`) | `claude-sonnet-5-5` | `xhigh` |
+| 1.1 | ~~`adapters/spatial_shapely`: Shapely `SpatialBackend` + `SpatialIndex`~~ **done 2026-12-06** (parity with `BoundingBox` pinned by `test_parity.py`; one review round) | ●●●○○ (DE-9IM edge semantics must match `BoundingBox`) | `claude-sonnet-5-5` | `xhigh` |
 | 1.2 | `adapters/networks_networkx`: NetworkX `Graph` + `GraphBackend` | ●●○○○ | `claude-sonnet-5-5` | `high` |
 | 1.3 | Full generation roundtrip integration test (context → pipeline → IO → `to_llm_view` → parse → validate) | ●●●○○ | `claude-sonnet-5-5` | `xhigh` |
 | 1.4 | Solver-facing game structures beyond ranking / best-response | ●●●●○ (shapes the public game API) | `claude-opus-5-5` | `xhigh` |

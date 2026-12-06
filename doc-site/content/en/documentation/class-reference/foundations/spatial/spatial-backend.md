@@ -9,7 +9,7 @@ Local role:
 `runtime_checkable` Protocol defining the adapter factory interface. An adapter backend implements this protocol to expose library-backed geometry construction and spatial indexing to the rest of the system.
 
 Big-picture role:
-The foundations layer itself does not provide a concrete backend — `BoundingBox` is the pure-Python fallback geometry. The Shapely adapter (`ometeotl_adapters/spatial_shapely/`) will implement this protocol using `shapely.geometry.*` factories.
+The foundations layer itself does not provide a concrete backend — `BoundingBox` is the pure-Python fallback geometry. [`ShapelySpatialBackend`](/ometeotl/documentation/class-reference/adapters/spatial_shapely/shapely-spatial-backend/) implements it with Shapely; its docstring settles what the protocol leaves open (3-D points, zero and negative buffers, buffer resolution).
 
 ## Protocol members
 

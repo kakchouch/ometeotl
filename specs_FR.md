@@ -211,17 +211,22 @@ Les tests locaux révèlent que l'architecture actuelle est trop abstraite pour 
     - `NetworkMap` : conteneur mutable `ObjectId → NetworkExtent` (CRUD + requêtes positionnelles O(n) `objects_at_node`, `objects_in_network`).
     - `derive_space_relations_from_network()` : pont de `NetworkSpace[G]` vers `SpaceRelationGraph` ; usage pur du protocole `Graph`, sans vérification `isinstance` ; miroir de `derive_space_relations()` dans la couche spatiale.
     - `spatial_bridge.build_proximity_network()` : couplage optionnel spatial-réseau (non exporté depuis `__init__.py`) ; construit un `AdjacencyNetworkSpace` à partir de la proximité géométrique.
-17. Contrôle qualité :
-    - Tests automatisés dans `tests/ometeotl_core/model/`, `tests/ometeotl_core/generic/`, `tests/ometeotl_core/game/`, `tests/ometeotl_core/io/`, `tests/ometeotl_core/validation/`, `tests/ometeotl_core/generation/`, `tests/ometeotl_foundations/spatial/`, et `tests/ometeotl_foundations/networks/`.
-    - Base actuelle : `1553` tests collectés.
+17. **Adaptateur spatial** dans `src/ometeotl_adapters/spatial_shapely/` (extra optionnel `spatial` : `pip install -e ".[spatial]"` ; Shapely ≥ 2.0 n'est importé nulle part ailleurs) :
+    - `ShapelyGeometry` : `Geometry` immuable enveloppant un `Point`, `LineString`, `Polygon` ou `MultiPolygon` Shapely (non vide, valide au sens GEOS). Sur les rectangles, chaque prédicat donne le même résultat que `BoundingBox`, boîtes dégénérées comprises (une boîte d'étendue nulle est un `LineString` ou un `Point`, jamais un polygone plat). `contains` est la contenance fermée (DE-9IM `covers`), comme dans `BoundingBox`. Les prédicats sont 2D ; une coordonnée Z est conservée et sérialisée. Un opérande `BoundingBox` est converti exactement ; toute autre géométrie est comparée par ses bornes. `to_dict` écrit des listes de coordonnées façon GeoJSON (`"type": "shapely_geometry"`), exactes à l'aller-retour ; `from_dict` sert de `geometry_deserializer` pour `GeometricSpace` / `SpatialExtent` et ne lève que `TypeError` / `ValueError`.
+    - `ShapelySpatialBackend` : fabrique `SpatialBackend` (`make_point`, `make_point_3d`, `make_polygon`, `make_buffer`, `make_bounding_box`, `make_index`). Un buffer qui ne laisse rien est refusé ; `buffer_quad_segs` est borné à 1–1024.
+    - `ShapelySpatialIndex` : `SpatialIndex` modifiable sur un instantané STRtree reconstruit à la demande quand plus de `max(32, √n)` entrées ont changé ; intersection fermée, résultats triés, réinsertion = remplacement. Non thread-safe.
+    - Toute ordonnée qui entre dans l'adaptateur est finie et bornée par `MAX_ABS_ORDINATE = 1e75` (les centroïdes GEOS débordent vers 1e103) ; `area`, `centroid` et `distance` ne renvoient jamais de valeur non finie. Les erreurs GEOS deviennent des `ValueError`.
+18. Contrôle qualité :
+    - Tests automatisés dans `tests/ometeotl_core/model/`, `tests/ometeotl_core/generic/`, `tests/ometeotl_core/game/`, `tests/ometeotl_core/io/`, `tests/ometeotl_core/validation/`, `tests/ometeotl_core/generation/`, `tests/ometeotl_foundations/spatial/`, `tests/ometeotl_foundations/networks/`, et `tests/ometeotl_adapters/spatial_shapely/` (ignorés sans Shapely ; `tools/check.sh` échoue alors).
+    - Base actuelle : `1921` tests collectés.
 
 ### Présent mais encore incomplet ou partiellement scaffoldé
 
 Les couches suivantes restent incomplètes au regard de l'architecture cible et de la roadmap :
 
 - `src/ometeotl_foundations/agents/`, `inference/`, `perception/`, `rules/`, `stochastic/`, `temporal/` — répertoires stub scaffoldés (`__init__.py` uniquement) ; pas encore implémentés.
-- `ometeotl_adapters/spatial_shapely/` — implémentation de `SpatialBackend` et `SpatialIndex` adossée à Shapely ; stub uniquement.
 - `ometeotl_adapters/networks_networkx/` — implémentation de graphe adossée à NetworkX ; stub uniquement.
+- `ometeotl_adapters/io_pydantic/`, `stochastic_numpy/`, `temporal_simpy/` — stub uniquement.
 - `examples/` à compléter avec des démonstrations de bout en bout supplémentaires (les labs 2–15 et la démo strategy game sont présents ; d'autres sont prévus).
 
 ### Arborescence source actuelle
@@ -281,41 +286,47 @@ ometeotl/
 │   │       ├── strategies.py
 │   │       ├── utility.py
 │   │       └── world.py
-│   └── ometeotl_foundations/
-│       ├── spatial/
-│       │   ├── bounding_box.py
-│       │   ├── coordinate_system.py
-│       │   ├── coordinates.py
-│       │   ├── geometric_space.py
-│       │   ├── geometry.py
-│       │   ├── relation_derivation.py
-│       │   ├── spatial_backend.py
-│       │   ├── spatial_extent.py
-│       │   ├── spatial_index.py
-│       │   └── spatial_map.py
-│       └── networks/
-│           ├── adjacency_graph.py
-│           ├── adjacency_network_space.py
-│           ├── graph.py
-│           ├── graph_backend.py
-│           ├── graph_kind.py
-│           ├── network_extent.py
-│           ├── network_map.py
-│           ├── network_space.py
-│           ├── relation_derivation.py
-│           ├── relation_graph_adapter.py
-│           └── spatial_bridge.py
+│   ├── ometeotl_foundations/
+│   │   ├── spatial/
+│   │   │   ├── bounding_box.py
+│   │   │   ├── coordinate_system.py
+│   │   │   ├── coordinates.py
+│   │   │   ├── geometric_space.py
+│   │   │   ├── geometry.py
+│   │   │   ├── relation_derivation.py
+│   │   │   ├── spatial_backend.py
+│   │   │   ├── spatial_extent.py
+│   │   │   ├── spatial_index.py
+│   │   │   └── spatial_map.py
+│   │   └── networks/
+│   │       ├── adjacency_graph.py
+│   │       ├── adjacency_network_space.py
+│   │       ├── graph.py
+│   │       ├── graph_backend.py
+│   │       ├── graph_kind.py
+│   │       ├── network_extent.py
+│   │       ├── network_map.py
+│   │       ├── network_space.py
+│   │       ├── relation_derivation.py
+│   │       ├── relation_graph_adapter.py
+│   │       └── spatial_bridge.py
+│   └── ometeotl_adapters/
+│       ├── spatial_shapely/
+│       │   ├── _support.py
+│       │   ├── shapely_backend.py
+│       │   ├── shapely_geometry.py
+│       │   └── shapely_index.py
+│       ├── networks_networkx/     # stub
+│       ├── io_pydantic/           # stub
+│       ├── stochastic_numpy/      # stub
+│       └── temporal_simpy/        # stub
 ├── examples/
-│   ├── multi_agent_sim/
-│   ├── lab3_perception_sim/
-│   ├── lab4_logistics_sim/
-│   ├── lab5_behavior_sim/
-│   ├── lab6_vassal_sim/
-│   ├── lab7_centralization_sim/
-│   ├── lab8_relations_sim/
-│   ├── lab9_globalization_sim/
-│   ├── lab10_complex_behavior_sim/
-│   └── strategy_game/
+│   ├── core_only_labs/
+│   │   ├── abstract_geopolitical_sim/   # multi_agent_sim, lab3 … lab15
+│   │   └── strategy_game/
+│   └── foundations_labs/
+│       ├── lab_spatial_geopolitics/
+│       └── spatial_map_lab/
 └── tests/
     ├── ometeotl_core/
     │   ├── generic/
@@ -324,18 +335,21 @@ ometeotl/
     │   ├── io/
     │   ├── model/
     │   └── validation/
-    └── ometeotl_foundations/
-        ├── spatial/
-        └── networks/
+    ├── ometeotl_foundations/
+    │   ├── spatial/
+    │   └── networks/
+    ├── ometeotl_adapters/
+    │   └── spatial_shapely/
+    └── example_labs/
 ```
 
 ### Lecture pratique de la V1
 
-La V1 est validée sur la chaîne complète : ontologie, perception, projection, stratégie, téléologie/utilité, ranking game, structures de jeu multi-acteurs (matrice de gains en forme normale, meilleure réponse), autorité/runtime, validation, IO (JSON/YAML + export LLM), génération contextuelle avec moteur de règles enfichable et adaptateur LLM, foundations spatiales (coordonnées, géométrie, relations DE-9IM, carte spatiale), et foundations réseaux (protocoles de graphe, graphe d’adjacence, adaptateur de graphe de relations spatiales, espace réseau, dérivation de relations).
+La V1 est validée sur la chaîne complète : ontologie, perception, projection, stratégie, téléologie/utilité, ranking game, structures de jeu multi-acteurs (matrice de gains en forme normale, meilleure réponse), autorité/runtime, validation, IO (JSON/YAML + export LLM), génération contextuelle avec moteur de règles enfichable et adaptateur LLM, foundations spatiales (coordonnées, géométrie, relations DE-9IM, carte spatiale) avec un adaptateur Shapely, et foundations réseaux (protocoles de graphe, graphe d’adjacence, adaptateur de graphe de relations spatiales, espace réseau, dérivation de relations).
 
 ### Priorités TODO actuelles
 
-1. Implémenter `ometeotl_adapters/spatial_shapely/` (`SpatialBackend` + `SpatialIndex` adossés à Shapely).
+1. Fait : `ometeotl_adapters/spatial_shapely/` (`SpatialBackend` + `SpatialIndex` adossés à Shapely, voir l'item 17 ci-dessus).
 2. Implémenter `ometeotl_adapters/networks_networkx/` (`Graph` + `GraphBackend` adossés à NetworkX).
 3. Ajouter un test d’intégration complet du pipeline de génération couvrant la chaîne complète : context → pipeline → objets générés → export IO → `to_llm_view()` → parse → validate.
 4. Étendre la couche game au-delà des primitives actuelles d’utilité/ranking avec des structures orientées solveur.

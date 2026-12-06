@@ -113,7 +113,25 @@ Example:
 - [x] `derive_space_relations` reported spaces that only touch as `intersects_with`, so `adjacent_to` was never derived at tolerance 0. Decision: DE-9IM `touches` gives `adjacent_to`, interior overlap gives `intersects_with` (even with a shared edge), a gap within `adjacency_tolerance` gives `adjacent_to`. Each flag now suppresses only its own relation: an overlapping pair was reported as adjacent when `derive_intersection=False`.
 - [x] `BoundingBox.touches` treated two overlapping collinear segments (zero-height boxes) as touching; interiors are now compared per axis, a zero-extent axis having the coordinate itself as interior.
 - [ ] `GeometricSpace`, `SpatialExtent`, `NetworkSpace`, `NetworkExtent`, `BoundingBox` and `SpaceRelationGraphAdapter.from_dict` still raise `AttributeError` / `KeyError` on a payload that is not a mapping.
-- [ ] `derive_space_relations` and `build_proximity_network` compare every pair of spaces; no `SpatialIndex` pruning before the adapters exist.
+- [ ] `derive_space_relations` and `build_proximity_network` compare every pair of spaces. A `SpatialIndex` now exists (`ShapelySpatialIndex`), but neither function uses one for pruning: 262 ms for 300 Shapely-backed spaces.
+- [ ] `BoundingBox` and `BoundingBox.from_dict` accept NaN (it slips past the `min > max` checks) and infinities, against the project's no-NaN/Infinity rule (`src/ometeotl_foundations/spatial/bounding_box.py`).
+- [ ] `derive_space_relations` `_safe_*` helpers compare by bounds whenever `type(a) is not type(b)`: a `ShapelyGeometry` beside a `BoundingBox` is approximated although the adapter answers exactly. Ask the left operand first, or let a geometry declare it handles the other type.
+- [ ] `Geometry.contains` says "fully contains"; the code everywhere means closed-set containment (DE-9IM `covers`). State it in the protocol docstring (`src/ometeotl_foundations/spatial/geometry.py`).
+- [ ] `SpatialIndex` and `SpatialBackend` protocols are silent on re-inserting an id, non-finite input, result order, zero/negative buffers, empty results and 3-D semantics; `ShapelySpatialIndex` / `ShapelySpatialBackend` decided each (see their docstrings). Lift those decisions into the protocols.
+
+## Adapters
+
+<!-- PLAN 1.1, 2026-12-06: ometeotl_adapters/spatial_shapely, plus one code-review round. -->
+
+- [x] Shapely's `contains` is False for a segment or point on a polygon edge, where `BoundingBox.contains` is True (2,400 of 50,625 grid pairs). `ShapelyGeometry.contains` uses DE-9IM `covers`; parity with `BoundingBox` is pinned for every predicate (`tests/ometeotl_adapters/spatial_shapely/test_parity.py`).
+- [x] A zero-extent box as a Shapely polygon is invalid and answers `touches` / `covers` wrongly; the adapter builds a `LineString` or a `Point` instead.
+- [x] GEOS overflows from about 1e103 (centroid `nan`) while every input was only checked for finiteness. Every ordinate entering the adapter is bounded by `MAX_ABS_ORDINATE = 1e75`, and `area` / `centroid` / `distance` refuse a non-finite result (`tests/ometeotl_adapters/spatial_shapely/test_limits.py`).
+- [x] `ShapelySpatialIndex` stored un-normalised bounds: entries waiting for a rebuild were compared in exact integer arithmetic, the STRtree in float64, so one query gave two answers. Bounds are stored as floats.
+- [x] `buffer_quad_segs` had no upper bound (10**7 built 4e7-vertex buffers); it is bounded to 1–1024.
+- [x] Without Shapely the adapter tests were skipped silently and `tools/check.sh` still said OK; check.sh now fails with the install command.
+- [x] `ShapelyGeometry.to_dict` was not captured as an audit artifact; it is registered (`exports/adapters/spatial_shapely/to_dict/`) only when Shapely imports.
+- [ ] Shapely is planar: with `WGS84` coordinates, distances and buffers are in degrees. A geodesic backend, or a refusal of geographic frames, is needed before geographic use.
+- [ ] `make_buffer` vertices can differ between GEOS versions: round trips stay exact (coordinates are stored), but a buffer is not bit-stable across installs.
 
 ## Game
 
