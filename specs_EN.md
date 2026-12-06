@@ -175,7 +175,7 @@ The project delivers a broad functional V1 core. All layers from model through v
     - `Serializable`, `Validatable`, `LLMExportable`, `ContextualBuildable`.
 13. IO layer in `src/ometeotl_core/io/`:
     - Canonical JSON and YAML world export (`world_to_json`, `world_to_yaml`, `write_world_json`, `write_world_yaml`).
-    - Validated world import (`world_from_json`, `world_from_yaml`, `WorldImportResult`). Third-party text goes through one safe parser (`parse_serialized_payload`) that refuses self-referencing structures, excessive nesting and alias expansion; a payload that cannot be rebuilt is reported as a `ValidationException`.
+    - Validated world import (`world_from_json`, `world_from_yaml`, `WorldImportResult`). Third-party text goes through one safe parser (`parse_serialized_payload`) that refuses self-referencing structures, excessive nesting, alias expansion and non-finite numbers (`NaN`, `Infinity`, which the exports refuse as well); a payload that cannot be rebuilt is reported as a `ValidationException`.
     - LLM/SLM view exporter (`llm_export.py`) implementing F-5: `world_to_llm_view`, `actor_to_llm_view`, `perception_to_llm_view`, and `ModelObject.to_llm_view()` with explicit reality/perception/belief/hypothesis/projection separation.
 14. Generation layer in `src/ometeotl_core/generation/`:
     - `GenerationContext` declarative input dataclass with nested child contexts, placement instructions, constraint declarations, and `copy_with` for rule-safe mutation.
@@ -196,7 +196,7 @@ The project delivers a broad functional V1 core. All layers from model through v
     - `GeometricSpace[G]`: frozen generic dataclass composing a core `Space` with a concrete geometry; proxy properties (`id`, `kind`, `is_abstract`, `dimensions`); injected-deserializer `from_dict`.
     - `SpatialExtent[G]`: frozen generic dataclass recording an object's footprint/position within a named coordinate frame; injected-deserializer `from_dict`.
     - `SpatialMap[G]`: mutable generic container (CRUD + O(n) spatial queries `ids_containing_point`, `ids_intersecting`); subclassable for index-backed overrides.
-    - `derive_space_relations()`: bridge function that derives a `SpaceRelationGraph` from geometry comparisons (containment → intersection → adjacency, with `skip_abstract`, `adjacency_tolerance`, and per-relation-type flags).
+    - `derive_space_relations()`: bridge function that derives a `SpaceRelationGraph` from geometry comparisons (containment → boundary contact as `adjacent_to` → interior overlap as `intersects_with` → gap within `adjacency_tolerance` as `adjacent_to`, following DE-9IM `touches`; with `skip_abstract` and per-relation-type flags, each flag suppressing only its own relation).
 16. **Networks foundations layer** in `src/ometeotl_foundations/networks/`:
     - `NodeId = str` type alias (matches `ObjectId`; nodes correspond to Space/Object IDs in `ometeotl_core`).
     - Graph vocabulary: `GraphKind` (str enum), `GraphSpec` frozen dataclass with `to_dict`/`from_dict`, predefined singletons `UNDIRECTED_SIMPLE`, `DIRECTED_SIMPLE`, `UNDIRECTED_WEIGHTED`, `DIRECTED_WEIGHTED`.
@@ -211,7 +211,7 @@ The project delivers a broad functional V1 core. All layers from model through v
     - `spatial_bridge.build_proximity_network()`: optional spatial-network coupling (not exported from `__init__.py`); builds an `AdjacencyNetworkSpace` from geometric proximity.
 17. Quality gate:
     - Automated tests in `tests/ometeotl_core/model/`, `tests/ometeotl_core/generic/`, `tests/ometeotl_core/game/`, `tests/ometeotl_core/io/`, `tests/ometeotl_core/validation/`, `tests/ometeotl_core/generation/`, `tests/ometeotl_foundations/spatial/`, and `tests/ometeotl_foundations/networks/`.
-    - Current baseline: `1484` collected tests.
+    - Current baseline: `1553` collected tests.
 
 ### Present but still incomplete or scaffolded
 

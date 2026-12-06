@@ -31,18 +31,25 @@ For each unordered pair (A, B) the function checks in priority order:
 
 1. **contains_space** (A contains B) — if `derive_containment` and `A.geometry.contains(B.geometry)`
 2. **contains_space** (B contains A) — symmetric containment check
-3. **intersects_with** — if `derive_intersection` and `intersects(A, B)` (DE-9IM: at least one common point, boundary contact included) and neither contains the other
-4. **adjacent_to** — if `derive_adjacency`, no containment or intersection was recorded, and `distance(A, B) <= adjacency_tolerance`
+3. **adjacent_to** — if `derive_adjacency` and `touches(A, B)`: the spaces meet only on their boundary (an edge or a corner) and have no area in common
+4. **intersects_with** — if `derive_intersection` and the interiors overlap (neither contains the other). Sharing part of a boundary as well does not make the pair adjacent.
+5. **adjacent_to** — if `derive_adjacency`, the spaces have no point in common and `distance(A, B) <= adjacency_tolerance`
 
-Only the first matching relation is recorded per pair; the `continue` after each match prevents double-classification.
+At most one relation is recorded per pair. A disabled step suppresses its relation without passing the pair on: a touching pair with `derive_adjacency=False`, or an overlapping pair with `derive_intersection=False`, gets no relation.
+
+| Pair | Relation |
+|---|---|
+| A contains B (B may touch A's boundary from inside) | `contains_space` |
+| Common boundary only (edge or single corner), no common area | `adjacent_to` |
+| Common area, with or without a shared edge | `intersects_with` |
+| No common point, gap ≤ `adjacency_tolerance` | `adjacent_to` |
 
 ## Parameters
 
 - `spaces` — `GeometricSpace` objects to include; the resulting graph is partial if only a subset is passed
 - `skip_abstract: bool = True` — when `True`, spaces where `space.is_abstract` is `True` are silently excluded
-- `adjacency_tolerance: float = 0.0` — maximum distance (in native units) at which two disjoint spaces are considered adjacent. Spaces that touch are already recorded as `intersects_with`, so with intersection derivation enabled adjacency describes spaces separated by a gap of at most this value, and is never derived at `0.0`. Pass `derive_intersection=False` to get touching spaces as `adjacent_to`.
-  - *Under review:* whether touching spaces should yield `adjacent_to` rather than `intersects_with` is an open question, to settle before the Shapely adapter (see `TICKETS.md`).
-- `derive_containment`, `derive_intersection`, `derive_adjacency: bool = True` — per-relation-type flags to enable/disable entire classes of derivation
+- `adjacency_tolerance: float = 0.0` — maximum gap (in native units) at which two spaces with no point in common are still considered adjacent. At `0.0` only boundary contact qualifies.
+- `derive_containment`, `derive_intersection`, `derive_adjacency: bool = True` — per-relation-type flags; each one suppresses only its own relation
 
 ## Mixed geometry types
 

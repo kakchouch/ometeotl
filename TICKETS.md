@@ -57,7 +57,8 @@ Example:
 - [x] `AdjacencyGraph.to_dict` only listed nodes that had metadata: an isolated node was lost on a round trip. All nodes are listed, sorted.
 - [x] `SpaceObjectGraph` sorted memberships by one key in its constructor and inserted them by another.
 - [x] The schema version literal `"1.0"` was repeated in `Perception` and in the perception builder.
-- [ ] `world_to_json` writes `NaN` / `Infinity` for non-finite floats: invalid JSON for strict parsers, and `NaN` breaks round-trip equality. Decide between refusing them and keeping them (`src/ometeotl_core/io/exporters.py`).
+- [x] `world_to_json` wrote `NaN` / `Infinity` for non-finite floats: invalid JSON for strict parsers, and `NaN` broke round-trip equality. Decision: refuse them. Both exports raise `ValueError`; every entry point refuses them as values or mapping keys (JSON `NaN` / `Infinity` / `1e400`, YAML `.nan` / `.inf`, native mappings, float subclasses) with `NonFiniteNumberError` (`tests/ometeotl_core/io/test_non_finite_numbers.py`).
+- [x] In `auto` mode, a JSON document whose content was refused fell back to YAML, which re-read `NaN` or `1e400` as strings. Content refusals now raise `UnsafePayloadError` (a `ValueError`) at once, in `parse_serialized_payload` and in the importer's own loop.
 - [ ] Explicit YAML tags (`!!set`, `!!binary`, `!!timestamp`) still yield values JSON cannot represent; only implicit date-like scalars are kept as strings (`src/ometeotl_core/validation/syntactic.py`).
 - [ ] `SpaceObjectGraph.from_dict`, `GoalDecompositionTree.from_dict` and `Perception.from_dict` do not check that a mapping key matches the `id` of the object stored under it (`WorldModelRegistry.from_dict` does).
 - [ ] Sub-spaces are always rebuilt as plain `Space`: a `Space` subclass loses its type on a world round trip (`src/ometeotl_core/model/spaces.py`, `SpaceObjectGraph.from_dict`).
@@ -109,7 +110,8 @@ Example:
 
 - [x] The docstrings of `Geometry.intersects`, `BoundingBox.intersects` and `derive_space_relations` said "shares interior area" where the code implements DE-9IM `intersects` (boundary contact counts).
 - [x] `AdjacencyGraph.from_dict` raised `IndexError` / `AttributeError` on a malformed payload.
-- [ ] `derive_space_relations` reports spaces that only touch as `intersects_with`, so `adjacent_to` is never derived at tolerance 0 unless `derive_intersection=False` (pinned by `test_adjacency_touching`). Confirm the intended semantics before the Shapely adapter (PLAN 1.1) copies it.
+- [x] `derive_space_relations` reported spaces that only touch as `intersects_with`, so `adjacent_to` was never derived at tolerance 0. Decision: DE-9IM `touches` gives `adjacent_to`, interior overlap gives `intersects_with` (even with a shared edge), a gap within `adjacency_tolerance` gives `adjacent_to`. Each flag now suppresses only its own relation: an overlapping pair was reported as adjacent when `derive_intersection=False`.
+- [x] `BoundingBox.touches` treated two overlapping collinear segments (zero-height boxes) as touching; interiors are now compared per axis, a zero-extent axis having the coordinate itself as interior.
 - [ ] `GeometricSpace`, `SpatialExtent`, `NetworkSpace`, `NetworkExtent`, `BoundingBox` and `SpaceRelationGraphAdapter.from_dict` still raise `AttributeError` / `KeyError` on a payload that is not a mapping.
 - [ ] `derive_space_relations` and `build_proximity_network` compare every pair of spaces; no `SpatialIndex` pruning before the adapters exist.
 

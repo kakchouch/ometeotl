@@ -177,7 +177,7 @@ Les tests locaux révèlent que l'architecture actuelle est trop abstraite pour 
     - `Serializable`, `Validatable`, `LLMExportable`, `ContextualBuildable`.
 13. Couche IO dans `src/ometeotl_core/io/` :
     - Export mondial JSON et YAML canonique (`world_to_json`, `world_to_yaml`, `write_world_json`, `write_world_yaml`).
-    - Import mondial validé (`world_from_json`, `world_from_yaml`, `WorldImportResult`). Tout texte tiers passe par un analyseur sûr unique (`parse_serialized_payload`) qui refuse les structures auto-référentes, l'imbrication excessive et l'expansion d'alias ; une charge utile impossible à reconstruire est signalée par une `ValidationException`.
+    - Import mondial validé (`world_from_json`, `world_from_yaml`, `WorldImportResult`). Tout texte tiers passe par un analyseur sûr unique (`parse_serialized_payload`) qui refuse les structures auto-référentes, l'imbrication excessive, l'expansion d'alias et les nombres non finis (`NaN`, `Infinity`, que les exports refusent aussi) ; une charge utile impossible à reconstruire est signalée par une `ValidationException`.
     - Exporteur de vue LLM/SLM (`llm_export.py`) implémentant F-5 : `world_to_llm_view`, `actor_to_llm_view`, `perception_to_llm_view`, et `ModelObject.to_llm_view()` avec séparation explicite réalité/perception/croyance/hypothèse/projection.
 14. Couche de génération dans `src/ometeotl_core/generation/` :
     - `GenerationContext` dataclass d'entrée déclarative avec contextes enfants imbriqués, instructions de placement, déclarations de contraintes, et `copy_with` pour mutation sûre dans les règles.
@@ -198,7 +198,7 @@ Les tests locaux révèlent que l'architecture actuelle est trop abstraite pour 
     - `GeometricSpace[G]` : dataclass générique gelée composant un `Space` central avec une géométrie concrète ; propriétés proxy (`id`, `kind`, `is_abstract`, `dimensions`) ; `from_dict` avec désérialiseur injecté.
     - `SpatialExtent[G]` : dataclass générique gelée enregistrant l'empreinte/position d'un objet dans un référentiel de coordonnées nommé ; `from_dict` avec désérialiseur injecté.
     - `SpatialMap[G]` : conteneur générique mutable (CRUD + requêtes spatiales O(n) `ids_containing_point`, `ids_intersecting`) ; sous-classable pour des surcharges indexées.
-    - `derive_space_relations()` : fonction pont dérivant un `SpaceRelationGraph` à partir de comparaisons de géométries (containment → intersection → adjacence, avec `skip_abstract`, `adjacency_tolerance`, et indicateurs par type de relation).
+    - `derive_space_relations()` : fonction pont dérivant un `SpaceRelationGraph` à partir de comparaisons de géométries (containment → contact par la frontière en `adjacent_to` → recouvrement des intérieurs en `intersects_with` → écart dans `adjacency_tolerance` en `adjacent_to`, selon `touches` de DE-9IM ; avec `skip_abstract` et des indicateurs par type de relation, chacun ne supprimant que sa propre relation).
 16. **Couche foundations réseaux** dans `src/ometeotl_foundations/networks/` :
     - Alias de type `NodeId = str` (correspond à `ObjectId` ; les nœuds correspondent aux IDs Space/Object dans `ometeotl_core`).
     - Vocabulaire des graphes : `GraphKind` (str enum), `GraphSpec` dataclass gelée avec `to_dict`/`from_dict`, singletons prédéfinis `UNDIRECTED_SIMPLE`, `DIRECTED_SIMPLE`, `UNDIRECTED_WEIGHTED`, `DIRECTED_WEIGHTED`.
@@ -213,7 +213,7 @@ Les tests locaux révèlent que l'architecture actuelle est trop abstraite pour 
     - `spatial_bridge.build_proximity_network()` : couplage optionnel spatial-réseau (non exporté depuis `__init__.py`) ; construit un `AdjacencyNetworkSpace` à partir de la proximité géométrique.
 17. Contrôle qualité :
     - Tests automatisés dans `tests/ometeotl_core/model/`, `tests/ometeotl_core/generic/`, `tests/ometeotl_core/game/`, `tests/ometeotl_core/io/`, `tests/ometeotl_core/validation/`, `tests/ometeotl_core/generation/`, `tests/ometeotl_foundations/spatial/`, et `tests/ometeotl_foundations/networks/`.
-    - Base actuelle : `1484` tests collectés.
+    - Base actuelle : `1553` tests collectés.
 
 ### Présent mais encore incomplet ou partiellement scaffoldé
 

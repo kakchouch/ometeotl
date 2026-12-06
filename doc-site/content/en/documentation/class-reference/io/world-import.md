@@ -52,7 +52,10 @@ All text goes through `parse_serialized_payload(text, format_hint)` in `ometeotl
 
 - nesting deeper than `MAX_PAYLOAD_DEPTH` (100);
 - self-referencing structures (a YAML anchor that contains itself);
-- YAML alias expansion beyond `MAX_ALIAS_EXPANSION_NODES` (1,000,000 added nodes), which stops "billion laughs" payloads.
+- YAML alias expansion beyond `MAX_ALIAS_EXPANSION_NODES` (1,000,000 added nodes), which stops "billion laughs" payloads;
+- non-finite numbers, as values or mapping keys: JSON `NaN`, `Infinity`, an overflowing `1e400`, YAML `.nan`, `.inf` (the exports refuse them too).
+
+These content refusals raise `UnsafePayloadError` (`NonFiniteNumberError` for numbers), both `ValueError` subclasses. In `auto` mode they end the parse at once: a JSON document whose content is refused is not retried as YAML, which would re-read `NaN` or `1e400` as strings. Only a JSON syntax error falls back to YAML.
 
 YAML is read with a safe loader that keeps date-like scalars (`2024-01-01`) as strings, so a YAML import yields the same data as the equivalent JSON and can be exported back to JSON.
 
