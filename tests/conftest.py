@@ -17,6 +17,7 @@ import pytest
 
 from tests.ometeotl_core._artifact_utils import (
     ADAPTER_SLUG_LIMIT,
+    NETWORKX_TO_DICT_LAYER,
     SHAPELY_TO_DICT_LAYER,
     artifact_stem,
     write_json_artifact,
@@ -158,22 +159,31 @@ def _install_io_export_wrappers() -> None:
     )
 
 
+# (adapter package, exported class, artifact layer) of every adapter export surface
+_ADAPTER_EXPORTS = (
+    ("ometeotl_adapters.spatial_shapely", "ShapelyGeometry", SHAPELY_TO_DICT_LAYER),
+    ("ometeotl_adapters.networks_networkx", "NetworkXGraph", NETWORKX_TO_DICT_LAYER),
+)
+
+
 def _install_adapter_export_wrappers() -> None:
     """Register the export surfaces of the optional adapters that are installed.
 
     An adapter whose third-party library is absent cannot be imported and is
-    skipped: the capture must never make Shapely (or any extra) a requirement.
+    skipped: the capture must never make Shapely, NetworkX (or any extra) a
+    requirement.
     """
-    try:
-        shapely_adapter = importlib.import_module("ometeotl_adapters.spatial_shapely")
-    except ImportError:
-        return
-    _wrap_method(
-        shapely_adapter.ShapelyGeometry,
-        "to_dict",
-        SHAPELY_TO_DICT_LAYER,
-        max_slug=ADAPTER_SLUG_LIMIT,
-    )
+    for package, class_name, layer in _ADAPTER_EXPORTS:
+        try:
+            adapter = importlib.import_module(package)
+        except ImportError:
+            continue
+        _wrap_method(
+            getattr(adapter, class_name),
+            "to_dict",
+            layer,
+            max_slug=ADAPTER_SLUG_LIMIT,
+        )
 
 
 _install_model_export_wrappers()

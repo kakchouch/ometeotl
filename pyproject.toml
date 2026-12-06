@@ -72,6 +72,11 @@ dev = [
 spatial = [
   "shapely>=2.0"
 ]
+# Networks adapter (ometeotl_adapters.networks_networkx): NetworkX is an optional
+# extra, never a runtime dependency of the library.
+networks = [
+  "networkx>=3.0"
+]
 
 [project.urls]
 Homepage = "https://kakchouch.github.io/ometeotl/"

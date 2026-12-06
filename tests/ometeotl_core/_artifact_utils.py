@@ -15,6 +15,9 @@ from typing import Any, Optional
 SHAPELY_TO_DICT_LAYER = "exports/adapters/spatial_shapely/to_dict"
 """Artifact layer of ``ShapelyGeometry.to_dict`` (an adapter export surface)."""
 
+NETWORKX_TO_DICT_LAYER = "exports/adapters/networks_networkx/to_dict"
+"""Artifact layer of ``NetworkXGraph.to_dict`` (an adapter export surface)."""
+
 ADAPTER_SLUG_LIMIT = 60
 """Longest test-id slug kept whole in an adapter artifact name.
 

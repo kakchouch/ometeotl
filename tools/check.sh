@@ -98,7 +98,13 @@ if "$PY" -c "import shapely" >/dev/null 2>&1; then
   echo "shapely importable: the spatial_shapely adapter tests run"
 else
   echo "Shapely is not importable: the spatial_shapely adapter tests would be skipped."
-  failed+=("shapely missing, adapter tests not run — install: $PY -m pip install -e \".[dev,spatial]\"")
+  failed+=("shapely missing, adapter tests not run — install: $PY -m pip install -e \".[dev,spatial,networks]\"")
+fi
+if "$PY" -c "import networkx" >/dev/null 2>&1; then
+  echo "networkx importable: the networks_networkx adapter tests run"
+else
+  echo "NetworkX is not importable: the networks_networkx adapter tests would be skipped."
+  failed+=("networkx missing, adapter tests not run — install: $PY -m pip install -e \".[dev,spatial,networks]\"")
 fi
 
 # --- 5. Pytest --------------------------------------------------------------
