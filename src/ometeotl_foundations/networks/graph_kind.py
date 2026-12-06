@@ -12,6 +12,12 @@ import enum
 from dataclasses import dataclass
 from typing import Any, Dict, Mapping
 
+from ometeotl_core.model.base import (
+    _require_mapping_payload,
+    _required_field,
+    _required_string,
+)
+
 JsonMap = Dict[str, Any]
 
 
@@ -56,21 +62,19 @@ class GraphSpec:
         """Reconstruct from a dict produced by :meth:`to_dict`.
 
         Raises:
+            TypeError: If *data* is not a mapping.
             ValueError: If required keys are missing or ``kind`` is invalid.
         """
+        owner = "GraphSpec.from_dict"
+        payload = _require_mapping_payload(data)
+        name = _required_string(payload, "name", owner)
+        raw_kind = _required_field(payload, "kind", owner)
         try:
-            name = str(data["name"])
-            kind = GraphKind(data["kind"])
-        except KeyError as exc:
-            raise ValueError(
-                f"GraphSpec.from_dict: missing required key {exc}"
-            ) from exc
+            kind = GraphKind(raw_kind)
         except ValueError as exc:
-            raise ValueError(
-                f"GraphSpec.from_dict: invalid 'kind' value: {data.get('kind')!r}"
-            ) from exc
+            raise ValueError(f"{owner}: invalid 'kind' value: {raw_kind!r}") from exc
 
-        allows_self_loops = bool(data.get("allows_self_loops", False))
+        allows_self_loops = bool(payload.get("allows_self_loops", False))
         return cls(name=name, kind=kind, allows_self_loops=allows_self_loops)
 
 

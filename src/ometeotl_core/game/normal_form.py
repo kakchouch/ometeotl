@@ -12,13 +12,14 @@ terminal perception — no cross-actor projection.
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Optional
 
-from ometeotl_core.model.base import JsonMap
+from ometeotl_core.model.base import JsonMap, _canonical_json
 from ometeotl_core.model.strategies import Strategy
 from ometeotl_core.model.utility import UtilityFrame
 
@@ -106,6 +107,31 @@ class IndependentPayoffFunction(PayoffFunction):
         return payoffs
 
 
+def _content_game_id(player_ids: list[str], payoff_vectors: list[PayoffVector]) -> str:
+    """Return the id of a game the caller did not name.
+
+    The id is derived from the game's canonical content, so the same players,
+    strategy profiles and payoffs give the same id and ``to_dict()`` is
+    reproducible (F-1). Any difference in the matrix gives another id.
+
+    That holds only when every payoff frame is JSON-serializable. A frame
+    carrying a value JSON cannot represent (a set, a datetime, a Decimal, a
+    numpy scalar...) has no canonical form: the id then falls back to a random
+    UUID, as before, rather than failing the whole build. Name the game
+    (``game_id=``) to keep a reproducible id in that case.
+    """
+    try:
+        content = _canonical_json(
+            {
+                "player_ids": player_ids,
+                "payoff_vectors": [pv.to_dict() for pv in payoff_vectors],
+            }
+        )
+    except ValueError:
+        return str(uuid.uuid4())
+    return f"game-{hashlib.sha256(content.encode('utf-8')).hexdigest()[:16]}"
+
+
 @dataclass
 class NormalFormGame:
     """Full payoff matrix for a multi-actor game.
@@ -156,7 +182,7 @@ class NormalFormGame:
             payoff_vectors.append(PayoffVector(profile=profile, payoffs=payoffs))
 
         return cls(
-            id=game_id or str(uuid.uuid4()),
+            id=game_id or _content_game_id(player_ids, payoff_vectors),
             players=game_state.players,
             payoff_vectors=payoff_vectors,
         )

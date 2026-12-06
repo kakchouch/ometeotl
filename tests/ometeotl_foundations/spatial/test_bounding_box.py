@@ -294,3 +294,110 @@ class TestSerialisation:
     def test_from_dict_missing_key(self):
         with pytest.raises(ValueError):
             BoundingBox.from_dict({"type": "bounding_box", "min_x": 0})
+
+
+_NON_FINITE = [float("nan"), float("inf"), float("-inf"), 10**400]
+_IDS = ["nan", "inf", "-inf", "huge"]
+_KEYS = ["min_x", "min_y", "max_x", "max_y"]
+
+
+class TestNonFinite:
+    @pytest.mark.parametrize("bad", _NON_FINITE, ids=_IDS)
+    @pytest.mark.parametrize("position", range(4))
+    def test_constructor_refuses(self, bad, position):
+        """NaN or an infinity in any of the four bounds raises ValueError."""
+        bounds = [0.0, 0.0, 1.0, 1.0]
+        bounds[position] = bad
+        with pytest.raises(ValueError, match="finite"):
+            BoundingBox(*bounds)
+
+    @pytest.mark.parametrize("bad", _NON_FINITE + ["nan", "inf", "-Infinity", "1e999"])
+    @pytest.mark.parametrize("key", _KEYS)
+    def test_from_dict_refuses(self, bad, key):
+        """from_dict refuses a non-finite bound, as a number or as a string."""
+        payload = BoundingBox(0, 0, 1, 1).to_dict()
+        payload[key] = bad
+        with pytest.raises(ValueError):
+            BoundingBox.from_dict(payload)
+
+    @pytest.mark.parametrize("bad", _NON_FINITE[:3], ids=_IDS[:3])
+    def test_convenience_constructors_refuse(self, bad):
+        """expand, from_center and union cannot build a non-finite box."""
+        box = BoundingBox(0, 0, 1, 1)
+        with pytest.raises(ValueError):
+            box.expand(bad)
+        with pytest.raises(ValueError):
+            BoundingBox.from_center(Coordinate2D(0, 0), bad, 1)
+        with pytest.raises(ValueError):
+            BoundingBox.from_center(Coordinate2D(0, 0), 1, bad)
+
+    def test_expand_overflow_is_refused(self):
+        """A finite margin that overflows a bound raises ValueError."""
+        with pytest.raises(ValueError, match="finite"):
+            BoundingBox(0, 0, 1e308, 1).expand(1e308)
+
+    def test_from_point_rejects_a_non_finite_point(self):
+        """A point cannot be non-finite, so from_point never yields NaN bounds."""
+        with pytest.raises(ValueError):
+            BoundingBox.from_point(Coordinate2D(float("nan"), 0))
+
+    def test_centroid_of_a_huge_box_is_finite(self):
+        """Halving before adding keeps the centre finite across the float range."""
+        box = BoundingBox(1e308, -1e308, 1.7e308, 1e308)
+        assert box.centroid == Coordinate2D(1.35e308, 0.0)
+
+
+class TestOverflow:
+    def test_area_beyond_float_range_raises(self):
+        """An area that overflows raises ValueError instead of returning inf."""
+        with pytest.raises(ValueError, match="width"):
+            _ = BoundingBox(-1e308, 0, 1e308, 1).area
+        with pytest.raises(ValueError, match="area"):
+            _ = BoundingBox(0, 0, 1e200, 1e200).area
+
+    def test_area_stays_exact_when_representable(self):
+        """A large but representable area is returned unchanged."""
+        assert BoundingBox(0, 0, 1e150, 1e150).area == pytest.approx(1e300)
+
+    def test_distance_squares_may_overflow_but_not_the_distance(self):
+        """hypot keeps a finite distance whose squares overflow."""
+        a = BoundingBox(0, 0, 1, 1)
+        b = BoundingBox(1e200, 0, 1e200 + 1, 1)
+        assert a.distance(b) == pytest.approx(1e200 - 1, rel=1e-12)
+
+    def test_distance_gap_beyond_float_range_raises(self):
+        """A gap whose subtraction overflows raises ValueError."""
+        a = BoundingBox(-1.7e308, 0, -1.7e308, 0)
+        b = BoundingBox(1.7e308, 0, 1.7e308, 0)
+        with pytest.raises(ValueError, match="x gap"):
+            a.distance(b)
+
+    def test_distance_beyond_float_range_raises(self):
+        """Two gaps that are finite but whose hypot is not raise ValueError."""
+        a = BoundingBox(0, 0, 0, 0)
+        b = BoundingBox(1.7e308, 1.7e308, 1.7e308, 1.7e308)
+        with pytest.raises(ValueError, match="distance"):
+            a.distance(b)
+
+    def test_constructors_raise_rather_than_produce_inf(self):
+        """expand and from_center refuse an overflowing bound; union cannot."""
+        with pytest.raises(ValueError, match="finite"):
+            BoundingBox(0, 0, 1.7e308, 1).expand(1.7e308)
+        with pytest.raises(ValueError, match="finite"):
+            BoundingBox.from_center(Coordinate2D(1.7e308, 0), 1.7e308, 1)
+        union = BoundingBox(-1.7e308, 0, 0, 1).union(BoundingBox(0, 0, 1.7e308, 1))
+        assert union.min_x == -1.7e308 and union.max_x == 1.7e308
+
+
+class TestCentroid:
+    def test_subnormal_box_keeps_its_centre(self):
+        """A box of one subnormal point has that point as centre."""
+        box = BoundingBox(5e-324, 5e-324, 5e-324, 5e-324)
+        assert box.centroid == Coordinate2D(5e-324, 5e-324)
+
+    def test_box_spanning_the_float_range_has_a_finite_centre(self):
+        """The fallback halving keeps the centre of a ±1e308 box finite."""
+        box = BoundingBox(-1e308, -1e308, 1e308, 1e308)
+        assert box.centroid == Coordinate2D(0.0, 0.0)
+        wide = BoundingBox(1e308, 0, 1.7e308, 1)
+        assert wide.centroid.x == pytest.approx(1.35e308)

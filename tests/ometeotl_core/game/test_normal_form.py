@@ -191,3 +191,81 @@ class TestNormalFormGame:
             NormalFormGame(
                 id="game-dup", players=dup_players, payoff_vectors=game.payoff_vectors
             )
+
+
+class TestDefaultGameId:
+    def test_default_id_is_reproducible(self):
+        """Two builds of the same game without a game_id serialize identically."""
+        first = NormalFormGame.from_game_state(
+            _make_two_player_game_state(), IndependentPayoffFunction()
+        )
+        second = NormalFormGame.from_game_state(
+            _make_two_player_game_state(), IndependentPayoffFunction()
+        )
+
+        assert first.id == second.id
+        assert first.id.startswith("game-")
+        assert first.to_dict() == second.to_dict()
+
+    def test_default_id_depends_on_payoffs(self):
+        """A different payoff matrix over the same players gets another id."""
+        base = _make_two_player_game_state()
+        other = GameState(
+            id="gs-1",
+            world_id="world-1",
+            players=[
+                _make_player(
+                    "actor-1",
+                    [_make_terminal_strategy("a1-cooperate", "actor-1", gain=9.0)],
+                ),
+                base.players[1],
+            ],
+        )
+        fn = IndependentPayoffFunction()
+
+        assert (
+            NormalFormGame.from_game_state(base, fn).id
+            != NormalFormGame.from_game_state(other, fn).id
+        )
+
+    def test_explicit_id_is_kept(self):
+        """A caller-supplied game_id still wins over the derived one."""
+        game = NormalFormGame.from_game_state(
+            _make_two_player_game_state(), IndependentPayoffFunction(), game_id="g-1"
+        )
+
+        assert game.id == "g-1"
+
+
+class _SetMetadataPayoff(IndependentPayoffFunction):
+    """Payoff whose frames carry a set: no canonical JSON form."""
+
+    def evaluate(self, profile, players, context):
+        """Evaluate as usual, then attach a non-JSON value to every frame."""
+        frames = super().evaluate(profile, players, context)
+        for frame in frames.values():
+            frame.metadata["seen"] = {1, 2}
+        return frames
+
+
+class TestNonJsonFrames:
+    def test_falls_back_to_a_random_id(self):
+        """Frames JSON cannot represent give a unique uuid id, not an error."""
+        first = NormalFormGame.from_game_state(
+            _make_two_player_game_state(), _SetMetadataPayoff()
+        )
+        second = NormalFormGame.from_game_state(
+            _make_two_player_game_state(), _SetMetadataPayoff()
+        )
+
+        assert not first.id.startswith("game-")
+        assert len(first.id) == 36
+        assert first.id != second.id
+
+    def test_explicit_id_still_wins(self):
+        """A named game never needs the content id, JSON-serializable or not."""
+        game = NormalFormGame.from_game_state(
+            _make_two_player_game_state(), _SetMetadataPayoff(), game_id="g-set"
+        )
+
+        assert game.id == "g-set"

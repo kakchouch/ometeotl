@@ -32,6 +32,7 @@ from .base import (
     _nested_mapping_from_data,
     _require_in,
     _require_mapping_payload,
+    _require_matching_id,
     _require_non_empty,
     _require_non_null_string,
     _str_from_data,
@@ -230,7 +231,13 @@ class GoalDecompositionTree:
             self.root_goal_id,
             "GoalDecompositionTree root_goal_id cannot be empty",
         )
+        self._require_keys_match_ids()
         self._require_valid_root()
+
+    def _require_keys_match_ids(self) -> None:
+        """Every goal must be filed under its own id (as ``to_dict`` writes it)."""
+        for goal_id, goal in self.goals.items():
+            _require_matching_id(goal_id, goal.id, "Goal tree goal")
 
     def _require_valid_root(self) -> None:
         """The root must be a registered goal without a parent."""
@@ -276,6 +283,7 @@ class GoalDecompositionTree:
 
     def validate_tree(self) -> None:
         """Validate structural integrity: no cycles, all refs valid, root has no parent."""
+        self._require_keys_match_ids()
         self._require_valid_root()
 
         # Validate all child references resolve to existing goals
@@ -312,10 +320,11 @@ class GoalDecompositionTree:
     def from_dict(cls, data: Mapping[str, Any]) -> "GoalDecompositionTree":
         """Reconstruct a goal decomposition tree from mapping data."""
         root_goal_id = _require_non_null_string(data, "root_goal_id")
-        goals = {
-            goal_id: Goal.from_dict(goal_data)
-            for goal_id, goal_data in _nested_mapping_from_data(data, "goals").items()
-        }
+        goals: dict[ObjectId, Goal] = {}
+        for goal_id, goal_data in _nested_mapping_from_data(data, "goals").items():
+            goal = Goal.from_dict(goal_data)
+            _require_matching_id(goal_id, goal.id, "Goal tree goal")
+            goals[goal.id] = goal
         tree = cls(root_goal_id=root_goal_id, goals=goals)
         tree.validate_tree()
         return tree

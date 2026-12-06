@@ -24,6 +24,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, FrozenSet, List, Mapping, Tuple
 
+from ometeotl_core.model.base import (
+    _nested_list_from_data,
+    _non_null_str,
+    _require_mapping_payload,
+    _require_non_null_string,
+)
 from ometeotl_core.model.space_relations import (
     SPACE_RELATION_TYPES,
     SpaceRelation,
@@ -151,25 +157,37 @@ class SpaceRelationGraphAdapter:
         """Reconstruct from a dict produced by :meth:`to_dict`.
 
         Raises:
-            ValueError: If the ``"type"`` discriminator is wrong or
-                ``"relation_type"`` is missing.
+            TypeError: If *data* or one of its containers has the wrong type.
+            ValueError: If the ``"type"`` discriminator is wrong,
+                ``"relation_type"`` is missing or unknown, or an edge is not a
+                ``[source, target]`` pair.
         """
-        if data.get("type") != "relation_graph_adapter":
+        owner = "SpaceRelationGraphAdapter.from_dict"
+        payload = _require_mapping_payload(data)
+        if payload.get("type") != "relation_graph_adapter":
             raise ValueError(
-                f"SpaceRelationGraphAdapter.from_dict: expected type"
-                f" 'relation_graph_adapter', got {data.get('type')!r}"
+                f"{owner}: expected type 'relation_graph_adapter',"
+                f" got {payload.get('type')!r}"
             )
-        try:
-            relation_type = data["relation_type"]
-        except KeyError as exc:
-            raise ValueError(
-                f"SpaceRelationGraphAdapter.from_dict: missing required key {exc}"
-            ) from exc
+        if "relation_type" not in payload:
+            raise ValueError(f"{owner}: missing required key 'relation_type'")
+        relation_type = _require_non_null_string(payload, "relation_type")
+        if relation_type not in SPACE_RELATION_TYPES:
+            raise ValueError(f"{owner}: unknown relation type {relation_type!r}")
         rg = SpaceRelationGraph()
-        for edge in data.get("edges") or []:
-            rg.add_relation(SpaceRelation(str(edge[0]), str(edge[1]), relation_type))
+        for edge in _nested_list_from_data(payload, "edges"):
+            if not isinstance(edge, (list, tuple)) or len(edge) != 2:
+                raise ValueError(f"{owner}: each edge must be [source, target]")
+            rg.add_relation(
+                SpaceRelation(
+                    _non_null_str(edge[0], f"{owner}: edge source"),
+                    _non_null_str(edge[1], f"{owner}: edge target"),
+                    relation_type,
+                )
+            )
         node_ids: FrozenSet[NodeId] = frozenset(
-            str(nid) for nid in data.get("node_ids") or []
+            _non_null_str(nid, f"{owner}: node id")
+            for nid in _nested_list_from_data(payload, "node_ids")
         )
         return cls(
             _relation_graph=rg,

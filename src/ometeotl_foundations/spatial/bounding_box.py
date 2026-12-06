@@ -20,6 +20,12 @@ import math
 from dataclasses import dataclass
 from typing import Any, Dict, Mapping
 
+from ometeotl_core.model.base import (
+    _require_finite,
+    _require_mapping_payload,
+    _required_field,
+)
+
 from .coordinates import Coordinate2D
 from .geometry import Geometry
 
@@ -45,6 +51,19 @@ def _interiors_overlap(lo1: float, hi1: float, lo2: float, hi2: float) -> bool:
     return lo2 < hi1 and hi2 > lo1
 
 
+def _midpoint(low: float, high: float) -> float:
+    """Return the middle of ``[low, high]``, finite whenever both bounds are.
+
+    ``(low + high) / 2`` keeps the smallest values (halving each bound first
+    rounds a subnormal to zero) but its sum overflows near the float limit;
+    halving first is the fallback for that case only.
+    """
+    total = low + high
+    if math.isfinite(total):
+        return total / 2.0
+    return low / 2.0 + high / 2.0
+
+
 @dataclass(frozen=True)
 class BoundingBox:
     """Axis-aligned bounding box implementing the Geometry protocol.
@@ -56,7 +75,8 @@ class BoundingBox:
         max_y: Top boundary.
 
     Raises:
-        ValueError: If ``min_x > max_x`` or ``min_y > max_y``.
+        ValueError: If a bound is NaN or an infinity, or if ``min_x > max_x``
+            or ``min_y > max_y``.
     """
 
     min_x: float
@@ -65,6 +85,12 @@ class BoundingBox:
     max_y: float
 
     def __post_init__(self) -> None:
+        # Before the ordering checks: NaN compares False with everything and
+        # would slip past them.
+        _require_finite(self.min_x, "min_x")
+        _require_finite(self.min_y, "min_y")
+        _require_finite(self.max_x, "max_x")
+        _require_finite(self.max_y, "max_y")
         if self.min_x > self.max_x:
             raise ValueError(f"min_x ({self.min_x}) must be <= max_x ({self.max_x})")
         if self.min_y > self.max_y:
@@ -76,15 +102,26 @@ class BoundingBox:
 
     @property
     def area(self) -> float:
-        """Area of the box. Zero for degenerate (point or line) boxes."""
-        return (self.max_x - self.min_x) * (self.max_y - self.min_y)
+        """Area of the box. Zero for degenerate (point or line) boxes.
+
+        Raises:
+            ValueError: If the width, the height or the area is beyond the
+                float range (it is never reported as infinity).
+        """
+        width = self.max_x - self.min_x
+        height = self.max_y - self.min_y
+        _require_finite(width, "width")
+        _require_finite(height, "height")
+        area = width * height
+        _require_finite(area, "area")
+        return area
 
     @property
     def centroid(self) -> Coordinate2D:
-        """Centre of the box."""
+        """Centre of the box, finite for any box (even one spanning ±1e308)."""
         return Coordinate2D(
-            x=(self.min_x + self.max_x) / 2.0,
-            y=(self.min_y + self.max_y) / 2.0,
+            x=_midpoint(self.min_x, self.max_x),
+            y=_midpoint(self.min_y, self.max_y),
         )
 
     @property
@@ -97,7 +134,10 @@ class BoundingBox:
     # ------------------------------------------------------------------
 
     def contains(self, other: Geometry) -> bool:
-        """Return True if this box fully contains *other*.
+        """Return True if no point of *other* lies outside this box.
+
+        Closed-set containment (DE-9IM ``covers``): a geometry lying on the
+        boundary of this box is contained, and a box contains itself.
 
         When *other* is not a BoundingBox, the comparison falls back to
         ``other.bounds`` (always a BoundingBox).  This means the result
@@ -153,11 +193,21 @@ class BoundingBox:
         """Minimum Euclidean distance to *other*; 0.0 if they overlap.
 
         Falls back to ``other.bounds`` for non-BoundingBox operands.
+
+        Raises:
+            ValueError: If a gap along one axis, or the distance itself, is
+                beyond the float range (it is never reported as infinity).
         """
         b = other if isinstance(other, BoundingBox) else other.bounds
         dx = max(0.0, b.min_x - self.max_x, self.min_x - b.max_x)
         dy = max(0.0, b.min_y - self.max_y, self.min_y - b.max_y)
-        return math.sqrt(dx * dx + dy * dy)
+        _require_finite(dx, "x gap")
+        _require_finite(dy, "y gap")
+        # hypot, not sqrt(dx*dx + dy*dy): the squares overflow long before the
+        # distance does.
+        distance = math.hypot(dx, dy)
+        _require_finite(distance, "distance")
+        return distance
 
     # ------------------------------------------------------------------
     # Convenience — not on Geometry protocol
@@ -243,24 +293,25 @@ class BoundingBox:
         """Reconstruct from a dict produced by :meth:`to_dict`.
 
         Raises:
-            ValueError: If required keys are absent or the ``type``
-                discriminator does not match.
+            TypeError: If *data* is not a mapping, or a bound is not a number.
+            ValueError: If required keys are absent, the ``type``
+                discriminator does not match, or a bound is not finite.
         """
-        if data.get("type") != _BOUNDING_BOX_TYPE:
+        payload = _require_mapping_payload(data)
+        if payload.get("type") != _BOUNDING_BOX_TYPE:
             raise ValueError(
-                f"Expected type '{_BOUNDING_BOX_TYPE}', got {data.get('type')!r}"
+                f"Expected type '{_BOUNDING_BOX_TYPE}', got {payload.get('type')!r}"
             )
-        try:
-            return cls(
-                min_x=float(data["min_x"]),
-                min_y=float(data["min_y"]),
-                max_x=float(data["max_x"]),
-                max_y=float(data["max_y"]),
-            )
-        except KeyError as exc:
-            raise ValueError(
-                f"BoundingBox.from_dict: missing required key {exc}"
-            ) from exc
+        bounds = {}
+        for key in ("min_x", "min_y", "max_x", "max_y"):
+            raw = _required_field(payload, key, "BoundingBox.from_dict")
+            try:
+                bounds[key] = float(raw)
+            except OverflowError as exc:
+                raise ValueError(
+                    f"BoundingBox.from_dict: {key} is too large for a float"
+                ) from exc
+        return cls(**bounds)
 
 
 # Runtime check that BoundingBox satisfies the Geometry protocol.

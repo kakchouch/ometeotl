@@ -5,6 +5,7 @@ from __future__ import annotations
 import bisect
 import copy
 import json
+import math
 import types
 
 # collections.abc.Mapping, not typing.Mapping: isinstance() against the typing
@@ -430,6 +431,84 @@ def _require_mapping_payload(data: Any) -> Mapping[str, Any]:
     if type(data) is dict or isinstance(data, Mapping):
         return data
     raise TypeError(f"Expected a mapping payload, got {type(data).__name__}")
+
+
+def _require_finite(value: Any, name: str) -> None:
+    """Reject NaN, the infinities and ints beyond float range.
+
+    The project refuses non-finite numbers everywhere (``NaN`` has no JSON
+    form and breaks equality), so a value type checks its numbers when it is
+    built, not only when it is imported. A value that is no number at all is
+    not this check's concern (the type annotation and the consumers' own
+    checks are), so it passes.
+
+    Raises:
+        ValueError: If *value* is NaN, an infinity or an int beyond float range.
+    """
+    try:
+        finite = math.isfinite(value)
+    except OverflowError:
+        finite = False
+    except TypeError:
+        return
+    if not finite:
+        raise ValueError(f"{name} must be a finite number, got {value!r}")
+
+
+def _require_matching_id(key: Any, object_id: ObjectId, label: str) -> None:
+    """Reject an id-keyed payload entry whose key differs from its object's id.
+
+    ``to_dict`` writes ``{id: object}`` mappings; a payload whose key and
+    embedded id disagree is corrupt or hostile, and rebuilding it would
+    register the object under an id the payload never claimed.
+
+    Raises:
+        ValueError: If ``str(key)`` is not *object_id*.
+    """
+    if object_id != str(key):
+        raise ValueError(
+            f"{label} key does not match serialized object id: {key} != {object_id}"
+        )
+
+
+def _required_field(data: Any, key: str, owner: str) -> Any:
+    """Read a field a payload must carry, whatever its value.
+
+    Unlike ``_require_non_null_value`` it does not refuse an explicit null:
+    the caller's own validation decides what a null means. *owner* names the
+    ``from_dict`` for the error message.
+
+    Raises:
+        TypeError: If *data* is not a mapping.
+        ValueError: If *key* is absent.
+    """
+    payload = _require_mapping_payload(data)
+    if key not in payload:
+        raise ValueError(f"{owner}: missing required key {key!r}")
+    return payload[key]
+
+
+def _non_null_str(value: Any, name: str) -> str:
+    """Return ``str(value)`` for an identifier or name, refusing null.
+
+    ``str(None)`` is ``"None"``: an explicit null must not become an id.
+
+    Raises:
+        ValueError: If *value* is None.
+    """
+    if value is None:
+        raise ValueError(f"{name} cannot be null")
+    return str(value)
+
+
+def _required_string(data: Any, key: str, owner: str) -> str:
+    """Read an identifier or name field a payload must carry, null refused.
+
+    Raises:
+        TypeError: If *data* is not a mapping.
+        ValueError: If *key* is absent or null.
+    """
+    return _non_null_str(_required_field(data, key, owner), f"{owner}: '{key}'")
 
 
 def _require_non_null_value(data: Mapping[str, Any], key: str) -> Any:

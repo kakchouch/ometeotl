@@ -52,7 +52,12 @@ class Geometry(Protocol):
         ...
 
     def contains(self, other: "Geometry") -> bool:
-        """Return True if this geometry fully contains *other*."""
+        """Return True if no point of *other* lies outside this geometry.
+
+        Closed-set containment (DE-9IM ``covers``): the boundary belongs to
+        the geometry, so *other* may touch or lie along this geometry's
+        boundary and still be contained. A geometry contains itself.
+        """
         ...
 
     def intersects(self, other: "Geometry") -> bool:

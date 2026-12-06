@@ -47,5 +47,5 @@ class TestNetworkExtent:
         assert restored.metadata == {}
 
     def test_from_dict_missing_key_raises(self):
-        with pytest.raises(KeyError):
+        with pytest.raises(ValueError, match="node_id"):
             NetworkExtent.from_dict({"network_id": "net-1"})

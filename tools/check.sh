@@ -17,7 +17,7 @@ cd "$(dirname "$0")/.." || exit 2
 # --- Ratchet ceilings -------------------------------------------------------
 # Findings may only go DOWN. After a cleanup, lower these numbers in the same
 # change. Raising them requires an explicit decision from the developer.
-RUFF_MAX_FINDINGS=79 # 2026-11-14: all of them E501 (line too long)
+RUFF_MAX_FINDINGS=78 # 2026-11-14: all of them E501 (line too long); 79 -> 78 on 2026-12-06
 RUFF_MAX_OTHER=0     # 2026-11-14: every enabled rule except E501 is at zero
 BLACK_MAX_FILES=0    # 2026-11-14: src and tests are fully Black-formatted
 PYLINT_FAIL_UNDER=8.5 # must match .github/workflows/pylint.yml

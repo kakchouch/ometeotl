@@ -31,6 +31,7 @@ from .base import (
     _dict_from_data,
     _nested_list_from_data,
     _nested_mapping_from_data,
+    _require_matching_id,
     _require_non_empty,
     _require_non_null_string,
     _str_from_data,
@@ -237,6 +238,8 @@ class SpaceObjectGraph(TokenGuardedStore):
     )
 
     def __post_init__(self) -> None:
+        for space_id, space in self.spaces.items():
+            _require_matching_id(space_id, space.id, "Space graph space")
         unique_memberships = {
             self._membership_key(membership): membership
             for membership in self.object_memberships
@@ -377,8 +380,10 @@ class SpaceObjectGraph(TokenGuardedStore):
                 the mapping / list the canonical form requires.
         """
         graph = cls()
-        for space_data in _nested_mapping_from_data(data, "spaces").values():
-            graph.add_space(Space.from_dict(space_data))
+        for space_id, space_data in _nested_mapping_from_data(data, "spaces").items():
+            space = Space.from_dict(space_data)
+            _require_matching_id(space_id, space.id, "Space graph space")
+            graph.add_space(space)
         for object_membership_data in _nested_list_from_data(
             data, "object_memberships"
         ):

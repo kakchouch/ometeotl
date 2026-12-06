@@ -17,6 +17,7 @@ from .base import (
     TokenGuardedStore,
     _nested_mapping_from_data,
     _require_mapping_payload,
+    _require_matching_id,
     _str_from_data,
 )
 
@@ -138,11 +139,7 @@ class WorldModelRegistry(TokenGuardedStore):
             _nested_mapping_from_data(data, "objects").items()
         ):
             obj = reconstruct_model_object(raw_object)
-            if obj.id != str(object_id):
-                raise ValueError(
-                    "Registry object key does not match serialized object id: "
-                    f"{object_id}"
-                )
+            _require_matching_id(object_id, obj.id, "Registry object")
             registry.register(obj)
         return registry
 

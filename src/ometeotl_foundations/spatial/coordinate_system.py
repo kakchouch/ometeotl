@@ -6,6 +6,12 @@ import enum
 from dataclasses import dataclass
 from typing import Any, Dict, Mapping, Optional
 
+from ometeotl_core.model.base import (
+    _require_mapping_payload,
+    _required_field,
+    _required_string,
+)
+
 JsonMap = Dict[str, Any]
 
 
@@ -55,23 +61,25 @@ class CoordinateSystem:
         """Reconstruct from a dict produced by :meth:`to_dict`.
 
         Raises:
-            ValueError: If required keys are missing or ``kind`` is invalid.
+            TypeError: If *data* is not a mapping, or ``srid`` is not a number.
+            ValueError: If required keys are missing or ``kind`` / ``srid``
+                is invalid.
         """
+        owner = "CoordinateSystem.from_dict"
+        payload = _require_mapping_payload(data)
+        name = _required_string(payload, "name", owner)
+        raw_kind = _required_field(payload, "kind", owner)
+        unit = _required_string(payload, "unit", owner)
         try:
-            name = str(data["name"])
-            kind = CoordinateKind(data["kind"])
-            unit = str(data["unit"])
-        except KeyError as exc:
-            raise ValueError(
-                f"CoordinateSystem.from_dict: missing required key {exc}"
-            ) from exc
+            kind = CoordinateKind(raw_kind)
         except ValueError as exc:
-            raise ValueError(
-                f"CoordinateSystem.from_dict: invalid 'kind' value: {data.get('kind')!r}"
-            ) from exc
+            raise ValueError(f"{owner}: invalid 'kind' value: {raw_kind!r}") from exc
 
-        srid_raw = data.get("srid")
-        srid = int(srid_raw) if srid_raw is not None else None
+        srid_raw = payload.get("srid")
+        try:
+            srid = int(srid_raw) if srid_raw is not None else None
+        except OverflowError as exc:  # int(float("inf"))
+            raise ValueError(f"{owner}: invalid 'srid' value: {srid_raw!r}") from exc
         return cls(name=name, kind=kind, unit=unit, srid=srid)
 
 

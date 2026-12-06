@@ -326,3 +326,20 @@ class TestStorageAndSerialisation:
     def test_from_dict_rejects_malformed_edges(self, edge):
         with pytest.raises(ValueError, match="each edge must be"):
             AdjacencyGraph.from_dict({"type": "adjacency_graph", "edges": [edge]})
+
+
+class TestNonFiniteWeights:
+    @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+    def test_add_edge_refuses(self, bad):
+        """add_edge refuses a NaN or infinite weight and leaves the graph as is."""
+        g = AdjacencyGraph.create()
+        with pytest.raises(ValueError, match="finite"):
+            g.add_edge("a", "b", bad)
+        assert g.node_count == 0
+
+    @pytest.mark.parametrize("bad", ["nan", "inf", 10**400, float("nan")])
+    def test_from_dict_refuses(self, bad):
+        """from_dict refuses a non-finite edge weight."""
+        payload = {"type": "adjacency_graph", "edges": [["a", "b", bad]]}
+        with pytest.raises(ValueError):
+            AdjacencyGraph.from_dict(payload)

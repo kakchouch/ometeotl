@@ -11,7 +11,7 @@ Static files served from ./web/ relative to this file.
 
 Usage:
     python -m examples.lab11_technology.web_server
-    # then open http://127.0.0.1:8774
+    # then open http://127.0.0.1:8779
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ _autorun_interval_s = 1.0
 _autorun_thread: threading.Thread | None = None
 
 STATIC_DIR = Path(__file__).parent / "web"
-PORT = 8774  # Dedicated Lab 10 port
+PORT = 8779  # Dedicated Lab 11 port
 MAX_BODY_BYTES = 1_000_000  # largest request body the lab will read
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 

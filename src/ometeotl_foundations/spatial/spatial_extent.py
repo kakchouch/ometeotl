@@ -17,7 +17,15 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable, Generic, Mapping, TypeVar
 
-from ometeotl_core.model.base import JsonMap, ObjectId, _canonical_json_map
+from ometeotl_core.model.base import (
+    JsonMap,
+    ObjectId,
+    _canonical_json_map,
+    _dict_from_data,
+    _require_mapping_payload,
+    _required_field,
+    _required_string,
+)
 
 from .coordinate_system import CARTESIAN_2D, CoordinateSystem
 
@@ -76,13 +84,16 @@ class SpatialExtent(Generic[G]):
                 ``JsonMap`` representation (e.g. ``BoundingBox.from_dict``).
 
         Raises:
+            TypeError: If *data* or a nested payload is not a mapping.
             ValueError: If required keys are absent.
-            KeyError: If expected keys are missing from *data*.
         """
-        raw_metadata = data.get("metadata") or {}
+        owner = "SpatialExtent.from_dict"
+        payload = _require_mapping_payload(data)
         return cls(
-            space_id=str(data["space_id"]),
-            geometry=geometry_deserializer(data["geometry"]),
-            coordinate_system=CoordinateSystem.from_dict(data["coordinate_system"]),
-            metadata=dict(raw_metadata),
+            space_id=_required_string(payload, "space_id", owner),
+            geometry=geometry_deserializer(_required_field(payload, "geometry", owner)),
+            coordinate_system=CoordinateSystem.from_dict(
+                _required_field(payload, "coordinate_system", owner)
+            ),
+            metadata=_dict_from_data(payload, "metadata"),
         )

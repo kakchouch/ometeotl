@@ -29,6 +29,7 @@ from .base import (
     _dict_from_data,
     _nested_list_from_data,
     _nested_mapping_from_data,
+    _require_matching_id,
     _require_non_null_mapping,
     _require_non_null_string,
     _str_from_data,
@@ -255,6 +256,12 @@ class Perception:
             raise TypeError(
                 f"timestamp must be int, float, or str, got {type(self.timestamp).__name__}"
             )
+        # The same rule from_dict enforces: a perception built here must
+        # re-import. Entries added later are the producer's to key correctly.
+        for space_id, perceived_space in self.perceived_spaces.items():
+            _require_matching_id(
+                space_id, perceived_space.space.id, "Perception perceived space"
+            )
 
     # --- Query API ----------------------------------------------------------
 
@@ -350,18 +357,22 @@ class Perception:
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "Perception":
         """Reconstruct a Perception from its canonical dictionary representation."""
+        perceived_spaces: Dict[SpaceId, PerceivedSpace] = {}
+        for space_id, ps_data in _nested_mapping_from_data(
+            data, "perceived_spaces"
+        ).items():
+            perceived_space = PerceivedSpace.from_dict(ps_data)
+            _require_matching_id(
+                space_id, perceived_space.space.id, "Perception perceived space"
+            )
+            perceived_spaces[perceived_space.space.id] = perceived_space
         return Perception(
             id=_require_non_null_string(data, "id"),
             actor_id=_require_non_null_string(data, "actor_id"),
             source_id=_require_non_null_string(data, "source_id"),
             schema_version=_validate_schema_version(data.get("schema_version")),
             timestamp=data.get("timestamp"),
-            perceived_spaces={
-                space_id: PerceivedSpace.from_dict(ps_data)
-                for space_id, ps_data in _nested_mapping_from_data(
-                    data, "perceived_spaces"
-                ).items()
-            },
+            perceived_spaces=perceived_spaces,
             perceived_memberships=[
                 PerceivedMembership.from_dict(pm_data)
                 for pm_data in _nested_list_from_data(data, "perceived_memberships")

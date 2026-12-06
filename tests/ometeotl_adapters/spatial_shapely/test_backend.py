@@ -28,6 +28,19 @@ def _ring(*points):
     return [Coordinate2D(x, y) for x, y in points]
 
 
+def _unchecked(cls, **fields):
+    """Build a coordinate without its own validation.
+
+    ``Coordinate2D`` and ``Coordinate3D`` refuse non-finite numbers, so a
+    hostile coordinate (a subclass, an unpickled object) has to be forged to
+    check that the backend defends itself.
+    """
+    obj = object.__new__(cls)
+    for name, value in fields.items():
+        object.__setattr__(obj, name, value)
+    return obj
+
+
 class TestProtocol:
     """The backend and what it builds satisfy the foundations protocols."""
 
@@ -85,9 +98,9 @@ class TestPoints:
     def test_make_point_refuses_non_finite_coordinates(self, bad):
         """A NaN or infinite x or y raises ValueError."""
         with pytest.raises(ValueError, match="finite"):
-            BACKEND.make_point(Coordinate2D(bad, 0))
+            BACKEND.make_point(_unchecked(Coordinate2D, x=bad, y=0))
         with pytest.raises(ValueError, match="finite"):
-            BACKEND.make_point(Coordinate2D(0, bad))
+            BACKEND.make_point(_unchecked(Coordinate2D, x=0, y=bad))
 
     @pytest.mark.parametrize(
         "bad", [(1, 2), "1,2", None, Coordinate3D(1, 2, 3), Coordinate2D("1", 2)]
@@ -119,7 +132,7 @@ class TestPoints:
     def test_make_point_3d_refuses_non_finite_z(self, bad):
         """A NaN or infinite Z raises ValueError."""
         with pytest.raises(ValueError, match="finite"):
-            BACKEND.make_point_3d(Coordinate3D(0, 0, bad))
+            BACKEND.make_point_3d(_unchecked(Coordinate3D, x=0, y=0, z=bad))
 
     def test_make_point_3d_refuses_a_2d_coordinate(self):
         """A Coordinate2D given to make_point_3d raises TypeError."""
@@ -205,7 +218,13 @@ class TestPolygons:
     def test_a_non_finite_vertex_is_refused(self, bad):
         """A NaN or infinite vertex raises ValueError naming its index."""
         with pytest.raises(ValueError, match=r"exterior\[1\]"):
-            BACKEND.make_polygon(_ring((0, 0), (bad, 0), (0, 1)))
+            BACKEND.make_polygon(
+                [
+                    Coordinate2D(0, 0),
+                    _unchecked(Coordinate2D, x=bad, y=0),
+                    Coordinate2D(0, 1),
+                ]
+            )
 
     def test_a_vertex_of_the_wrong_type_is_refused(self):
         """Tuples or 3-D coordinates in place of Coordinate2D raise TypeError."""
