@@ -48,7 +48,7 @@ Raises `ValueError` on construction if `min_x > max_x` or `min_y > max_y`.
 ## Serialisation
 
 - `to_dict() -> JsonMap` — `{"type": "bounding_box", "min_x": …, "min_y": …, "max_x": …, "max_y": …}`
-- `@classmethod from_dict(data) -> BoundingBox` — raises `ValueError` if the `"type"` discriminator does not match, a required key is missing or a bound is not finite; `TypeError` if the payload is not a mapping. Bounds are finite at construction too: `NaN` and infinities raise `ValueError`.
+- `@classmethod from_dict(data) -> BoundingBox` — raises `ValueError` if the `"type"` discriminator does not match, a required key is missing or a bound is not finite; `TypeError` if the payload is not a mapping or a bound is not a real number (the string `"1.5"` and `true` are refused, not converted). Bounds are finite at construction too: `NaN` and infinities raise `ValueError`.
 
 Example:
 

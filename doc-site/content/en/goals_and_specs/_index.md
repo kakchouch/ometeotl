@@ -190,22 +190,24 @@ The repository now contains a broader functional V1-incremental core spanning mo
 	- `derive_space_relations_from_network()`: bridge from `NetworkSpace[G]` back to `SpaceRelationGraph`; pure `Graph` Protocol usage, no `isinstance` checks; mirrors `derive_space_relations()` in the spatial layer.
 	- `spatial_bridge.build_proximity_network()`: optional spatial-network coupling (not exported from `__init__.py`); builds an `AdjacencyNetworkSpace` from geometric proximity.
 14. Quality gate:
-	- Automated tests across `tests/ometeotl_core/`, `tests/ometeotl_foundations/spatial/`, and `tests/ometeotl_foundations/networks/`.
-	- Current baseline: `757` collected tests.
+	- Automated tests across `tests/ometeotl_core/`, `tests/ometeotl_foundations/spatial/`, `tests/ometeotl_foundations/networks/`, `tests/ometeotl_adapters/spatial_shapely/` and `tests/ometeotl_adapters/networks_networkx/`.
+	- Current baseline: `2530` collected tests.
+15. **Adapters** (optional extras, each library imported only in its own subpackage):
+	- [`spatial_shapely`](/ometeotl/documentation/class-reference/adapters/spatial_shapely/) (extra `spatial`): Shapely-backed `Geometry`, `SpatialBackend` and `SpatialIndex`, in agreement with `BoundingBox` on rectangles.
+	- [`networks_networkx`](/ometeotl/documentation/class-reference/adapters/networks_networkx/) (extra `networks`): NetworkX-backed `Graph` and `GraphBackend`, in agreement with `AdjacencyGraph`, plus deterministic shortest paths and connected components.
 
 ### Still incomplete or planned
 
 - `src/ometeotl_core/game/` for deeper solver-facing abstractions beyond current utility and ranking primitives.
 - Generation integration testing: a full roundtrip test of the complete chain (context → pipeline → generated objects → IO export → `to_llm_view()` → parse → validate), and a concrete 2-actor game scenario exercising goal-strategy linkage with utility ranking.
 - `examples/` further extended with additional end-to-end demo worlds (labs 2–10 and the strategy game demo are present; more are planned).
-- **Shapely adapter** (`src/ometeotl_adapters/spatial_shapely/`): library-backed implementation of `SpatialBackend` and `SpatialIndex` using Shapely — stub only.
-- **NetworkX adapter** (`src/ometeotl_adapters/networks_networkx/`): library-backed graph implementation — stub only.
+- `src/ometeotl_adapters/io_pydantic/`, `stochastic_numpy/`, `temporal_simpy/` — stub only.
 - `src/ometeotl_foundations/agents/`, `inference/`, `perception/`, `rules/`, `stochastic/`, `temporal/` — scaffolded stub directories; not yet implemented.
 
 ### Current TODO priorities
 
-1. Implement `ometeotl_adapters/spatial_shapely/` (Shapely-backed `SpatialBackend` + `SpatialIndex`).
-2. Implement `ometeotl_adapters/networks_networkx/` (NetworkX-backed `Graph` + `GraphBackend`).
+1. Done: `ometeotl_adapters/spatial_shapely/` (Shapely-backed `SpatialBackend` + `SpatialIndex`).
+2. Done: `ometeotl_adapters/networks_networkx/` (NetworkX-backed `Graph` + `GraphBackend`).
 3. Add a full generation roundtrip integration test covering the complete chain: context → pipeline → generated objects → IO export → `to_llm_view()` → parse → validate. Add a concrete 2-actor game scenario wiring goals, strategies, and utility ranking end to end.
 4. Extend the game layer beyond the current utility/ranking primitives with solver-facing structures.
 5. Extend `examples/` with additional end-to-end demo worlds beyond the existing lab series.

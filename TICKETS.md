@@ -106,6 +106,7 @@ Example:
 - [x] `SpaceRelationGraph(relations=[...])` skipped the checks `add_relation` enforces. Both now go through `_checked_relation`, and both keep the first of two duplicates.
 - [ ] `SpaceObjectGraph` membership queries scan every membership; unlike the relation graph they have no index (`src/ometeotl_core/model/spaces.py`).
 - [ ] The string-attribute property pattern (`kind`, `rivalry`, `composition_mode`…) is written out a dozen times across `Actor`, `Resource` and `Space`.
+- [ ] Core `from_dict` still read numbers with a bare `float(...)`, which converts the string `"1.5"` and `true` instead of refusing them: `Action` `quantity` (`model/actions.py`), `Goal` priority (`model/goals.py`), `model/utility.py`, and the frame values of `game/utility.py`. Move them to `_finite_float` (foundations did, 2026-12-06), deciding case by case where a string number is legitimate input (an LLM response, a CLI value).
 
 ## Foundations
 
@@ -119,6 +120,8 @@ Example:
 - [ ] `derive_space_relations` `_safe_*` helpers compare by bounds whenever `type(a) is not type(b)`: a `ShapelyGeometry` beside a `BoundingBox` is approximated although the adapter answers exactly. Ask the left operand first, or let a geometry declare it handles the other type.
 - [x] `Geometry.contains` said "fully contains"; the protocol docstring now says closed-set containment (DE-9IM `covers`).
 - [ ] `SpaceRelationGraphAdapter` treats an unknown relation type as directed in its constructor, a branch no longer reachable from a `SpaceRelationGraph` (which refuses unknown types): simplify it.
+- [x] `AdjacencyGraph.from_dict` read `"directed": "false"` as directed (`bool(...)`) and converted string and boolean weights; `GraphSpec.from_dict` coerced `allows_self_loops` the same way, `BoundingBox.from_dict` its bounds, and `CoordinateSystem.from_dict` truncated `srid` 4326.9 to 4326. Payload numbers and flags are now read with `_finite_float` / `_payload_bool` (`model/base.py`), and `srid` must be an integer at construction too.
+- [ ] `AdjacencyGraph.add_node` stores metadata without a shape check: NaN metadata exports a payload `from_dict` then refuses, and a self-referencing dict recurses. `NetworkXGraph` runs `check_payload_shape`, which lives in `core/validation`, outside what foundations may import (core `model` only). Decide: move the shape check into `model/`, or allow foundations to use it.
 - [ ] `SpatialIndex` and `SpatialBackend` protocols are silent on re-inserting an id, non-finite input, result order, zero/negative buffers, empty results and 3-D semantics; `ShapelySpatialIndex` / `ShapelySpatialBackend` decided each (see their docstrings). Lift those decisions into the protocols.
 
 ## Adapters
@@ -134,6 +137,16 @@ Example:
 - [x] `ShapelyGeometry.to_dict` was not captured as an audit artifact; it is registered (`exports/adapters/spatial_shapely/to_dict/`) only when Shapely imports.
 - [ ] Shapely is planar: with `WGS84` coordinates, distances and buffers are in degrees. A geodesic backend, or a refusal of geographic frames, is needed before geographic use.
 - [ ] `make_buffer` vertices can differ between GEOS versions: round trips stay exact (coordinates are stored), but a buffer is not bit-stable across installs.
+
+<!-- PLAN 1.2, 2026-12-06: ometeotl_adapters/networks_networkx, plus one code-review round. -->
+
+- [x] NetworkX counts an undirected self-loop twice in `degree` and raises on an unknown node; `NetworkXGraph` answers as `AdjacencyGraph` (distinct neighbours, `[]` / `0`), pinned by `tests/ometeotl_adapters/networks_networkx/test_parity.py`.
+- [x] Shortest paths depended on insertion order when paths tie; the algorithms run on a copy built in sorted order (F-1).
+- [x] Node metadata was only checked to be a mapping: NaN metadata exported a payload `from_dict` refused, and a self-referencing dict raised `RecursionError`. Metadata passes `check_payload_shape` at every entry point.
+- [x] `shortest_path(a, a)` returned `[a]` with a reachable negative cycle while `shortest_path(a, b)` raised: Bellman-Ford now runs without a target, so any reachable negative cycle raises.
+- [x] Every shortest-path query re-sorted the whole graph; the sorted copy and its negative-weight flag are cached and dropped by every mutation.
+- [x] Without NetworkX the adapter tests were skipped silently; `tools/check.sh` fails with the install command, CI installs `.[dev,spatial,networks]`, and `NetworkXGraph.to_dict` is captured (`exports/adapters/networks_networkx/to_dict/`).
+- [ ] `NetworkXGraph.from_dict` reads ids with `str()` like every `from_dict` (`1` becomes `"1"`), while its constructors refuse non-`str` ids. Harmless for JSON, but the two entry points disagree.
 
 ## Game
 

@@ -216,16 +216,19 @@ Les tests locaux révèlent que l'architecture actuelle est trop abstraite pour 
     - `ShapelySpatialBackend` : fabrique `SpatialBackend` (`make_point`, `make_point_3d`, `make_polygon`, `make_buffer`, `make_bounding_box`, `make_index`). Un buffer qui ne laisse rien est refusé ; `buffer_quad_segs` est borné à 1–1024.
     - `ShapelySpatialIndex` : `SpatialIndex` modifiable sur un instantané STRtree reconstruit à la demande quand plus de `max(32, √n)` entrées ont changé ; intersection fermée, résultats triés, réinsertion = remplacement. Non thread-safe.
     - Toute ordonnée qui entre dans l'adaptateur est finie et bornée par `MAX_ABS_ORDINATE = 1e75` (les centroïdes GEOS débordent vers 1e103) ; `area`, `centroid` et `distance` ne renvoient jamais de valeur non finie. Les erreurs GEOS deviennent des `ValueError`.
-18. Contrôle qualité :
-    - Tests automatisés dans `tests/ometeotl_core/model/`, `tests/ometeotl_core/generic/`, `tests/ometeotl_core/game/`, `tests/ometeotl_core/io/`, `tests/ometeotl_core/validation/`, `tests/ometeotl_core/generation/`, `tests/ometeotl_foundations/spatial/`, `tests/ometeotl_foundations/networks/`, et `tests/ometeotl_adapters/spatial_shapely/` (ignorés sans Shapely ; `tools/check.sh` échoue alors).
-    - Base actuelle : `2178` tests collectés.
+18. **Adaptateur réseaux** dans `src/ometeotl_adapters/networks_networkx/` (extra optionnel `networks` : `pip install -e ".[networks]"` ; NetworkX ≥ 3.0 n'est importé nulle part ailleurs) :
+    - `NetworkXGraph` : `Graph` modifiable sur un `networkx.Graph` / `DiGraph` privé, avec exactement les réponses d'`AdjacencyGraph` (une boucle non orientée compte une fois dans `degree` ; un nœud inconnu n'a pas de voisins et un degré 0) et son API de mutation. `to_dict` reprend le format d'`AdjacencyGraph` avec `"type": "networkx_graph"` ; `from_dict` accepte les deux types et sert de `graph_deserializer` pour `NetworkSpace`. Les identifiants sont des `str`, les poids des réels finis, les métadonnées passent `check_payload_shape` ; rien n'est partagé par référence ; `to_networkx()` renvoie une copie indépendante pour tout autre algorithme.
+    - Algorithmes : `shortest_path`, `shortest_path_length` (Dijkstra, ou Bellman-Ford avec des poids négatifs ; un cycle négatif atteignable ou une longueur qui déborde lève `ValueError` ; pas de chemin donne `None`) et `connected_components` (faibles si orienté). Ils tournent sur une copie triée mise en cache, donc deux graphes égaux donnent la même réponse, égalités comprises (F-1). Non thread-safe.
+    - `NetworkXGraphBackend` : fabrique `GraphBackend` (`make_graph`, `make_from_edges`, `make_from_adjacency`).
+19. Contrôle qualité :
+    - Tests automatisés dans `tests/ometeotl_core/model/`, `tests/ometeotl_core/generic/`, `tests/ometeotl_core/game/`, `tests/ometeotl_core/io/`, `tests/ometeotl_core/validation/`, `tests/ometeotl_core/generation/`, `tests/ometeotl_foundations/spatial/`, `tests/ometeotl_foundations/networks/`, `tests/ometeotl_adapters/spatial_shapely/` et `tests/ometeotl_adapters/networks_networkx/` (chacun ignoré sans sa bibliothèque ; `tools/check.sh` échoue alors).
+    - Base actuelle : `2530` tests collectés.
 
 ### Présent mais encore incomplet ou partiellement scaffoldé
 
 Les couches suivantes restent incomplètes au regard de l'architecture cible et de la roadmap :
 
 - `src/ometeotl_foundations/agents/`, `inference/`, `perception/`, `rules/`, `stochastic/`, `temporal/` — répertoires stub scaffoldés (`__init__.py` uniquement) ; pas encore implémentés.
-- `ometeotl_adapters/networks_networkx/` — implémentation de graphe adossée à NetworkX ; stub uniquement.
 - `ometeotl_adapters/io_pydantic/`, `stochastic_numpy/`, `temporal_simpy/` — stub uniquement.
 - `examples/` à compléter avec des démonstrations de bout en bout supplémentaires (les labs 2–15 et la démo strategy game sont présents ; d'autres sont prévus).
 
@@ -316,7 +319,10 @@ ometeotl/
 │       │   ├── shapely_backend.py
 │       │   ├── shapely_geometry.py
 │       │   └── shapely_index.py
-│       ├── networks_networkx/     # stub
+│       ├── networks_networkx/
+│       │   ├── _support.py
+│       │   ├── networkx_backend.py
+│       │   └── networkx_graph.py
 │       ├── io_pydantic/           # stub
 │       ├── stochastic_numpy/      # stub
 │       └── temporal_simpy/        # stub
@@ -339,18 +345,19 @@ ometeotl/
     │   ├── spatial/
     │   └── networks/
     ├── ometeotl_adapters/
-    │   └── spatial_shapely/
+    │   ├── spatial_shapely/
+    │   └── networks_networkx/
     └── example_labs/
 ```
 
 ### Lecture pratique de la V1
 
-La V1 est validée sur la chaîne complète : ontologie, perception, projection, stratégie, téléologie/utilité, ranking game, structures de jeu multi-acteurs (matrice de gains en forme normale, meilleure réponse), autorité/runtime, validation, IO (JSON/YAML + export LLM), génération contextuelle avec moteur de règles enfichable et adaptateur LLM, foundations spatiales (coordonnées, géométrie, relations DE-9IM, carte spatiale) avec un adaptateur Shapely, et foundations réseaux (protocoles de graphe, graphe d’adjacence, adaptateur de graphe de relations spatiales, espace réseau, dérivation de relations).
+La V1 est validée sur la chaîne complète : ontologie, perception, projection, stratégie, téléologie/utilité, ranking game, structures de jeu multi-acteurs (matrice de gains en forme normale, meilleure réponse), autorité/runtime, validation, IO (JSON/YAML + export LLM), génération contextuelle avec moteur de règles enfichable et adaptateur LLM, foundations spatiales (coordonnées, géométrie, relations DE-9IM, carte spatiale) avec un adaptateur Shapely, et foundations réseaux (protocoles de graphe, graphe d’adjacence, adaptateur de graphe de relations spatiales, espace réseau, dérivation de relations) avec un adaptateur NetworkX.
 
 ### Priorités TODO actuelles
 
 1. Fait : `ometeotl_adapters/spatial_shapely/` (`SpatialBackend` + `SpatialIndex` adossés à Shapely, voir l'item 17 ci-dessus).
-2. Implémenter `ometeotl_adapters/networks_networkx/` (`Graph` + `GraphBackend` adossés à NetworkX).
+2. Fait : `ometeotl_adapters/networks_networkx/` (`Graph` + `GraphBackend` adossés à NetworkX, voir l'item 18 ci-dessus).
 3. Ajouter un test d’intégration complet du pipeline de génération couvrant la chaîne complète : context → pipeline → objets générés → export IO → `to_llm_view()` → parse → validate.
 4. Étendre la couche game au-delà des primitives actuelles d’utilité/ranking avec des structures orientées solveur.
 5. Étendre `examples/` avec des démonstrations de bout en bout supplémentaires au-delà de la série de labs existante.

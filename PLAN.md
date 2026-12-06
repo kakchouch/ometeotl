@@ -34,12 +34,12 @@ Every task carries a difficulty, a model and an effort level.
 
 ## Roadmap 1 — Spec TODO priorities
 
-**Status:** in progress (1.1 done) · **Source:** `specs_EN.md`, "Current TODO priorities"
+**Status:** in progress (1.1, 1.2 done) · **Source:** `specs_EN.md`, "Current TODO priorities"
 
 | # | Task | Difficulty | Model | Effort |
 |---|---|---|---|---|
 | 1.1 | ~~`adapters/spatial_shapely`: Shapely `SpatialBackend` + `SpatialIndex`~~ **done 2026-12-06** (parity with `BoundingBox` pinned by `test_parity.py`; one review round) | ●●●○○ (DE-9IM edge semantics must match `BoundingBox`) | `claude-sonnet-5-5` | `xhigh` |
-| 1.2 | `adapters/networks_networkx`: NetworkX `Graph` + `GraphBackend` | ●●○○○ | `claude-sonnet-5-5` | `high` |
+| 1.2 | ~~`adapters/networks_networkx`: NetworkX `Graph` + `GraphBackend`~~ **done 2026-12-06** (parity with `AdjacencyGraph` pinned by `test_parity.py`; deterministic shortest paths; one review round) | ●●○○○ | `claude-sonnet-5-5` | `high` |
 | 1.3 | Full generation roundtrip integration test (context → pipeline → IO → `to_llm_view` → parse → validate) | ●●●○○ | `claude-sonnet-5-5` | `xhigh` |
 | 1.4 | Solver-facing game structures beyond ranking / best-response | ●●●●○ (shapes the public game API) | `claude-opus-5-5` | `xhigh` |
 | 1.5 | Additional end-to-end example worlds | ●○○○○ | `claude-haiku-5-5` / `claude-sonnet-5-5` | `medium` |

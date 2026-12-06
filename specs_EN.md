@@ -214,16 +214,19 @@ The project delivers a broad functional V1 core. All layers from model through v
     - `ShapelySpatialBackend`: `SpatialBackend` factory (`make_point`, `make_point_3d`, `make_polygon`, `make_buffer`, `make_bounding_box`, `make_index`). A buffer that leaves nothing is refused; `buffer_quad_segs` is bounded to 1–1024.
     - `ShapelySpatialIndex`: mutable `SpatialIndex` over an STRtree snapshot rebuilt lazily once more than `max(32, √n)` entries changed; closed intersection, sorted results, re-insertion replaces. Not thread-safe.
     - Every ordinate entering the adapter is finite and within `MAX_ABS_ORDINATE = 1e75` (GEOS centroids overflow from about 1e103); `area`, `centroid` and `distance` never return a non-finite value. GEOS errors surface as `ValueError`.
-18. Quality gate:
-    - Automated tests in `tests/ometeotl_core/model/`, `tests/ometeotl_core/generic/`, `tests/ometeotl_core/game/`, `tests/ometeotl_core/io/`, `tests/ometeotl_core/validation/`, `tests/ometeotl_core/generation/`, `tests/ometeotl_foundations/spatial/`, `tests/ometeotl_foundations/networks/`, and `tests/ometeotl_adapters/spatial_shapely/` (skipped when Shapely is absent; `tools/check.sh` then fails).
-    - Current baseline: `2178` collected tests.
+18. **Networks adapter** in `src/ometeotl_adapters/networks_networkx/` (optional extra `networks`: `pip install -e ".[networks]"`; NetworkX ≥ 3.0 is imported nowhere else):
+    - `NetworkXGraph`: mutable `Graph` over a private `networkx.Graph` / `DiGraph`, with exactly `AdjacencyGraph`'s answers (an undirected self-loop counts once in `degree`; an unknown node has no neighbours and degree 0) and its mutation API. `to_dict` is `AdjacencyGraph`'s format with `"type": "networkx_graph"`; `from_dict` accepts both types and is the `graph_deserializer` for `NetworkSpace`. Ids are `str`, weights finite real numbers, metadata passes `check_payload_shape`; nothing is aliased; `to_networkx()` returns an independent copy for any other algorithm.
+    - Algorithms: `shortest_path`, `shortest_path_length` (Dijkstra, or Bellman-Ford with negative weights; a reachable negative cycle or an overflowing length is a `ValueError`; no path is `None`) and `connected_components` (weak when directed). They run on a cached copy built in sorted order, so equal graphs give equal answers, ties included (F-1). Not thread-safe.
+    - `NetworkXGraphBackend`: `GraphBackend` factory (`make_graph`, `make_from_edges`, `make_from_adjacency`).
+19. Quality gate:
+    - Automated tests in `tests/ometeotl_core/model/`, `tests/ometeotl_core/generic/`, `tests/ometeotl_core/game/`, `tests/ometeotl_core/io/`, `tests/ometeotl_core/validation/`, `tests/ometeotl_core/generation/`, `tests/ometeotl_foundations/spatial/`, `tests/ometeotl_foundations/networks/`, `tests/ometeotl_adapters/spatial_shapely/` and `tests/ometeotl_adapters/networks_networkx/` (each skipped when its library is absent; `tools/check.sh` then fails).
+    - Current baseline: `2530` collected tests.
 
 ### Present but still incomplete or scaffolded
 
 The following layers remain incomplete relative to the target architecture and roadmap:
 
 - `src/ometeotl_foundations/agents/`, `inference/`, `perception/`, `rules/`, `stochastic/`, `temporal/` — scaffolded stub directories (`__init__.py` only); not yet implemented.
-- `ometeotl_adapters/networks_networkx/` — library-backed graph implementation using NetworkX; stub only.
 - `ometeotl_adapters/io_pydantic/`, `stochastic_numpy/`, `temporal_simpy/` — stub only.
 - `examples/` further extended with additional end-to-end demo worlds (labs 2–15 and the strategy game demo are present; more are planned).
 
@@ -314,7 +317,10 @@ ometeotl/
 │       │   ├── shapely_backend.py
 │       │   ├── shapely_geometry.py
 │       │   └── shapely_index.py
-│       ├── networks_networkx/     # stub
+│       ├── networks_networkx/
+│       │   ├── _support.py
+│       │   ├── networkx_backend.py
+│       │   └── networkx_graph.py
 │       ├── io_pydantic/           # stub
 │       ├── stochastic_numpy/      # stub
 │       └── temporal_simpy/        # stub
@@ -337,18 +343,19 @@ ometeotl/
     │   ├── spatial/
     │   └── networks/
     ├── ometeotl_adapters/
-    │   └── spatial_shapely/
+    │   ├── spatial_shapely/
+    │   └── networks_networkx/
     └── example_labs/
 ```
 
 ### Practical V1 interpretation
 
-V1 is validated on the full chain: ontology, perception, projection, strategy, teleology/utility, game ranking, multi-actor game structures (normal-form payoff matrix, best-response), authority/runtime, validation, IO (JSON/YAML + LLM export), contextual generation with pluggable rule engine and LLM adapter, spatial foundations (coordinates, geometry, DE-9IM relations, spatial map) with a Shapely adapter, and networks foundations (graph protocols, adjacency graph, space-relation graph adapter, network space, relation derivation).
+V1 is validated on the full chain: ontology, perception, projection, strategy, teleology/utility, game ranking, multi-actor game structures (normal-form payoff matrix, best-response), authority/runtime, validation, IO (JSON/YAML + LLM export), contextual generation with pluggable rule engine and LLM adapter, spatial foundations (coordinates, geometry, DE-9IM relations, spatial map) with a Shapely adapter, and networks foundations (graph protocols, adjacency graph, space-relation graph adapter, network space, relation derivation) with a NetworkX adapter.
 
 ### Current TODO priorities
 
 1. Done: `ometeotl_adapters/spatial_shapely/` (Shapely-backed `SpatialBackend` + `SpatialIndex`, see item 17 above).
-2. Implement `ometeotl_adapters/networks_networkx/` (NetworkX-backed `Graph` + `GraphBackend`).
+2. Done: `ometeotl_adapters/networks_networkx/` (NetworkX-backed `Graph` + `GraphBackend`, see item 18 above).
 3. Add a full generation roundtrip integration test covering the complete chain: context → pipeline → generated objects → IO export → `to_llm_view()` → parse → validate.
 4. Extend the game layer beyond the current utility/ranking primitives with solver-facing structures.
 5. Extend `examples/` with additional end-to-end demo worlds beyond the existing lab series.

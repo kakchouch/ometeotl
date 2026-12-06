@@ -36,7 +36,7 @@ Frozen — a network space is a value object. Network mutations go through `Adja
 ## Serialisation
 
 - `to_dict() -> JsonMap` — self-contained; calls `graph.to_dict()` (requires `"type"` discriminator in the result)
-- `@classmethod from_dict(data, graph_deserializer: Callable[[JsonMap], G]) -> NetworkSpace[G]` — injected deserializer pattern; pass `AdjacencyGraph.from_dict` at the foundations layer, or an adapter-specific deserializer otherwise; raises `ValueError` on missing required keys
+- `@classmethod from_dict(data, graph_deserializer: Callable[[JsonMap], G]) -> NetworkSpace[G]` — injected deserializer pattern; pass `AdjacencyGraph.from_dict` at the foundations layer, or an adapter-specific deserializer otherwise (`NetworkXGraph.from_dict`); raises `ValueError` on missing required keys
 
 The injected deserializer makes `from_dict` adapter-agnostic: the caller controls how `G` is reconstructed.
 

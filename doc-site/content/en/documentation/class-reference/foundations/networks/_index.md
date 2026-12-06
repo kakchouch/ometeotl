@@ -8,7 +8,7 @@ Source:
 
 ## Purpose
 
-`ometeotl_foundations/networks/` is the first-order graph-theory specialization of `ometeotl_core`. It provides a `Graph` Protocol, graph vocabulary types, a pure-Python mutable graph primitive, a `SpaceRelationGraph`-backed adapter, and generic typed network containers — all in pure Python with no library dependency. A NetworkX-backed adapter (`ometeotl_adapters/networks_networkx/`) will implement the same protocols for production graph algorithms.
+`ometeotl_foundations/networks/` is the first-order graph-theory specialization of `ometeotl_core`. It provides a `Graph` Protocol, graph vocabulary types, a pure-Python mutable graph primitive, a `SpaceRelationGraph`-backed adapter, and generic typed network containers — all in pure Python with no library dependency. The NetworkX-backed adapter ([`ometeotl_adapters/networks_networkx/`](/ometeotl/documentation/class-reference/adapters/networks_networkx/)) implements the same protocols and adds shortest paths and components.
 
 ## Layer role in the three-tier architecture
 
@@ -34,7 +34,7 @@ The adapter extension pattern mirrors the spatial layer exactly:
 | `BoundingBox` | `AdjacencyGraph` |
 | Shapely adapter | NetworkX adapter |
 
-A NetworkX adapter wraps `networkx.Graph` in a thin `NetworkXGraph: Graph` class. `derive_space_relations_from_network(NetworkSpace[NetworkXGraph])` works unchanged — the foundations layer never needs to know about NetworkX.
+The NetworkX adapter wraps `networkx.Graph` in a [`NetworkXGraph`](/ometeotl/documentation/class-reference/adapters/networks_networkx/networkx-graph/) class that satisfies `Graph`. `derive_space_relations_from_network(NetworkSpace[NetworkXGraph])` works unchanged — the foundations layer never needs to know about NetworkX.
 
 ## Public surface
 
@@ -58,6 +58,7 @@ Shared by every value type and `from_dict` of this layer:
 
 - `from_dict` raises only `TypeError` (wrong payload or container type) or `ValueError` (missing key, bad value) and never keeps references to the payload's containers. An identifier or name that is `null` is refused, never turned into the string `"None"`.
 - Numbers are finite: coordinates, bounding boxes, grid cells and edge weights refuse `NaN` and the infinities at construction, as the core does on import and export.
+- A payload field is read, never coerced: a number must be a real number (the string `"1.5"` and `true` are refused with `TypeError`, not converted), a flag a real boolean (`"false"` would otherwise read as `True`), and `CoordinateSystem.srid` an integer.
 
 ## Pages in this section
 
