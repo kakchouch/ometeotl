@@ -7,19 +7,20 @@ to mutate ``World`` directly when authority mode is enabled.
 
 from __future__ import annotations
 
+import secrets
+import threading
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-import threading
 from typing import Any, Callable, Mapping, Optional, Sequence
-from uuid import uuid4
 
 from ometeotl_core.model.base import (
     JsonMap,
     ModelObject,
     ObjectId,
-    _require_non_empty,
+    _canonical_json_map,
     _dict_from_data,
+    _require_non_empty,
     _str_from_data,
 )
 from ometeotl_core.model.registry import reconstruct_model_object
@@ -27,9 +28,9 @@ from ometeotl_core.model.space_relations import SpaceRelation
 from ometeotl_core.model.spaces import Space
 from ometeotl_core.model.world import World
 from ometeotl_core.validation import (
-    PROFILE_OBSERVE_ONLY,
     LEVEL_RECOMMENDED,
     MODE_WARN_ONLY,
+    PROFILE_OBSERVE_ONLY,
     AdmissibilityValidator,
     CompletenessValidator,
     EpistemicValidator,
@@ -42,10 +43,22 @@ from ometeotl_core.validation import (
     ValidationPipeline,
     ValidationResult,
     build_stage_modes,
+    check_payload_shape,
 )
 
 ObjectFactory = Callable[[Mapping[str, Any]], ModelObject]
 CommandHandler = Callable[["CommandEnvelope", World, str], JsonMap]
+
+# What a malformed command payload can raise while it is validated or turned
+# into model objects. A command is third-party data: every one of these means
+# "reject the command", never "crash the authority".
+_MALFORMED_PAYLOAD_ERRORS = (
+    AttributeError,
+    LookupError,
+    RecursionError,
+    TypeError,
+    ValueError,
+)
 
 
 def _utc_now_iso() -> str:
@@ -69,7 +82,7 @@ class CommandEnvelope:
             "command_id": self.command_id,
             "actor_id": self.actor_id,
             "command_type": self.command_type,
-            "payload": dict(sorted(self.payload.items())),
+            "payload": _canonical_json_map(self.payload),
             "sequence": self.sequence,
             "issued_at": self.issued_at,
         }
@@ -184,7 +197,7 @@ class AuthorityCommandHandler:
             )
 
         self.world = world
-        self._authority_token = uuid4().hex
+        self._authority_token = secrets.token_hex(32)
         self._command_handlers: dict[str, CommandHandler] = {
             "add_space": self._handle_add_space,
             "add_space_relation": self._handle_add_space_relation,
@@ -223,7 +236,12 @@ class AuthorityCommandHandler:
         self._last_sequence_by_actor: dict[ObjectId, int] = {}
         self._retired_sequence_by_actor: OrderedDict[ObjectId, int] = OrderedDict()
         self._active_tracked_actor_ids: set[ObjectId] = set()
-        self._lock = threading.Lock()
+        # Reentrant: a custom command handler runs while the lock is held, and
+        # reading ``audit_log`` (or calling ``close``) from it must not
+        # deadlock the authority. A nested ``submit`` is refused instead; see
+        # ``_in_command``.
+        self._lock = threading.RLock()
+        self._in_command = False
         self._closed = False
         self._validation_soft_gate = bool(validation_soft_gate)
         self._validation_stage_modes = build_stage_modes(
@@ -261,73 +279,98 @@ class AuthorityCommandHandler:
         with self._lock:
             if self._closed:
                 return
-            self.world.disable_authority_mode()
+            self.world.disable_authority_mode(self._authority_token)
             self._closed = True
 
     def submit(self, command: CommandEnvelope) -> CommandResult:
-        """Validate minimal structure and apply an allowlisted command."""
+        """Validate minimal structure and apply an allowlisted command.
+
+        A command handler that calls ``submit`` gets the nested command
+        rejected: running it in the middle of the enclosing command would
+        commit it, sequence and audit it before the command that caused it,
+        whatever that command's outcome. A handler already receives the world
+        and the authority token, so it can apply composite changes directly.
+        """
         with self._lock:
-            if self._closed:
-                return self._reject(command, "Command handler is closed")
-
-            duplicate = command.command_id in self._processed_command_ids
-            if duplicate:
-                return self._reject(command, "Duplicate command id")
-
-            if command.command_type not in self.allowed_command_types:
-                return self._reject(command, "Command type is not allowlisted")
-
-            if not self._actor_exists(command.actor_id):
+            if self._in_command:
                 return self._reject(
-                    command,
-                    "Actor id is unknown to this world registry",
+                    command, "Nested submit from inside a command handler"
                 )
+            self._in_command = True
+            try:
+                return self._submit_locked(command)
+            finally:
+                self._in_command = False
 
-            if not self._is_sequence_valid(command.actor_id, command.sequence):
-                return self._reject(
-                    command,
-                    "Command sequence is not strictly increasing",
-                )
+    def _submit_locked(self, command: CommandEnvelope) -> CommandResult:
+        """Run one command; the caller holds the lock."""
+        if self._closed:
+            return self._reject(command, "Command handler is closed")
 
-            if not self._has_sequence_capacity(command.actor_id):
-                return self._reject(
-                    command,
-                    "Sequence tracker capacity reached for new actor",
-                )
+        duplicate = command.command_id in self._processed_command_ids
+        if duplicate:
+            return self._reject(command, "Duplicate command id")
 
+        if command.command_type not in self.allowed_command_types:
+            return self._reject(command, "Command type is not allowlisted")
+
+        if not self._actor_exists(command.actor_id):
+            return self._reject(
+                command,
+                "Actor id is unknown to this world registry",
+            )
+
+        if not self._is_sequence_valid(command.actor_id, command.sequence):
+            return self._reject(
+                command,
+                "Command sequence is not strictly increasing",
+            )
+
+        if not self._has_sequence_capacity(command.actor_id):
+            return self._reject(
+                command,
+                "Sequence tracker capacity reached for new actor",
+            )
+
+        # Nothing below may raise on a hostile payload: an exception here
+        # would take the authority down instead of rejecting one command.
+        try:
+            check_payload_shape(command.payload)
             validation_payload = self._validation_payload_for_command(command)
             validation_result = self._run_soft_validation(command, validation_payload)
             validation_export = self._serialize_validation_result(validation_result)
-            if self._validation_block_on_error and not validation_result.valid:
-                return self._reject(
-                    command,
-                    "Validation policy rejected command",
-                    validation_summary=validation_export["summary"],
-                )
-
-            try:
-                applied = self._apply_command(command)
-            except (KeyError, TypeError, ValueError) as exc:
-                return self._reject(command, f"Invalid command payload: {exc}")
-
-            self._mark_processed(command.command_id)
-            self._set_last_sequence(command.actor_id, command.sequence)
-            self._append_audit(
-                AuditEntry(
-                    command_id=command.command_id,
-                    actor_id=command.actor_id,
-                    command_type=command.command_type,
-                    sequence=command.sequence,
-                    accepted=True,
-                    reason="accepted",
-                    validation_summary=validation_export["summary"],
-                )
+        except _MALFORMED_PAYLOAD_ERRORS as exc:
+            return self._reject(command, f"Invalid command payload: {exc}")
+        if self._validation_block_on_error and not validation_result.valid:
+            return self._reject(
+                command,
+                "Validation policy rejected command",
+                validation_summary=validation_export["summary"],
             )
-            return CommandResult(
+
+        try:
+            applied = self._apply_command(command)
+        except _MALFORMED_PAYLOAD_ERRORS as exc:
+            return self._reject(command, f"Invalid command payload: {exc}")
+
+        self._mark_processed(command.command_id)
+        self._set_last_sequence(command.actor_id, command.sequence)
+        self._append_audit(
+            AuditEntry(
+                command_id=command.command_id,
+                actor_id=command.actor_id,
+                command_type=command.command_type,
+                sequence=command.sequence,
                 accepted=True,
-                applied=applied,
-                validation=validation_export,
+                reason="accepted",
+                validation_summary=validation_export["summary"],
             )
+        )
+        return CommandResult(
+            accepted=True,
+            applied=applied,
+            validation=validation_export,
+        )
 
     def _reject(
         self,

@@ -5,16 +5,23 @@ from __future__ import annotations
 import bisect
 import copy
 import json
+import types
+
+# collections.abc.Mapping, not typing.Mapping: isinstance() against the typing
+# alias is several times slower, and these checks run once per payload node.
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import (
     Any,
     Callable,
+    ClassVar,
     Collection,
     Dict,
     Iterable,
     List,
-    Mapping,
+    Optional,
     SupportsIndex,
+    TypeVar,
 )
 
 
@@ -47,14 +54,54 @@ RelationMap = Dict[str, List[ObjectId]]
 JsonMap = Dict[str, Any]
 SUPPORTED_SCHEMA_VERSION = "1.0"
 MutationGuard = Callable[[], None]
+# Guard of a store an owner gates behind a token: raises if the token is refused.
+TokenMutationGuard = Callable[[Optional[str]], None]
+_ModelT = TypeVar("_ModelT")
+
+# Immutable JSON scalars: safe to share between a model and its copies/exports.
+_ATOMIC_JSON_TYPES = frozenset({str, int, float, bool, type(None)})
+
+
+def _no_mutation_guard() -> None:
+    """Default guard: every direct mutation is allowed."""
+
+
+def _guard_for_copy(guard: MutationGuard, memo: dict[int, Any]) -> MutationGuard:
+    """Return the guard a deep copy must carry.
+
+    A guard is usually a bound method of the owning ``World``. Deep-copying it
+    naively copies that whole world once per copied object. The owner is
+    followed only when it is itself part of the current copy (so a copied
+    world keeps guarding its own copied objects); otherwise the copy is
+    detached and freely mutable.
+    """
+    rebound = _rebind_guard_for_copy(guard, memo)
+    return _no_mutation_guard if rebound is None else rebound
+
+
+def _rebind_guard_for_copy(guard: Any, memo: dict[int, Any]) -> Any:
+    """Return *guard* bound to the copy of its owner, or None.
+
+    None means the owner is not part of the current deep copy: the copy must
+    be detached rather than carry (and copy) the original owner.
+    """
+    owner = getattr(guard, "__self__", None)
+    if isinstance(guard, types.MethodType) and id(owner) in memo:
+        return types.MethodType(guard.__func__, memo[id(owner)])
+    return None
 
 
 def _wrap_mutable_value(value: Any, mutation_guard: MutationGuard) -> Any:
-    if isinstance(value, GuardedJsonDict):
-        value.set_mutation_guard(mutation_guard)
-        return value
-    if isinstance(value, GuardedJsonList):
-        value.set_mutation_guard(mutation_guard)
+    """Return *value* wrapped so direct mutations go through *mutation_guard*.
+
+    A guarded container already bound to this guard is returned as is. One
+    bound to another guard belongs to another owner: it is copied, never
+    re-bound in place, so two owners cannot share (and re-guard) the same
+    nested state.
+    """
+    if isinstance(value, (GuardedJsonDict, GuardedJsonList)) and value.is_guarded_by(
+        mutation_guard
+    ):
         return value
     if isinstance(value, dict):
         return GuardedJsonDict(value, mutation_guard)
@@ -64,10 +111,9 @@ def _wrap_mutable_value(value: Any, mutation_guard: MutationGuard) -> Any:
 
 
 def _deep_plain_copy(value: Any) -> Any:
-    if isinstance(value, GuardedJsonDict):
-        return {key: _deep_plain_copy(item) for key, item in value.items()}
-    if isinstance(value, GuardedJsonList):
-        return [_deep_plain_copy(item) for item in value]
+    """Return an independent copy made of plain dicts and lists."""
+    if type(value) in _ATOMIC_JSON_TYPES:
+        return value
     if isinstance(value, dict):
         return {key: _deep_plain_copy(item) for key, item in value.items()}
     if isinstance(value, list):
@@ -75,11 +121,47 @@ def _deep_plain_copy(value: Any) -> Any:
     return copy.deepcopy(value)
 
 
+def _canonical_json_value(value: Any) -> Any:
+    """Return a plain, deterministically ordered copy of a JSON-like value."""
+    if type(value) in _ATOMIC_JSON_TYPES:
+        return value
+    if isinstance(value, Mapping):
+        return _canonical_json_map(value)
+    if isinstance(value, list):
+        return [
+            item if type(item) in _ATOMIC_JSON_TYPES else _canonical_json_value(item)
+            for item in value
+        ]
+    if isinstance(value, tuple):
+        return tuple(_canonical_json_value(item) for item in value)
+    return value
+
+
 def _canonical_json_map(
     mapping: Mapping[str, Any] | None,
 ) -> JsonMap:
-    """Return a deterministically ordered plain dict."""
-    return dict(sorted(dict(mapping or {}).items()))
+    """Return a deterministically ordered plain dict, canonical at every depth.
+
+    The result shares no mutable container with *mapping*: exports never alias
+    live model state and never leak guarded container types. Keys are sorted
+    at every level; keys that cannot be ordered against each other keep their
+    insertion order.
+    """
+    if not mapping:
+        return {}
+    source = mapping if isinstance(mapping, Mapping) else dict(mapping)
+    try:
+        keys = sorted(source)
+    except TypeError:
+        keys = list(source)
+    return {
+        key: (
+            item
+            if type(item := source[key]) in _ATOMIC_JSON_TYPES
+            else _canonical_json_value(item)
+        )
+        for key in keys
+    }
 
 
 def _canonical_json(value: Any) -> str:
@@ -110,6 +192,10 @@ class GuardedJsonDict(dict[str, Any]):
         for key, value in list(super().items()):
             super().__setitem__(key, _wrap_mutable_value(value, mutation_guard))
 
+    def is_guarded_by(self, mutation_guard: MutationGuard) -> bool:
+        """Return True when this container already answers to *mutation_guard*."""
+        return bool(self._mutation_guard == mutation_guard)
+
     def _assert_mutation_allowed(self) -> None:
         self._mutation_guard()
 
@@ -125,9 +211,14 @@ class GuardedJsonDict(dict[str, Any]):
         self._assert_mutation_allowed()
         super().clear()
 
-    def pop(self, key: str, default: Any = None) -> Any:
+    def pop(self, key: str, *default: Any) -> Any:
+        """Remove *key* with plain ``dict.pop`` semantics.
+
+        A missing key raises ``KeyError`` unless a default is given, exactly
+        like the plain dict an unregistered object carries.
+        """
         self._assert_mutation_allowed()
-        return super().pop(key, default)
+        return super().pop(key, *default)
 
     def popitem(self) -> tuple[str, Any]:
         self._assert_mutation_allowed()
@@ -146,6 +237,11 @@ class GuardedJsonDict(dict[str, Any]):
                 key,
                 _wrap_mutable_value(value, self._mutation_guard),
             )
+
+    def __ior__(self, other: Any) -> "GuardedJsonDict":  # type: ignore[override,misc]
+        """Guard ``d |= other``: ``dict.__ior__`` would write past the guard."""
+        self.update(other)
+        return self
 
     def __deepcopy__(self, memo: dict[int, Any]) -> dict[str, Any]:
         return {
@@ -171,6 +267,10 @@ class GuardedJsonList(list[Any]):
         self._mutation_guard = mutation_guard
         for index, value in enumerate(list(self)):
             super().__setitem__(index, _wrap_mutable_value(value, mutation_guard))
+
+    def is_guarded_by(self, mutation_guard: MutationGuard) -> bool:
+        """Return True when this container already answers to *mutation_guard*."""
+        return bool(self._mutation_guard == mutation_guard)
 
     def _assert_mutation_allowed(self) -> None:
         self._mutation_guard()
@@ -236,8 +336,73 @@ class GuardedJsonList(list[Any]):
         )
         return self
 
+    def __imul__(self, count: SupportsIndex) -> "GuardedJsonList":  # type: ignore[misc]
+        """Guard ``lst *= n``: ``list.__imul__`` would write past the guard."""
+        self._assert_mutation_allowed()
+        super().__imul__(count)
+        return self
+
     def __deepcopy__(self, memo: dict[int, Any]) -> list[Any]:
         return [copy.deepcopy(value, memo) for value in self]
+
+
+class TokenGuardedStore:
+    """Mutable store an owner can put behind its authority token.
+
+    The owner (a ``World``) attaches a guard that raises unless it receives
+    the authority token while authority mode is on. Mutating methods take an
+    ``authority_token`` argument and check it first.
+
+    The containers named in ``_GUARDED_CONTAINERS`` are public attributes, so
+    they are wrapped as well: a direct edit reaches the guard without a token
+    and is refused in authority mode. The store's own mutating methods
+    therefore write to them through the plain ``dict`` / ``list`` methods,
+    once their token check has passed.
+    """
+
+    _GUARDED_CONTAINERS: ClassVar[tuple[str, ...]] = ()
+    _mutation_guard: Optional[TokenMutationGuard] = None
+
+    def set_mutation_guard(self, guard: Optional[TokenMutationGuard]) -> None:
+        """Attach the owner's guard, or detach it with None.
+
+        The guard is expected to raise when a mutation is not allowed.
+        """
+        self._mutation_guard = guard
+        for name in self._GUARDED_CONTAINERS:
+            value = getattr(self, name)
+            if guard is None:
+                value = dict(value) if isinstance(value, dict) else list(value)
+            else:
+                value = _wrap_mutable_value(
+                    value, self._assert_container_mutation_allowed
+                )
+            setattr(self, name, value)
+
+    def _assert_mutation_allowed(self, authority_token: Optional[str]) -> None:
+        if self._mutation_guard is not None:
+            self._mutation_guard(authority_token)
+
+    def _assert_container_mutation_allowed(self) -> None:
+        """Guard of the public containers: a direct edit carries no token."""
+        self._assert_mutation_allowed(None)
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> Any:
+        """Deep-copy the store without following the owner's guard.
+
+        Same rule as ``ModelObject.__deepcopy__``: the guard is a bound method
+        of the owning world, so copying it would copy that whole world. The
+        copy stays guarded only when its owner is part of the same copy.
+        """
+        clone = type(self).__new__(type(self))
+        memo[id(self)] = clone
+        for name, value in vars(self).items():
+            if name != "_mutation_guard":
+                object.__setattr__(clone, name, copy.deepcopy(value, memo))
+        guard = _rebind_guard_for_copy(self._mutation_guard, memo)
+        if guard is not None:
+            clone.set_mutation_guard(guard)
+        return clone
 
 
 def _default_schema_version() -> str:
@@ -255,9 +420,21 @@ def _validate_schema_version(value: Any) -> str:
     return version
 
 
+def _require_mapping_payload(data: Any) -> Mapping[str, Any]:
+    """Reject a deserialization payload that is not a mapping.
+
+    Payloads come from files, commands or model output: a list or a scalar
+    where an object is expected must fail with a well-defined ``TypeError``,
+    not with an ``AttributeError`` deep inside ``from_dict``.
+    """
+    if type(data) is dict or isinstance(data, Mapping):
+        return data
+    raise TypeError(f"Expected a mapping payload, got {type(data).__name__}")
+
+
 def _require_non_null_value(data: Mapping[str, Any], key: str) -> Any:
     """Read a required field and reject explicit null values."""
-    value = data.get(key)
+    value = _require_mapping_payload(data).get(key)
     if value is None:
         raise ValueError(f"Field '{key}' cannot be null")
     return value
@@ -302,17 +479,33 @@ def _require_in(
         raise ValueError(error_message)
 
 
+def _relation_targets(name: Any, targets: Any) -> List[ObjectId]:
+    """Normalize one relation's targets, rejecting non-list payloads.
+
+    A bare string would otherwise be split into one target per character.
+    """
+    if isinstance(targets, (str, bytes)) or not isinstance(
+        targets, (list, tuple, set, frozenset)
+    ):
+        raise ValueError(f"Relation '{name}' targets must be a list of object ids")
+    return [str(item) for item in targets]
+
+
 def _validated_model_object_kwargs(
     data: Mapping[str, Any],
 ) -> JsonMap:
-    """Validate and normalize common ModelObject payload fields."""
+    """Validate and normalize common ModelObject payload fields.
+
+    Every returned container is an independent plain copy: the built object
+    never aliases the payload it was built from.
+    """
     return {
         "id": _require_non_null_string(data, "id"),
         "object_type": _require_non_null_string(data, "object_type"),
         "schema_version": _validate_schema_version(data.get("schema_version")),
         "attributes": _dict_from_data(data, "attributes"),
         "relations": {
-            str(key): [str(item) for item in value]
+            str(key): _relation_targets(key, value)
             for key, value in _dict_from_data(data, "relations").items()
         },
         "state": _dict_from_data(data, "state"),
@@ -326,19 +519,9 @@ def _base_kwargs_from_typed_payload(
     default_object_type: str,
 ) -> JsonMap:
     """Build normalized base kwargs for a concrete ModelObject subtype."""
-    payload = dict(data)
+    payload = dict(_require_mapping_payload(data))
     payload["object_type"] = payload.get("object_type") or default_object_type
-    validated = _validated_model_object_kwargs(payload)
-    return {
-        "id": validated["id"],
-        "object_type": validated["object_type"],
-        "schema_version": validated["schema_version"],
-        "attributes": _deep_plain_copy(validated["attributes"]),
-        "relations": _deep_plain_copy(validated["relations"]),
-        "state": _deep_plain_copy(validated["state"]),
-        "context": _deep_plain_copy(validated["context"]),
-        "provenance": _deep_plain_copy(validated["provenance"]),
-    }
+    return _validated_model_object_kwargs(payload)
 
 
 def _dict_from_data(data: Mapping[str, Any], key: str, default: Any = None) -> JsonMap:
@@ -348,7 +531,8 @@ def _dict_from_data(data: Mapping[str, Any], key: str, default: Any = None) -> J
     fields during deserialization:
     - If the field is None or missing, returns an empty dict or the default
     - If the field is not a Mapping, returns an empty dict or the default
-    - Otherwise returns a plain dict copy of the value
+    - Otherwise returns an independent plain copy of the value, so the object
+      being built never aliases the payload (or the object that produced it)
 
     Usage example:
         metadata = _dict_from_data(data, "metadata")
@@ -361,12 +545,15 @@ def _dict_from_data(data: Mapping[str, Any], key: str, default: Any = None) -> J
 
     Returns:
         A JsonMap (dict[str, Any]) with the extracted value or safe default
+
+    Raises:
+        TypeError: If *data* itself is not a mapping.
     """
-    value = data.get(key)
+    value = _require_mapping_payload(data).get(key)
     if value is None or not isinstance(value, Mapping):
         return dict(default) if isinstance(default, Mapping) else {}
 
-    return dict(value)
+    return {item_key: _deep_plain_copy(item) for item_key, item in value.items()}
 
 
 def _str_from_data(data: Mapping[str, Any], key: str, default: str = "") -> str:
@@ -391,12 +578,136 @@ def _str_from_data(data: Mapping[str, Any], key: str, default: str = "") -> str:
 
     Returns:
         A string with the extracted value or the provided default
+
+    Raises:
+        TypeError: If *data* itself is not a mapping.
     """
-    value = data.get(key)
+    value = _require_mapping_payload(data).get(key)
     if value is None or value == "":
         return default
 
     return str(value)
+
+
+def _nested_mapping_from_data(data: Mapping[str, Any], key: str) -> Mapping[str, Any]:
+    """Read a mapping of nested payloads (id -> payload), without copying.
+
+    A missing, null or empty value yields an empty mapping. Anything else that
+    is not a mapping raises: a list where the canonical form expects a mapping
+    must not be silently read as "no entries".
+
+    Raises:
+        TypeError: If *data* is not a mapping or the field has a wrong type.
+    """
+    value = _require_mapping_payload(data).get(key)
+    if not value:
+        return {}
+    if not isinstance(value, Mapping):
+        raise TypeError(f"Field '{key}' must be a mapping, got {type(value).__name__}")
+    return value
+
+
+def _nested_list_from_data(data: Mapping[str, Any], key: str) -> List[Any]:
+    """Read a list of nested payloads or ids, as a new list.
+
+    A missing, null or empty value yields an empty list. A string would be
+    iterated character by character and a mapping key by key, so both raise.
+
+    Raises:
+        TypeError: If *data* is not a mapping or the field has a wrong type.
+    """
+    value = _require_mapping_payload(data).get(key)
+    if not value:
+        return []
+    if not isinstance(value, (list, tuple)):
+        raise TypeError(f"Field '{key}' must be a list, got {type(value).__name__}")
+    return list(value)
+
+
+def _first_node_on_cycle(
+    successors: Mapping[ObjectId, Iterable[ObjectId]],
+    start_nodes: Iterable[ObjectId],
+) -> ObjectId | None:
+    """Return a node that closes a cycle reachable from *start_nodes*, if any.
+
+    Iterative depth-first search, so a long chain (a hierarchy thousands of
+    levels deep in an imported payload) cannot exhaust the interpreter stack.
+    Successor ids missing from *successors* are treated as leaves.
+    """
+    on_path, done = 1, 2
+    state: dict[ObjectId, int] = {}
+    for start in start_nodes:
+        if start in state:
+            continue
+        state[start] = on_path
+        stack = [(start, iter(successors.get(start, ())))]
+        while stack:
+            node_id, pending = stack[-1]
+            successor = next(pending, None)
+            if successor is None:
+                state[node_id] = done
+                stack.pop()
+            elif state.get(successor) == on_path:
+                return successor
+            elif successor not in state:
+                state[successor] = on_path
+                stack.append((successor, iter(successors.get(successor, ()))))
+    return None
+
+
+def _context_payload(
+    context: Mapping[str, Any],
+    owner_name: str,
+) -> tuple[JsonMap, ObjectId]:
+    """Return a ``from_context`` payload copy together with its required id."""
+    payload = dict(_require_mapping_payload(context))
+    object_id = str(payload.get("id") or "")
+    if not object_id:
+        raise ValueError(f"{owner_name}.from_context requires non-empty 'id'")
+    return payload, object_id
+
+
+def _metadata_with_promoted_keys(
+    payload: Mapping[str, Any],
+    promoted_keys: Iterable[str],
+) -> JsonMap:
+    """Return payload metadata, promoting top-level keys it does not define."""
+    metadata = dict(payload.get("metadata") or {})
+    for key in promoted_keys:
+        if key in payload and key not in metadata:
+            metadata[key] = payload[key]
+    return metadata
+
+
+def _generate_from_context(cls: type[_ModelT], generation_context: Any) -> _ModelT:
+    """Generate one object of type *cls* through the generation pipeline.
+
+    Single implementation behind every ``from_context`` entry point: generate
+    with structural validation, refuse an invalid result, check the type.
+
+    The generation and validation layers import the model layer, so they are
+    imported here, inside the function body; a module-level import would be
+    circular.
+    """
+    from ometeotl_core.generation import ContextualGenerationPipeline
+    from ometeotl_core.validation import (
+        StructuralValidator,
+        ValidationException,
+        ValidationPipeline,
+    )
+
+    pipeline = ContextualGenerationPipeline(
+        validation_pipeline=ValidationPipeline(validators=[StructuralValidator()])
+    )
+    result = pipeline.generate(generation_context)
+    if result.validation is not None and not result.validation.valid:
+        raise ValidationException(result.validation)
+    if not isinstance(result.generated, cls):
+        raise TypeError(
+            f"{cls.__name__}.from_context expected generated {cls.__name__}, "
+            f"got {type(result.generated).__name__}"
+        )
+    return result.generated
 
 
 @dataclass
@@ -419,10 +730,35 @@ class ModelObject:
     state: JsonMap = field(default_factory=dict)
     context: JsonMap = field(default_factory=dict)
     provenance: JsonMap = field(default_factory=dict)
-    _mutation_guard: MutationGuard = field(default=lambda: None, init=False, repr=False)
+    _mutation_guard: MutationGuard = field(
+        default=_no_mutation_guard, init=False, repr=False
+    )
 
     def __post_init__(self) -> None:
         """Terminal hook for the cooperative __post_init__ chain."""
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> "ModelObject":
+        """Deep-copy every field except the mutation guard.
+
+        The guard is normally a bound method of the owning world. Following
+        it would copy that entire world for each copied object: quadratic
+        cost for a sensor pass, and a hidden copy of ontological reality
+        carried by every perceived element. A copy is therefore detached
+        (freely mutable) unless its owner is part of the same copy, in which
+        case it is re-bound to the copied owner. See ``_guard_for_copy``.
+        """
+        clone: ModelObject = type(self).__new__(type(self))
+        memo[id(self)] = clone
+        guard: MutationGuard = _no_mutation_guard
+        for name, value in vars(self).items():
+            if name == "_mutation_guard":
+                guard = _guard_for_copy(value, memo)
+            else:
+                object.__setattr__(clone, name, copy.deepcopy(value, memo))
+        object.__setattr__(clone, "_mutation_guard", guard)
+        if guard is not _no_mutation_guard:
+            clone.set_mutation_guard(guard)
+        return clone
 
     def set_mutation_guard(self, mutation_guard: MutationGuard) -> None:
         """Attach a guard used to reject unsanctioned direct mutations."""
@@ -432,6 +768,15 @@ class ModelObject:
         self.state = _wrap_mutable_value(self.state, mutation_guard)
         self.context = _wrap_mutable_value(self.context, mutation_guard)
         self.provenance = _wrap_mutable_value(self.provenance, mutation_guard)
+
+    def release_mutation_guard(self) -> None:
+        """Detach this object from the owner that was guarding it.
+
+        Called when the object leaves that owner (for instance when it is
+        unregistered from a world): it becomes freely mutable again and keeps
+        no reference to its former owner.
+        """
+        self.set_mutation_guard(_no_mutation_guard)
 
     def add_relation(self, name: str, target_id: ObjectId) -> None:
         """Add a relation to another object."""
@@ -536,55 +881,7 @@ class ModelObject:
         """
         from ometeotl_core.io.llm_export import LLMViewBuilder, LLMViewContext
 
-        builder = LLMViewBuilder()
-        context = LLMViewContext()
-
-        object_type = str(self.object_type).lower()
-        if object_type == "world":
-            return builder.world_view(self, context=context)
-        if object_type == "actor":
-            return builder.actor_view(self, context=context)
-        if object_type == "space":
-            return builder.space_view(self, context=context)
-        if object_type == "strategy":
-            return builder.strategy_view(self, context=context)
-        if object_type == "goal":
-            return builder.goal_view(self, context=context)
-        if object_type == "perception":
-            return builder.perception_view(self, context=context)
-
-        view: JsonMap = {
-            "id": self.id,
-            "type": object_type,
-        }
-        if self.attributes:
-            view["attributes"] = _canonical_json_map(self.attributes)
-        if self.state:
-            view["state"] = _canonical_json_map(self.state)
-        if self.relations:
-            view["relations"] = {
-                key: sorted(str(value) for value in values)
-                for key, values in sorted(self.relations.items())
-            }
-        view["reality"] = {
-            "attributes": view.get("attributes", {}),
-            "state": view.get("state", {}),
-            "relations": view.get("relations", {}),
-        }
-        view["perception"] = None
-        view["epistemic"] = {
-            "status": "certain",
-            "meaning": "Ontological model object",
-            "distinctions": [
-                "reality",
-                "perception",
-                "belief",
-                "hypothesis",
-                "projection",
-            ],
-            "has_perception": False,
-        }
-        return view
+        return LLMViewBuilder().view_for(self, context=LLMViewContext())
 
     def _base_kwargs(self) -> "JsonMap":
         """Return the base keyword arguments shared by all ModelObject subclasses.

@@ -14,20 +14,26 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Iterable, List, Mapping, Optional
 
+from .actions import Action
 from .base import (
-    _base_kwargs_from_typed_payload,
-    _dict_from_data,
-    _str_from_data,
     JsonMap,
     ModelObject,
     ObjectId,
+    _base_kwargs_from_typed_payload,
     _canonical_json,
     _canonical_json_map,
+    _context_payload,
+    _dict_from_data,
+    _first_node_on_cycle,
+    _generate_from_context,
+    _metadata_with_promoted_keys,
+    _nested_list_from_data,
+    _require_mapping_payload,
     _require_non_empty,
     _require_non_null_string,
+    _str_from_data,
     _validated_unit_interval,
 )
-from .actions import Action
 from .perception import Perception
 from .projection import (
     DefaultProjectionTool,
@@ -107,7 +113,7 @@ class StrategyOutcomeBranch:
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "StrategyOutcomeBranch":
         """Deserialize a branch from mapping data."""
-        probability_raw = data.get("probability")
+        probability_raw = _require_mapping_payload(data).get("probability")
         return cls(
             branch_id=_require_non_null_string(data, "branch_id"),
             label=_str_from_data(data, "label", "success"),
@@ -182,7 +188,7 @@ class StrategyNode:
             ),
             outcome_branches=[
                 StrategyOutcomeBranch.from_dict(raw_branch)
-                for raw_branch in (data.get("outcome_branches") or [])
+                for raw_branch in _nested_list_from_data(data, "outcome_branches")
             ],
             metadata=_dict_from_data(data, "metadata"),
         )
@@ -251,7 +257,7 @@ class Strategy(ModelObject):
                             f"Branch '{branch.branch_id}' projected_state must be generated"
                             f" by the parent node action '{node.action_id}'"
                         )
-                if branch.child_node_id is None:
+                if not branch.child_node_id:
                     continue
 
                 child_node = node_index[branch.child_node_id]
@@ -267,6 +273,22 @@ class Strategy(ModelObject):
                     raise ValueError(
                         "Strategy child node must consume the branch projected perception"
                     )
+
+        # Outcomes unfold forward: a branch may never lead back to a node on
+        # its own path. Two branches sharing one child remain legal.
+        child_ids = {
+            node.node_id: [
+                branch.child_node_id
+                for branch in node.outcome_branches
+                if branch.child_node_id
+            ]
+            for node in self.nodes
+        }
+        cycle_node = _first_node_on_cycle(child_ids, child_ids)
+        if cycle_node is not None:
+            raise ValueError(
+                f"Strategy outcome branches form a cycle through node '{cycle_node}'"
+            )
 
     def to_dict(self) -> JsonMap:
         """Canonical serialization of the strategy."""
@@ -295,7 +317,7 @@ class Strategy(ModelObject):
             root_node_id=_require_non_null_string(data, "root_node_id"),
             nodes=[
                 StrategyNode.from_dict(raw_node)
-                for raw_node in (data.get("nodes") or [])
+                for raw_node in _nested_list_from_data(data, "nodes")
             ],
             projection_policy=_str_from_data(
                 data, "projection_policy", "perception_first"
@@ -305,52 +327,26 @@ class Strategy(ModelObject):
     @classmethod
     def from_context(cls, context: Mapping[str, Any]) -> "Strategy":
         """Build a strategy from contextual payload via generation pipeline."""
-        from ometeotl_core.generation import (
-            ContextualGenerationPipeline,
-            GenerationContext,
-        )
+        from ometeotl_core.generation import GenerationContext
         from ometeotl_core.generation.context import _base_context_kwargs
-        from ometeotl_core.validation import (
-            StructuralValidator,
-            ValidationException,
-            ValidationPipeline,
-        )
 
-        payload = dict(context)
-        strategy_id = str(payload.get("id") or "")
-        if not strategy_id:
-            raise ValueError("Strategy.from_context requires non-empty 'id'")
-
-        metadata = dict(payload.get("metadata") or {})
-        for key in (
-            "actor_id",
-            "goal_id",
-            "root_node_id",
-            "action_id",
-            "projection_policy",
-        ):
-            if key in payload and key not in metadata:
-                metadata[key] = payload[key]
-
+        payload, strategy_id = _context_payload(context, cls.__name__)
         generation_context = GenerationContext(
             kind="strategy",
             id=strategy_id,
             **_base_context_kwargs(payload),
-            metadata=metadata,
+            metadata=_metadata_with_promoted_keys(
+                payload,
+                (
+                    "actor_id",
+                    "goal_id",
+                    "root_node_id",
+                    "action_id",
+                    "projection_policy",
+                ),
+            ),
         )
-
-        pipeline = ContextualGenerationPipeline(
-            validation_pipeline=ValidationPipeline(validators=[StructuralValidator()])
-        )
-        result = pipeline.generate(generation_context)
-        if result.validation is not None and not result.validation.valid:
-            raise ValidationException(result.validation)
-        if not isinstance(result.generated, cls):
-            raise TypeError(
-                "Strategy.from_context expected generated Strategy, got "
-                f"{type(result.generated).__name__}"
-            )
-        return result.generated
+        return _generate_from_context(cls, generation_context)
 
 
 def _default_strategy_node_id(index: int, action: Action) -> ObjectId:

@@ -27,14 +27,16 @@ relations, and modeling conventions to be introduced progressively.
 """
 
 from __future__ import annotations
+
 from collections import deque
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, List, Mapping
 
 from .base import (
-    ModelObject,
     ObjectId,
     _base_kwargs_from_typed_payload,
+    _context_payload,
+    _generate_from_context,
     _require_non_empty,
     relation_methods,
 )
@@ -228,40 +230,17 @@ class Actor(GenericObject):
     @classmethod
     def from_context(cls, context: Mapping[str, Any]) -> "Actor":
         """Build an actor from contextual payload via generation pipeline."""
-        from ometeotl_core.generation import (
-            ContextualGenerationPipeline,
-            GenerationContext,
-        )
+        from ometeotl_core.generation import GenerationContext
         from ometeotl_core.generation.context import _base_context_kwargs
-        from ometeotl_core.validation import (
-            StructuralValidator,
-            ValidationException,
-            ValidationPipeline,
-        )
 
-        payload = dict(context)
-        actor_id = str(payload.get("id") or "")
-        if not actor_id:
-            raise ValueError("Actor.from_context requires non-empty 'id'")
-
+        payload, actor_id = _context_payload(context, cls.__name__)
         generation_context = GenerationContext(
             kind="actor",
             id=actor_id,
             **_base_context_kwargs(payload),
             metadata=dict(payload.get("metadata") or {}),
         )
-
-        pipeline = ContextualGenerationPipeline(
-            validation_pipeline=ValidationPipeline(validators=[StructuralValidator()])
-        )
-        result = pipeline.generate(generation_context)
-        if result.validation is not None and not result.validation.valid:
-            raise ValidationException(result.validation)
-        if not isinstance(result.generated, cls):
-            raise TypeError(
-                f"Actor.from_context expected generated Actor, got {type(result.generated).__name__}"
-            )
-        return result.generated
+        return _generate_from_context(cls, generation_context)
 
 
 # ---------------------------------------------------------------------------

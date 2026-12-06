@@ -9,7 +9,9 @@ Local role:
 Validated reconstruction of a `World` from JSON text, YAML text, or an already-parsed mapping.
 
 Big-picture role:
-The import pipeline composes the existing `SyntacticValidator`, `StructuralValidator`, and `ValidationPipeline` from `ometeotl_core.validation` with `World.from_dict` from `ometeotl_core.model`. It keeps parse, validate, and reconstruct as separate internal steps so each failure mode is individually diagnosable. Business logic and serialization rules remain in `model`; validation rules remain in `validation`; IO only orchestrates.
+The import pipeline composes the safe parser and validators of `ometeotl_core.validation` (`parse_serialized_payload`, `check_payload_shape`, `SyntacticValidator`, `StructuralValidator`, `ValidationPipeline`) with `World.from_dict` from `ometeotl_core.model`. It keeps parse, validate, and reconstruct as separate steps so each failure mode is individually diagnosable. Business logic and serialization rules remain in `model`; validation rules and parsing remain in `validation`; IO only orchestrates and never parses text itself.
+
+An imported file is third-party data and is treated as hostile: a 421-byte YAML file was once enough to occupy an import for 40 seconds.
 
 ## `WorldImportResult`
 
@@ -26,11 +28,11 @@ Frozen dataclass returned by every import helper.
 
 ### `world_from_mapping(payload, *, validation_pipeline, mode, stage_modes, raise_on_error)`
 
-Accepts an already-parsed mapping. Skips syntactic parsing; runs structural validation on the native payload. Default `mode` is `strict`.
+Accepts an already-parsed mapping. The mapping must be a plain tree (`check_payload_shape`), otherwise `ValueError` is raised. Skips syntactic parsing; runs structural validation on the native payload. Default `mode` is `strict`.
 
 ### `world_from_json(payload, *, ...)`
 
-Accepts a JSON `str` or `bytes`. Runs syntactic validation on the raw text, structural validation on the parsed mapping, then reconstructs.
+Accepts a JSON `str` or UTF-8 `bytes`. Parses the text once with `parse_serialized_payload`, runs structural validation on the parsed mapping, then reconstructs.
 
 ### `world_from_yaml(payload, *, ...)`
 
@@ -44,21 +46,35 @@ Reads UTF-8 JSON from a file path, then delegates to `world_from_json`.
 
 Reads UTF-8 YAML from a file path, then delegates to `world_from_yaml`.
 
+## Safe parsing
+
+All text goes through `parse_serialized_payload(text, format_hint)` in `ometeotl_core/validation/syntactic.py`, the only parser of third-party text in the library. It raises `ValueError` and nothing else, and refuses:
+
+- nesting deeper than `MAX_PAYLOAD_DEPTH` (100);
+- self-referencing structures (a YAML anchor that contains itself);
+- YAML alias expansion beyond `MAX_ALIAS_EXPANSION_NODES` (1,000,000 added nodes), which stops "billion laughs" payloads;
+- non-finite numbers, as values or mapping keys: JSON `NaN`, `Infinity`, an overflowing `1e400`, YAML `.nan`, `.inf` (the exports refuse them too).
+
+These content refusals raise `UnsafePayloadError` (`NonFiniteNumberError` for numbers), both `ValueError` subclasses. In `auto` mode they end the parse at once: a JSON document whose content is refused is not retried as YAML, which would re-read `NaN` or `1e400` as strings. Only a JSON syntax error falls back to YAML.
+
+YAML is read with a safe loader that keeps date-like scalars (`2024-01-01`) as strings, so a YAML import yields the same data as the equivalent JSON and can be exported back to JSON.
+
 ## Validation pipeline details
 
 The default pipeline runs two staged validators in order:
 
-1. **syntactic** — receives the raw serialized text (or the native mapping for `world_from_mapping`). Checks JSON/YAML parseability and format.
+1. **syntactic** — for text input, its verdict is already known once the text has been parsed by the same safe parser, so the stock `SyntacticValidator` is not run a second time (it is still listed in `executed_validators`). A custom subclass is run on the raw text. For `world_from_mapping` the stage is skipped.
 2. **structural** — receives the parsed mapping. Checks required fields, field types, and schema version.
 
 You can supply a custom `ValidationPipeline` to override this default. Additional domain validators (temporal, spatial, epistemic, etc.) can be added to that pipeline. Stage-level mode overrides are forwarded from the `stage_modes` parameter.
 
 ## Failure contract
 
-- Parse errors raise `ValueError` before any validation runs.
+- Parse errors and unsafe structures raise `ValueError` before any validation runs.
 - Validation failures with `raise_on_error=True` (the default) raise `ValidationException` carrying the full `ValidationResult`.
+- Validation stages only check the top level. A nested entry of the wrong type is found while the world is rebuilt; it is reported as a `ValidationException` with an `IO-RECONSTRUCTION-FAILED` issue (stage `reconstruction`, original error type in `context["error_type"]`). This happens even with `raise_on_error=False`, since there is then no world to return.
+- No raw internal error (`KeyError`, `AttributeError`, `RecursionError`…) escapes an import.
 - Automatic repair is not performed; diagnostics must be acted on by the caller.
-- Deferred phases: LLM-view export, schema-backed validation, and automated repair are excluded from V1.
 
 Example:
 

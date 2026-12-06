@@ -7,7 +7,7 @@ pipeline without pushing business logic into the model layer.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Any, Mapping
 
 
@@ -94,39 +94,45 @@ class GenerationContext:
         """Return deterministic relation lists with duplicates removed."""
         normalized: dict[str, list[str]] = {}
         for key, values in self.relations.items():
-            normalized[key] = sorted({str(value) for value in values if value})
+            normalized[key] = sorted(set(relation_targets(values)))
         return normalized
 
     def copy_with(self, **changes: Any) -> "GenerationContext":
-        """Return a modified copy of this generation context."""
+        """Return a modified copy of this generation context.
+
+        Every dataclass field is carried over, so a field added later cannot
+        be silently dropped by copies. Mapping and list fields are copied one
+        level deep: the copy never shares a container with this context.
+        An unknown keyword raises ``TypeError``.
+        """
         data: dict[str, Any] = {
-            "kind": self.kind,
-            "id": self.id,
-            "label": self.label,
-            "attributes": dict(self.attributes),
-            "relations": dict(self.relations),
-            "state": dict(self.state),
-            "context": dict(self.context),
-            "provenance": dict(self.provenance),
-            "spaces": list(self.spaces),
-            "actors": list(self.actors),
-            "resources": list(self.resources),
-            "goals": list(self.goals),
-            "strategies": list(self.strategies),
-            "actions": list(self.actions),
-            "placements": list(self.placements),
-            "metadata": dict(self.metadata),
-            "rules": dict(self.rules),
-            "constraints": dict(self.constraints),
-            "operation": self.operation,
-            "target_id": self.target_id,
-            "registration_policy": self.registration_policy,
-            "validate": self.validate,
-            "validation_mode": self.validation_mode,
-            "stage_modes": dict(self.stage_modes),
+            item.name: _shallow_copy(getattr(self, item.name)) for item in fields(self)
         }
         data.update(changes)
         return GenerationContext(**data)
+
+
+def _shallow_copy(value: Any) -> Any:
+    """Copy a dict or list field one level deep; return other values as is."""
+    if isinstance(value, dict):
+        return dict(value)
+    if isinstance(value, list):
+        return list(value)
+    return value
+
+
+def relation_targets(values: Any) -> list[str]:
+    """Return one relation's targets as a list of ids.
+
+    Contexts are written by hand or by a model, and a single target is often
+    given as a bare string. It is one target, not a sequence of characters.
+    Empty entries are dropped.
+    """
+    if not values:
+        return []
+    if isinstance(values, str):
+        return [values]
+    return [str(item) for item in values if item]
 
 
 def _base_context_kwargs(payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -135,7 +141,7 @@ def _base_context_kwargs(payload: Mapping[str, Any]) -> dict[str, Any]:
         "label": str(payload.get("label") or ""),
         "attributes": dict(payload.get("attributes") or {}),
         "relations": {
-            str(name): [str(item) for item in values or []]
+            str(name): relation_targets(values)
             for name, values in dict(payload.get("relations") or {}).items()
         },
         "state": dict(payload.get("state") or {}),

@@ -8,17 +8,14 @@ admissible strategies and utility function for a single game instance.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Mapping
 
 from ometeotl_core.model.actors import Actor
 from ometeotl_core.model.base import (
     JsonMap,
     _canonical_json_map,
-    _dict_from_data,
-    _str_from_data,
 )
 from ometeotl_core.model.strategies import Strategy
-from ometeotl_core.model.utility import UtilityFrame, UtilityFunction
+from ometeotl_core.model.utility import UtilityFunction
 
 
 @dataclass

@@ -10,12 +10,10 @@ from ometeotl_core.generation.context import GenerationContext, GenerationPlacem
 from ometeotl_core.generation.pipeline import ContextualGenerationPipeline
 from ometeotl_core.generation.rule_engine import (
     default_rule_registry,
-    temporal_constraint_rules,
 )
-from ometeotl_core.model.world import World
-from ometeotl_core.model.actors import Actor
-from ometeotl_core.model.perception import Perception
 from ometeotl_core.model.goals import Goal
+from ometeotl_core.model.perception import Perception
+from ometeotl_core.model.world import World
 
 # ---------------------------------------------------------------------------
 # Scenario 1 — Simple world: 1 actor, 2 spaces

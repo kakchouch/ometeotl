@@ -10,7 +10,15 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, Mapping, Optional
 
-from .base import JsonMap, ModelObject, ObjectId, _dict_from_data, _str_from_data
+from .base import (
+    JsonMap,
+    ModelObject,
+    ObjectId,
+    TokenGuardedStore,
+    _nested_mapping_from_data,
+    _require_mapping_payload,
+    _str_from_data,
+)
 
 ObjectFactory = Callable[[Mapping[str, Any]], ModelObject]
 
@@ -59,13 +67,13 @@ def reconstruct_model_object(
     else:
         factories = _get_default_factories()
 
-    object_payload = dict(raw_object)
+    object_payload = dict(_require_mapping_payload(raw_object))
     object_type = _str_from_data(object_payload, "object_type", "").lower()
     factory = factories.get(object_type, ModelObject.from_dict)
     return factory(object_payload)
 
 
-class WorldModelRegistry:
+class WorldModelRegistry(TokenGuardedStore):
     """World-scoped in-memory registry.
 
     This registry is intended to support authoritative world operations without
@@ -74,22 +82,6 @@ class WorldModelRegistry:
 
     def __init__(self) -> None:
         self._instances: Dict[ObjectId, ModelObject] = {}
-        self._mutation_guard: Optional[Callable[[Optional[str]], None]] = None
-
-    def set_mutation_guard(
-        self,
-        guard: Optional[Callable[[Optional[str]], None]],
-    ) -> None:
-        """Attach an optional mutation guard callback.
-
-        The callback is expected to raise when mutation is not allowed.
-        """
-        self._mutation_guard = guard
-
-    def _assert_mutation_allowed(self, authority_token: Optional[str]) -> None:
-        if self._mutation_guard is None:
-            return
-        self._mutation_guard(authority_token)
 
     def register(
         self,
@@ -142,7 +134,9 @@ class WorldModelRegistry:
     def from_dict(cls, data: Mapping[str, Any]) -> "WorldModelRegistry":
         """Reconstruct a registry from canonical serialized objects."""
         registry = cls()
-        for object_id, raw_object in sorted(_dict_from_data(data, "objects").items()):
+        for object_id, raw_object in sorted(
+            _nested_mapping_from_data(data, "objects").items()
+        ):
             obj = reconstruct_model_object(raw_object)
             if obj.id != str(object_id):
                 raise ValueError(

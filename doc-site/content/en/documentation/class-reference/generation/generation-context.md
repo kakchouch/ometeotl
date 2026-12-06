@@ -20,7 +20,7 @@ Parameters and fields (`GenerationContext`):
 - `attributes: dict` — arbitrary key/value pairs forwarded to the model object
 - `relations: dict[str, list[str]]` — named relation groups; duplicates deduplicated by `normalize_relations`
 - `state: dict`, `context: dict`, `provenance: dict` — forwarded verbatim to the model object
-- `spaces`, `actors`, `resources`, `goals`, `strategies`, `actions: list[GenerationContext]` — nested child contexts for world generation
+- `spaces`, `actors`, `resources`, `goals`, `strategies`, `actions: list[GenerationContext]` — nested child contexts for world generation. `build_world` adds the spaces, then registers actors, resources, goals, strategies and actions in that order, then applies the placements; an invalid child (e.g. a goal without `actor_id`) raises `ValueError`
 - `placements: list[GenerationPlacement]` — explicit object-to-space placement instructions
 - `metadata: dict` — read by constraint propagation rules; also forwarded into `merged_context()`
 - `rules: dict` — rule override hints (reserved)
@@ -35,7 +35,7 @@ Methods:
 - `merged_attributes()` — attributes with `label` promoted when non-empty
 - `merged_context()` — ambient context enriched with `metadata`, `rules`, `constraints` under a `"generation"` key
 - `normalized_relations()` — relations with each list deduplicated and sorted
-- `copy_with(**overrides)` — shallow copy with field overrides; used by the rule engine on every rule application
+- `copy_with(**overrides)` — copy with field overrides; used by the rule engine on every rule application. Every dataclass field is carried over (a new field cannot be lost), mapping and list fields are copied one level deep, and an unknown keyword raises `TypeError`
 - `child_collections()` — all nested child context lists in one stable mapping
 
 Parameters and fields (`GenerationPlacement`):

@@ -30,7 +30,7 @@ Raises `ValueError` on construction if `min_x > max_x` or `min_y > max_y`.
 
 - `contains(other: Geometry) -> bool` — True if every point of `other` lies within or on the boundary of this box. Falls back to `other.bounds` for non-BoundingBox operands.
 - `intersects(other: Geometry) -> bool` — True if the boxes share any common point (including boundary). Falls back to `other.bounds`.
-- `touches(other: Geometry) -> bool` — DE-9IM semantics: at least one common point **and** open interiors are disjoint. Implemented as `not_disjoint AND NOT interior_overlap` using strict inequalities for interior overlap detection. Falls back to `other.bounds`.
+- `touches(other: Geometry) -> bool` — DE-9IM semantics: at least one common point **and** disjoint interiors. Interiors are compared per axis: open intervals, except on an axis where a box has zero extent (a segment or a point), whose interior there is the coordinate itself. Two overlapping collinear segments therefore do not touch; a segment ending on another one, or a point on a box edge, does. Falls back to `other.bounds`.
 - `distance(other: Geometry) -> float` — minimum Euclidean distance; 0.0 if they share any point. Falls back to `other.bounds`.
 
 ## Convenience methods (not on Geometry protocol)

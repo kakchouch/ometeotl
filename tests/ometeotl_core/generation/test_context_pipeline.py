@@ -1,10 +1,9 @@
 """Tests for contextual generation pipeline."""
 
+from dataclasses import fields
 from typing import Any, cast
 
 import pytest
-
-from tests.ometeotl_core._artifact_utils import write_json_artifact
 
 from ometeotl_core.generation import (
     ContextualGenerationPipeline,
@@ -26,6 +25,7 @@ from ometeotl_core.validation import (
     ValidationPipeline,
     ValidationResult,
 )
+from tests.ometeotl_core._artifact_utils import write_json_artifact
 
 
 class _AlwaysPassValidator:
@@ -78,6 +78,96 @@ def test_pipeline_generates_world_with_registered_objects_and_placements():
     assert "actor-a" in result.generated.space_object_graph.list_objects_in_space(
         "zone-a"
     )
+
+
+def test_pipeline_world_registers_goals_strategies_and_actions():
+    """A world context no longer drops its goals, strategies and actions."""
+    world_context = GenerationContext(
+        kind="world",
+        id="world-gen-full",
+        spaces=[GenerationContext(kind="space", id="zone-a")],
+        actors=[GenerationContext(kind="actor", id="actor-a")],
+        goals=[
+            GenerationContext(
+                kind="goal", id="goal-a", metadata={"actor_id": "actor-a"}
+            )
+        ],
+        strategies=[
+            GenerationContext(
+                kind="strategy",
+                id="strategy-a",
+                metadata={"actor_id": "actor-a", "goal_id": "goal-a"},
+            )
+        ],
+        actions=[
+            GenerationContext(
+                kind="action",
+                id="action-a",
+                metadata={
+                    "actor_id": "actor-a",
+                    "world_id": "world-gen-full",
+                    "space_id": "zone-a",
+                },
+            )
+        ],
+    )
+
+    world = ContextualGenerationPipeline().generate(world_context).generated
+
+    assert isinstance(world.model_registry.get("goal-a"), Goal)
+    assert isinstance(world.model_registry.get("strategy-a"), Strategy)
+    assert isinstance(world.model_registry.get("action-a"), Action)
+    restored = World.from_dict(world.to_dict())
+    assert isinstance(restored.model_registry.get("goal-a"), Goal)
+    assert isinstance(restored.model_registry.get("action-a"), Action)
+
+
+def test_pipeline_world_rejects_an_invalid_nested_goal():
+    """A nested goal without actor fails loudly instead of being skipped."""
+    world_context = GenerationContext(
+        kind="world",
+        id="world-gen-bad-goal",
+        goals=[GenerationContext(kind="goal", id="goal-orphan")],
+    )
+
+    with pytest.raises(ValueError, match="actor_id"):
+        ContextualGenerationPipeline().generate(world_context)
+
+
+def test_copy_with_carries_every_field_and_shares_no_container():
+    """A copy keeps all fields, so a field added later cannot be lost."""
+    original = GenerationContext(
+        kind="world",
+        id="ctx-copy",
+        label="Original",
+        attributes={"a": 1},
+        relations={"r": ["x"]},
+        spaces=[GenerationContext(kind="space", id="zone-a")],
+        placements=[GenerationPlacement(object_id="o", space_id="zone-a")],
+        rules={"rule": True},
+        constraints={"c": 1},
+        operation="partial_update",
+        target_id="target",
+        registration_policy="if_available",
+        validate=True,
+        validation_mode="strict",
+        stage_modes={"structural": "strict"},
+    )
+
+    copy = original.copy_with()
+    changed = original.copy_with(label="Changed")
+
+    for item in fields(GenerationContext):
+        assert getattr(copy, item.name) == getattr(original, item.name), item.name
+        value = getattr(original, item.name)
+        if isinstance(value, (dict, list)):
+            assert getattr(copy, item.name) is not value, item.name
+    assert changed.label == "Changed"
+    assert changed.attributes == {"a": 1}
+    copy.attributes["b"] = 2
+    assert original.attributes == {"a": 1}
+    with pytest.raises(TypeError):
+        original.copy_with(not_a_field=1)
 
 
 def test_pipeline_generates_actor_with_label_promoted_to_attributes():
@@ -712,3 +802,203 @@ def test_pipeline_perception_generation_rejects_membership_empty_mapping():
                 },
             )
         )
+
+
+# ---------------------------------------------------------------------------
+# Validation gates what reaches the world
+# ---------------------------------------------------------------------------
+
+
+def _failing_pipeline() -> ContextualGenerationPipeline:
+    return ContextualGenerationPipeline(
+        validation_pipeline=ValidationPipeline(validators=[_AlwaysFailValidator()])
+    )
+
+
+def _passing_pipeline() -> ContextualGenerationPipeline:
+    return ContextualGenerationPipeline(
+        validation_pipeline=ValidationPipeline(validators=[_AlwaysPassValidator()])
+    )
+
+
+def test_pipeline_does_not_register_an_object_that_failed_validation():
+    """An invalid generated object must not enter the world registry."""
+    world = World(id="world-gate-1")
+
+    result = _failing_pipeline().generate(
+        GenerationContext(
+            kind="actor",
+            id="actor-invalid-1",
+            validate=True,
+            registration_policy="require",
+        ),
+        world=world,
+    )
+
+    assert result.validation is not None
+    assert result.validation.valid is False
+    assert world.model_registry.exists("actor-invalid-1") is False
+    assert any("Nothing was committed" in item for item in result.diagnostics)
+
+
+def test_pipeline_registers_an_object_once_validation_passed():
+    """Validation and registration cooperate on the success path."""
+    world = World(id="world-gate-2")
+
+    result = _passing_pipeline().generate(
+        GenerationContext(
+            kind="actor",
+            id="actor-valid-1",
+            validate=True,
+            registration_policy="require",
+        ),
+        world=world,
+    )
+
+    assert result.validation is not None
+    assert result.validation.valid is True
+    assert world.model_registry.get("actor-valid-1") is result.generated
+    assert result.diagnostics.index("stage: validation") < next(
+        index
+        for index, item in enumerate(result.diagnostics)
+        if "Registered generated actor" in item
+    )
+
+
+@pytest.mark.parametrize("operation", ["partial_update", "corrective_update"])
+def test_pipeline_update_is_not_applied_when_validation_fails(operation):
+    """A rejected update leaves its target exactly as it was."""
+    world = World(id="world-gate-3")
+    actor = Actor(id="actor-update-invalid", attributes={"existing": "value"})
+    actor.add_relation("resource", "resource-a")
+    world.register_object(actor)
+    before = actor.to_dict()
+
+    result = _failing_pipeline().generate(
+        GenerationContext(
+            kind="actor",
+            id="actor-update-invalid",
+            operation=operation,
+            attributes={"new": "value"},
+            state={"mood": "focused"},
+            context={"risk": "high"},
+            provenance={"source": "update"},
+            relations={"resource": ["resource-b"]},
+            validate=True,
+        ),
+        world=world,
+    )
+
+    assert result.validation is not None
+    assert result.validation.valid is False
+    assert result.generated is actor
+    assert actor.to_dict() == before
+    assert any("Nothing was committed" in item for item in result.diagnostics)
+
+
+def test_pipeline_update_is_applied_once_validation_passed():
+    """A validated update reaches its target, with the same result as before."""
+    world = World(id="world-gate-4")
+    actor = Actor(id="actor-update-valid", attributes={"existing": "value"})
+    actor.add_relation("resource", "resource-a")
+    world.register_object(actor)
+
+    result = _passing_pipeline().generate(
+        GenerationContext(
+            kind="actor",
+            id="actor-update-valid",
+            operation="corrective_update",
+            attributes={"new": "value"},
+            state={"mood": "focused"},
+            relations={"resource": ["resource-b"]},
+            validate=True,
+        ),
+        world=world,
+    )
+
+    assert result.validation is not None
+    assert result.validation.valid is True
+    assert result.generated is actor
+    assert actor.attributes["existing"] == "value"
+    assert actor.attributes["new"] == "value"
+    assert actor.state["mood"] == "focused"
+    assert actor.relations["resource"] == ["resource-b"]
+
+
+def test_pipeline_validated_update_still_respects_authority_mode():
+    """Validating on a copy must not open a way around authority mode."""
+    world = World(id="world-gate-5")
+    actor = Actor(id="actor-update-locked")
+    world.register_object(actor)
+    world.enable_authority_mode("secret")
+
+    with pytest.raises(PermissionError):
+        _passing_pipeline().generate(
+            GenerationContext(
+                kind="actor",
+                id="actor-update-locked",
+                operation="partial_update",
+                attributes={"new": "value"},
+                validate=True,
+            ),
+            world=world,
+        )
+
+    assert "new" not in actor.attributes
+
+
+def test_pipeline_validates_the_updated_state_not_the_previous_one():
+    """The validator sees the object as it would be after the update."""
+    seen: list[dict[str, Any]] = []
+
+    class _RecordingValidator:
+        @property
+        def name(self) -> str:
+            return "recording"
+
+        def validate(self, obj, context: ValidationContext) -> ValidationResult:
+            seen.append(dict(obj.attributes))
+            return ValidationResult(
+                stage=context.stage, policy_mode=context.policy_mode
+            )
+
+    world = World(id="world-gate-6")
+    world.register_object(Actor(id="actor-update-seen"))
+    pipeline = ContextualGenerationPipeline(
+        validation_pipeline=ValidationPipeline(validators=[_RecordingValidator()])
+    )
+
+    pipeline.generate(
+        GenerationContext(
+            kind="actor",
+            id="actor-update-seen",
+            operation="partial_update",
+            attributes={"new": "value"},
+            validate=True,
+        ),
+        world=world,
+    )
+
+    assert len(seen) == 1
+    assert seen[0]["new"] == "value"
+
+
+def test_generation_context_reads_a_bare_string_relation_as_one_target():
+    """A single target given as a string is not split into characters."""
+    context = GenerationContext(
+        kind="actor",
+        id="actor-relation-string",
+        relations={"goal": "goal-1", "resource": ["r-2", "r-1", "", None, "r-1"]},
+    )
+
+    assert context.normalized_relations() == {
+        "goal": ["goal-1"],
+        "resource": ["r-1", "r-2"],
+    }
+    assert Actor.from_context(
+        {
+            "id": "actor-relation-string",
+            "relations": {"goal": "goal-1"},
+            "validate": False,
+        }
+    ).relations["goal"] == ["goal-1"]

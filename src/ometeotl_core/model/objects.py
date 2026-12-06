@@ -96,8 +96,12 @@ class GenericObject(ModelObject):
         *,
         validity: Mapping[str, Any] | None = None,
         metadata: Mapping[str, Any] | None = None,
+        authority_token: str | None = None,
     ) -> None:
-        """Declare that this object exists in a given space."""
+        """Declare that this object exists in a given space.
+
+        A world's graph in authority mode needs the authority token.
+        """
         from .spaces import SpaceObjectMembership
 
         graph.add_object_membership(
@@ -107,7 +111,8 @@ class GenericObject(ModelObject):
                 role=role,
                 validity=dict(validity or {}),
                 metadata=dict(metadata or {}),
-            )
+            ),
+            authority_token=authority_token,
         )
 
     def remove_space_membership(
@@ -115,8 +120,13 @@ class GenericObject(ModelObject):
         graph: "SpaceObjectGraph",
         space_id: ObjectId,
         role: str = "occupies",
+        *,
+        authority_token: str | None = None,
     ) -> None:
-        """Remove the declaration that this object exists in a given space."""
+        """Remove the declaration that this object exists in a given space.
+
+        A world's graph in authority mode needs the authority token.
+        """
         from .spaces import SpaceObjectMembership
 
         graph.remove_object_membership(
@@ -124,5 +134,6 @@ class GenericObject(ModelObject):
                 object_id=self.id,
                 space_id=space_id,
                 role=role,
-            )
+            ),
+            authority_token=authority_token,
         )

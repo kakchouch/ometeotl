@@ -8,11 +8,11 @@ from ometeotl_core.model.actions import Action
 from ometeotl_core.model.actors import Actor
 from ometeotl_core.model.goals import Goal
 from ometeotl_core.model.perception import (
-    Perception,
     PerceivedComponentLink,
     PerceivedMembership,
     PerceivedRelation,
     PerceivedSpace,
+    Perception,
 )
 from ometeotl_core.model.resources import Resource
 from ometeotl_core.model.space_relations import SpaceRelation
@@ -34,6 +34,19 @@ def _base_kwargs(context: GenerationContext) -> dict[str, Any]:
     }
 
 
+def _generation_value(
+    context: GenerationContext,
+    key: str,
+    default: Any = None,
+) -> Any:
+    """Return one generation parameter: metadata first, then context.
+
+    An empty value counts as absent at each step, which is what every
+    string- or container-valued parameter of the builders below expects.
+    """
+    return context.metadata.get(key) or context.context.get(key) or default
+
+
 def build_space(context: GenerationContext) -> Space:
     return Space(**_base_kwargs(context))
 
@@ -47,27 +60,17 @@ def build_resource(context: GenerationContext) -> Resource:
 
 
 def build_goal(context: GenerationContext) -> Goal:
-    actor_id = str(
-        context.metadata.get("actor_id") or context.context.get("actor_id") or ""
-    )
-    kind = str(context.metadata.get("kind") or context.context.get("kind") or "final")
+    actor_id = str(_generation_value(context, "actor_id", ""))
+    kind = str(_generation_value(context, "kind", "final"))
     priority_val = context.metadata.get("priority")
     if priority_val is None:
         priority_val = context.context.get("priority")
     if priority_val is None:
         priority_val = 1.0
     priority = float(priority_val)
-    status = str(
-        context.metadata.get("status") or context.context.get("status") or "active"
-    )
-    horizon = dict(
-        context.metadata.get("horizon") or context.context.get("horizon") or {}
-    )
-    target_condition = dict(
-        context.metadata.get("target_condition")
-        or context.context.get("target_condition")
-        or {}
-    )
+    status = str(_generation_value(context, "status", "active"))
+    horizon = dict(_generation_value(context, "horizon", {}))
+    target_condition = dict(_generation_value(context, "target_condition", {}))
     if not actor_id:
         raise ValueError(
             "Goal generation requires actor_id in context.metadata or context.context"
@@ -85,25 +88,13 @@ def build_goal(context: GenerationContext) -> Goal:
 
 
 def build_strategy(context: GenerationContext) -> Strategy:
-    actor_id = str(
-        context.metadata.get("actor_id") or context.context.get("actor_id") or ""
-    )
-    root_node_id = str(
-        context.metadata.get("root_node_id")
-        or context.context.get("root_node_id")
-        or "root"
-    )
-    goal_id_raw = context.metadata.get("goal_id") or context.context.get("goal_id")
+    actor_id = str(_generation_value(context, "actor_id", ""))
+    root_node_id = str(_generation_value(context, "root_node_id", "root"))
+    goal_id_raw = _generation_value(context, "goal_id")
     projection_policy = str(
-        context.metadata.get("projection_policy")
-        or context.context.get("projection_policy")
-        or "perception_first"
+        _generation_value(context, "projection_policy", "perception_first")
     )
-    action_id = str(
-        context.metadata.get("action_id")
-        or context.context.get("action_id")
-        or f"action-{context.id}"
-    )
+    action_id = str(_generation_value(context, "action_id", f"action-{context.id}"))
 
     if not actor_id:
         raise ValueError(
@@ -124,20 +115,10 @@ def build_strategy(context: GenerationContext) -> Strategy:
 
 
 def build_action(context: GenerationContext) -> Action:
-    actor_id = str(
-        context.metadata.get("actor_id") or context.context.get("actor_id") or ""
-    )
-    world_id = str(
-        context.metadata.get("world_id") or context.context.get("world_id") or ""
-    )
-    space_id = str(
-        context.metadata.get("space_id") or context.context.get("space_id") or ""
-    )
-    action_type = str(
-        context.metadata.get("action_type")
-        or context.context.get("action_type")
-        or "generic"
-    )
+    actor_id = str(_generation_value(context, "actor_id", ""))
+    world_id = str(_generation_value(context, "world_id", ""))
+    space_id = str(_generation_value(context, "space_id", ""))
+    action_type = str(_generation_value(context, "action_type", "generic"))
 
     if not actor_id or not world_id or not space_id:
         raise ValueError(
@@ -167,12 +148,8 @@ def _require_non_empty_string(value: Any, field_name: str) -> str:
 
 
 def build_perception(context: GenerationContext) -> Perception:
-    actor_id = str(
-        context.metadata.get("actor_id") or context.context.get("actor_id") or ""
-    )
-    source_id = str(
-        context.metadata.get("source_id") or context.context.get("source_id") or ""
-    )
+    actor_id = str(_generation_value(context, "actor_id", ""))
+    source_id = str(_generation_value(context, "source_id", ""))
     timestamp = context.metadata.get("timestamp", context.context.get("timestamp"))
 
     if not actor_id or not source_id:
@@ -180,10 +157,7 @@ def build_perception(context: GenerationContext) -> Perception:
             "Perception generation requires actor_id and source_id in metadata/context"
         )
 
-    raw_spaces = _as_mapping(
-        context.metadata.get("perceived_spaces")
-        or context.context.get("perceived_spaces")
-    )
+    raw_spaces = _as_mapping(_generation_value(context, "perceived_spaces"))
     perceived_spaces: dict[str, PerceivedSpace] = {}
     for space_id, payload in sorted(raw_spaces.items()):
         if isinstance(payload, PerceivedSpace):
@@ -205,11 +179,7 @@ def build_perception(context: GenerationContext) -> Perception:
             noise_metadata=dict(payload_map.get("noise_metadata") or {}),
         )
 
-    raw_memberships = (
-        context.metadata.get("perceived_memberships")
-        or context.context.get("perceived_memberships")
-        or []
-    )
+    raw_memberships = _generation_value(context, "perceived_memberships", [])
     perceived_memberships: list[PerceivedMembership] = []
     for payload in raw_memberships:
         if isinstance(payload, PerceivedMembership):
@@ -240,11 +210,7 @@ def build_perception(context: GenerationContext) -> Perception:
             )
         )
 
-    raw_relations = (
-        context.metadata.get("perceived_relations")
-        or context.context.get("perceived_relations")
-        or []
-    )
+    raw_relations = _generation_value(context, "perceived_relations", [])
     perceived_relations: list[PerceivedRelation] = []
     for payload in raw_relations:
         if isinstance(payload, PerceivedRelation):
@@ -267,11 +233,7 @@ def build_perception(context: GenerationContext) -> Perception:
             )
         )
 
-    raw_component_links = (
-        context.metadata.get("perceived_component_links")
-        or context.context.get("perceived_component_links")
-        or []
-    )
+    raw_component_links = _generation_value(context, "perceived_component_links", [])
     perceived_component_links: list[PerceivedComponentLink] = []
     for payload in raw_component_links:
         if isinstance(payload, PerceivedComponentLink):
@@ -301,7 +263,6 @@ def build_perception(context: GenerationContext) -> Perception:
         id=context.id,
         actor_id=actor_id,
         source_id=source_id,
-        schema_version="1.0",
         timestamp=timestamp,
         perceived_spaces=perceived_spaces,
         perceived_memberships=perceived_memberships,
@@ -330,6 +291,17 @@ def build_world(context: GenerationContext) -> World:
 
     for resource_context in context.resources:
         world.register_object(build_resource(resource_context))
+
+    # Goals, strategies and actions are registered after the actors and
+    # resources they refer to. Before, a world context silently dropped them.
+    for goal_context in context.goals:
+        world.register_object(build_goal(goal_context))
+
+    for strategy_context in context.strategies:
+        world.register_object(build_strategy(strategy_context))
+
+    for action_context in context.actions:
+        world.register_object(build_action(action_context))
 
     for placement in context.placements:
         world.place_object(placement.object_id, placement.space_id, role=placement.role)

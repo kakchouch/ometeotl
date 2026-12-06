@@ -12,11 +12,11 @@ Repository source:
 
 ## Ometeotl Core
 ## Generic
-- [CommandEnvelope](/ometeotl/documentation/class-reference/core/command-envelope/)
-- [CommandResult](/ometeotl/documentation/class-reference/core/command-result/)
-- [AuditEntry](/ometeotl/documentation/class-reference/core/audit-entry/)
-- [AuthorityCommandHandler](/ometeotl/documentation/class-reference/core/authority-command-handler/)
-- [RuntimeContext](/ometeotl/documentation/class-reference/core/runtime-context/)
+- [CommandEnvelope](/ometeotl/documentation/class-reference/generic/command-envelope/)
+- [CommandResult](/ometeotl/documentation/class-reference/generic/command-result/)
+- [AuditEntry](/ometeotl/documentation/class-reference/generic/audit-entry/)
+- [AuthorityCommandHandler](/ometeotl/documentation/class-reference/generic/authority-command-handler/)
+- [RuntimeContext](/ometeotl/documentation/class-reference/generic/runtime-context/)
 
 ### Validation
 - [Validation index](/ometeotl/documentation/class-reference/validation/)
@@ -146,3 +146,16 @@ Repository source:
 - [SpatialExtent](/ometeotl/documentation/class-reference/foundations/spatial/spatial-extent/)
 - [SpatialMap](/ometeotl/documentation/class-reference/foundations/spatial/spatial-map/)
 - [derive_space_relations](/ometeotl/documentation/class-reference/foundations/spatial/relation-derivation/)
+
+### Foundations/Networks — `ometeotl_foundations/networks/`
+- [Networks overview](/ometeotl/documentation/class-reference/foundations/networks/)
+- [GraphKind / GraphSpec / predefined singletons](/ometeotl/documentation/class-reference/foundations/networks/graph-kind/)
+- [Graph Protocol](/ometeotl/documentation/class-reference/foundations/networks/graph-protocol/)
+- [GraphBackend Protocol](/ometeotl/documentation/class-reference/foundations/networks/graph-backend-protocol/)
+- [AdjacencyGraph](/ometeotl/documentation/class-reference/foundations/networks/adjacency-graph/)
+- [SpaceRelationGraphAdapter](/ometeotl/documentation/class-reference/foundations/networks/relation-graph-adapter/)
+- [NetworkSpace](/ometeotl/documentation/class-reference/foundations/networks/network-space/)
+- [AdjacencyNetworkSpace](/ometeotl/documentation/class-reference/foundations/networks/adjacency-network-space/)
+- [NetworkExtent](/ometeotl/documentation/class-reference/foundations/networks/network-extent/)
+- [NetworkMap](/ometeotl/documentation/class-reference/foundations/networks/network-map/)
+- [derive_space_relations_from_network](/ometeotl/documentation/class-reference/foundations/networks/relation-derivation/)

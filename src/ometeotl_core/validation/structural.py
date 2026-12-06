@@ -6,8 +6,8 @@ from collections.abc import Sequence
 from typing import Any, Mapping
 
 from ometeotl_core.model.base import (
-    ModelObject,
     SUPPORTED_SCHEMA_VERSION,
+    ModelObject,
     _str_from_data,
 )
 from ometeotl_core.model.goals import GoalDecompositionTree

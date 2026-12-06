@@ -21,6 +21,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .config import SimConfig
 from .engine import SimState, create_sim, serialize_state, step
@@ -40,6 +41,8 @@ _autorun_thread: threading.Thread | None = None
 
 STATIC_DIR = Path(__file__).parent / "web"
 PORT = 8769  # Different port from Lab 5 predecessors to avoid conflicts
+MAX_BODY_BYTES = 1_000_000  # largest request body the lab will read
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
 # --------------------------------------------------------------------------- #
@@ -91,7 +94,6 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         self.wfile.write(body)
 
@@ -99,20 +101,70 @@ class _Handler(BaseHTTPRequestHandler):
         self._send_json({"error": msg}, status)
 
     def _read_json_body(self) -> dict:
-        length = int(self.headers.get("Content-Length", 0))
-        if length == 0:
+        """Return the JSON object sent by the client, or {} for anything else.
+
+        The body comes from the network: a missing, negative, oversized or
+        non-numeric Content-Length, invalid JSON, or a JSON value that is not
+        an object must not crash the handler.
+        """
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            return {}
+        if length <= 0 or length > MAX_BODY_BYTES:
             return {}
         raw = self.rfile.read(length)
         try:
-            return json.loads(raw)
-        except json.JSONDecodeError:
+            body = json.loads(raw)
+        except (ValueError, RecursionError):
             return {}
+        return body if isinstance(body, dict) else {}
+
+    def _is_trusted_request(self) -> bool:
+        """Return False for a request a browser sent on behalf of another site.
+
+        The lab only listens on loopback, but any page open in the browser can
+        still send it requests. The Host header must name a loopback address
+        (otherwise a DNS-rebound domain could reach the lab), and a request
+        carrying an Origin header must come from the lab's own origin.
+        Clients that send neither header (curl, scripts) are not browsers
+        acting for a third party and are accepted.
+        """
+        host = str(self.headers.get("Host") or "")
+        if host and urlsplit("//" + host).hostname not in _LOOPBACK_HOSTS:
+            return False
+        origin = self.headers.get("Origin")
+        return origin is None or (bool(host) and origin == f"http://{host}")
+
+    def _refuse_untrusted_request(self) -> bool:
+        """Answer 403 and return True if the request must not be processed."""
+        if self._is_trusted_request():
+            return False
+        self._send_error_json("Cross-origin request refused", 403)
+        return True
+
+    @staticmethod
+    def _resolve_static_file(path: str) -> Path | None:
+        """Return the file to serve for *path*, or None if it is not servable.
+
+        Only regular files located inside STATIC_DIR are served. Without this
+        check a request such as "/../engine.py" or "/C:/Windows/win.ini" would
+        return any file readable by the user running the lab.
+        """
+        static_root = STATIC_DIR.resolve()
+        try:
+            file_path = (static_root / path.lstrip("/")).resolve()
+            if static_root not in file_path.parents or not file_path.is_file():
+                return None
+        except (OSError, ValueError):
+            return None
+        return file_path
 
     def _serve_static(self, path: str) -> None:
         if path == "/" or path == "":
             path = "/index.html"
-        file_path = STATIC_DIR / path.lstrip("/")
-        if not file_path.exists() or not file_path.is_file():
+        file_path = self._resolve_static_file(path)
+        if file_path is None:
             self.send_response(404)
             self.end_headers()
             return
@@ -134,14 +186,9 @@ class _Handler(BaseHTTPRequestHandler):
     # Routing                                                              #
     # ------------------------------------------------------------------ #
 
-    def do_OPTIONS(self) -> None:
-        self.send_response(204)
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
-        self.end_headers()
-
     def do_GET(self) -> None:
+        if self._refuse_untrusted_request():
+            return
         path = self.path.split("?")[0]
         if path == "/api/state":
             with _state_lock:
@@ -152,6 +199,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         global SIM_STATE, _autorun_running
+        if self._refuse_untrusted_request():
+            return
 
         path = self.path.split("?")[0]
         body = self._read_json_body()

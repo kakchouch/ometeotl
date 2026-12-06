@@ -9,10 +9,10 @@ Local role:
 World-scoped in-memory registry of [ModelObject](/ometeotl/documentation/class-reference/model/base/model-object/) instances.
 
 Big-picture role:
-Identity boundary used by [World](/ometeotl/documentation/class-reference/model/world/world/) and by [AuthorityCommandHandler](/ometeotl/documentation/class-reference/core/authority-command-handler/).
+Identity boundary used by [World](/ometeotl/documentation/class-reference/model/world/world/) and by [AuthorityCommandHandler](/ometeotl/documentation/class-reference/generic/authority-command-handler/).
 
 Inheritance:
-- standard class
+- `TokenGuardedStore`
 
 Parameters and fields:
 - internal `_instances` dictionary
@@ -25,7 +25,8 @@ Methods:
 - guard wiring: `set_mutation_guard(guard)`
 
 Notes:
-- `authority_token` is forwarded to the mutation guard callback when set.
+- `authority_token` is forwarded to the mutation guard callback when set. The guard plumbing (`set_mutation_guard`, the token check, deep copy) is shared with [SpaceObjectGraph](/ometeotl/documentation/class-reference/model/spaces/space-object-graph/) and [SpaceRelationGraph](/ometeotl/documentation/class-reference/model/space-relations/space-relation-graph/) through `TokenGuardedStore` in `model/base.py`.
+  A deep copy of the registry alone is detached from its world (no guard).
   Re-registering the exact same object instance is a no-op.
   Duplicate IDs from different object instances raise `ValueError`.
 

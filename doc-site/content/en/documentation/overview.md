@@ -71,10 +71,10 @@ Model objects can also be generated programmatically from declarative inputs:
 
 For server-authoritative setups, mutations can be routed through:
 
-- [AuthorityCommandHandler](/ometeotl/documentation/class-reference/core/authority-command-handler/)
-- [CommandEnvelope](/ometeotl/documentation/class-reference/core/command-envelope/)
-- [CommandResult](/ometeotl/documentation/class-reference/core/command-result/)
-- [AuditEntry](/ometeotl/documentation/class-reference/core/audit-entry/)
+- [AuthorityCommandHandler](/ometeotl/documentation/class-reference/generic/authority-command-handler/)
+- [CommandEnvelope](/ometeotl/documentation/class-reference/generic/command-envelope/)
+- [CommandResult](/ometeotl/documentation/class-reference/generic/command-result/)
+- [AuditEntry](/ometeotl/documentation/class-reference/generic/audit-entry/)
 
 ## Intermediate View
 
@@ -91,9 +91,9 @@ The implemented pipeline follows this flow:
 9. Build a perception-driven [Strategy](/ometeotl/documentation/class-reference/model/strategies/strategy/) with [build_linear_strategy(...)](https://github.com/kakchouch/ometeotl/blob/main/src/ometeotl_core/model/strategies.py) or [build_branching_strategy(...)](https://github.com/kakchouch/ometeotl/blob/main/src/ometeotl_core/model/strategies.py).
 10. Validate payloads/objects with the staged validation pipeline in `ometeotl_core.validation` (syntactic, structural, temporal, spatial, admissibility, epistemic, completeness), using policy profiles (`observe_only`, `enforce_structure`, `enforce_domain`) when needed.
 11. Export a world to canonical JSON or YAML via `ometeotl_core.io` ([world_to_json](/ometeotl/documentation/class-reference/io/world-export/), [world_to_yaml](/ometeotl/documentation/class-reference/io/world-export/), [write_world_json](/ometeotl/documentation/class-reference/io/world-export/), [write_world_yaml](/ometeotl/documentation/class-reference/io/world-export/)).
-12. Re-import a world from JSON or YAML with validated reconstruction via [world_from_json / world_from_yaml](/ometeotl/documentation/class-reference/io/world-import/), which runs syntactic then structural validation before calling `World.from_dict`.
+12. Re-import a world from JSON or YAML with validated reconstruction via [world_from_json / world_from_yaml](/ometeotl/documentation/class-reference/io/world-import/), which parses the text once with the guarded parser (depth, self-reference and alias-expansion limits), runs structural validation, then calls `World.from_dict`; any reconstruction failure is reported as a `ValidationException`.
 13. Export any entity as a language-model-oriented payload via `to_llm_view()` ([LLM view export](/ometeotl/documentation/class-reference/io/llm-view-export/)), which separates ontological reality from epistemic/perception-aware views.
-14. Optionally enforce command gating with [AuthorityCommandHandler](/ometeotl/documentation/class-reference/core/authority-command-handler/).
+14. Optionally enforce command gating with [AuthorityCommandHandler](/ometeotl/documentation/class-reference/generic/authority-command-handler/).
 15. Represent actor objectives with [Goal](/ometeotl/documentation/class-reference/model/goals/goal/) and optionally decompose them with [GoalDecompositionTree](/ometeotl/documentation/class-reference/model/goals/goal-decomposition-tree/).
 16. Link [Strategy](/ometeotl/documentation/class-reference/model/strategies/strategy/) to a goal and evaluate admissibility with [GoalAdmissibilityChecker](/ometeotl/documentation/class-reference/model/goal-tools/goal-admissibility-checker/).
 17. Evaluate strategy outcomes with a [UtilityFunction](/ometeotl/documentation/class-reference/model/utility/utility-function/) implementation and rank with [StrategyRanker](/ometeotl/documentation/class-reference/game/utility/strategy-ranker/).
@@ -119,6 +119,8 @@ The test suite follows the same layer separation as the source tree:
 - `tests/ometeotl_core/game/`: tests for `ometeotl_core.game.*`
 - `tests/ometeotl_core/io/`: tests for `ometeotl_core.io.*`
 - `tests/ometeotl_core/generation/`: tests for `ometeotl_core.generation.*`
+- `tests/ometeotl_foundations/spatial/`: tests for `ometeotl_foundations.spatial.*`
+- `tests/ometeotl_foundations/networks/`: tests for `ometeotl_foundations.networks.*`
 
 Within each layer folder, tests are split by module using one file per module (`test_<module>.py`).
 
@@ -151,16 +153,17 @@ This realizes reality/perception dissociation from the spec: decisions can be ba
 
 ### 3. Authority boundary
 
-When authority mode is enabled in [World](/ometeotl/documentation/class-reference/model/world/world/), direct mutations require a token.
+When authority mode is enabled in [World](/ometeotl/documentation/class-reference/model/world/world/), direct mutations require a token, and so does switching authority mode off. Objects owned by the world, its registry and its two graphs (`space_object_graph`, `space_relation_graph`) refuse direct edits.
 
-[AuthorityCommandHandler](/ometeotl/documentation/class-reference/core/authority-command-handler/) provides a single command path that enforces:
+[AuthorityCommandHandler](/ometeotl/documentation/class-reference/generic/authority-command-handler/) provides a single command path that enforces:
 
 - command allowlisting
 - command id deduplication
 - actor existence checks
 - strictly increasing sequence checks per actor
 - bounded in-memory tracking for processed ids and sequence history
-- immutable audit traces with [AuditEntry](/ometeotl/documentation/class-reference/core/audit-entry/)
+- rejection of malformed payloads (non-tree, too deep, or not reconstructible) with a reason instead of an internal error
+- immutable audit traces with [AuditEntry](/ometeotl/documentation/class-reference/generic/audit-entry/)
 - staged validation with configurable hardening profiles (`observe_only`, `enforce_structure`, `enforce_domain`)
 - structured validation summaries attached to command results and audit entries
 
@@ -182,14 +185,17 @@ The generation layer (F-16 to F-22) converts declarative [GenerationContext](/om
 GenerationContext
     → GenerationRuleSet.apply()   # constraint propagation, normalization
     → build_from_context()        # kind dispatch to builder functions
-    → registration / validation   # optional; driven by context flags
+    → validation                  # optional; driven by context flags
+    → registration / update write # only once validation passed
     → GenerationResult
 ```
 
 Key design properties:
 - Rule application is purely functional: each rule receives a context and returns a new one via `copy_with`.
 - [RuleRegistry](/ometeotl/documentation/class-reference/generation/rule-engine/) enables pluggable policy selection at call-site without modifying the pipeline.
-- [LLMGenerationAdapter](/ometeotl/documentation/class-reference/generation/llm-integration/) is explicitly chained by callers — the pipeline never calls it automatically.
+- [LLMGenerationAdapter](/ometeotl/documentation/class-reference/generation/llm-integration/) is explicitly chained by callers (directly, or through `generate_hybrid` / `generate_from_text_response`); `generate` never calls it.
+- A model response is third-party data: by default it may only refine content fields; pipeline control fields (`operation`, `target_id`, `validate`…) are dropped unless the adapter's `allowed_override_keys` names them.
+- Validation gates writes: a failed validation registers nothing and leaves an update's target untouched.
 - Constraint propagation rules use `setdefault` semantics, making the pipeline non-destructive: existing metadata survives rule application.
 
 ### 4. Extensibility seam
@@ -198,14 +204,14 @@ Primary extension seams are intentionally abstract and composable:
 
 - [CoverageRule](/ometeotl/documentation/class-reference/model/sensor/coverage-rule/) and [NoiseRule](/ometeotl/documentation/class-reference/model/sensor/noise-rule/) for sensing behavior
 - custom object reconstruction factories through registry helpers and authority handlers
-- custom command handlers injected into [AuthorityCommandHandler](/ometeotl/documentation/class-reference/core/authority-command-handler/)
+- custom command handlers injected into [AuthorityCommandHandler](/ometeotl/documentation/class-reference/generic/authority-command-handler/)
 
 ### 5. Runtime wiring
 
-[RuntimeContext](/ometeotl/documentation/class-reference/core/runtime-context/) plus `build_runtime(...)` provide explicit mode selection:
+[RuntimeContext](/ometeotl/documentation/class-reference/generic/runtime-context/) plus `build_runtime(...)` provide explicit mode selection:
 
 - local mode: direct world mutation APIs
-- server-authoritative mode: command-gated mutation via [AuthorityCommandHandler](/ometeotl/documentation/class-reference/core/authority-command-handler/)
+- server-authoritative mode: command-gated mutation via [AuthorityCommandHandler](/ometeotl/documentation/class-reference/generic/authority-command-handler/)
 
 When server-authoritative mode is enabled, runtime also wires validation policy options (`validation_soft_gate`, `validation_policy_profile`, `validation_stage_mode_overrides`, `validation_block_on_error`, `validation_completeness_level`) through to the authority boundary.
 

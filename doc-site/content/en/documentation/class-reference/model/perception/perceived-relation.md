@@ -34,7 +34,7 @@ pr = PerceivedRelation(
     epistemic_status="hypothesis",
     noise_metadata={},
 )
-print(pr.relation.relation_type)   # e.g. "adjacent"
+print(pr.relation.relation_type)   # e.g. "adjacent_to"
 print(pr.epistemic_status)         # "hypothesis"
 
 data = pr.to_dict()

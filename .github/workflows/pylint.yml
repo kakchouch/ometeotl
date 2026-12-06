@@ -6,6 +6,10 @@ on:
   push:
     branches: [ main, develop ]
 
+# Linting only reads the repository: the job token needs nothing more.
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -14,14 +18,19 @@ jobs:
         python-version: ["3.12"]
     steps:
     - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
     - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v3
+      uses: actions/setup-python@v5
       with:
         python-version: ${{ matrix.python-version }}
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install pylint
+        # Install the project and its dev tools: without PyYAML and the
+        # package itself, pylint reports import errors that the local run
+        # (tools/check.sh) does not, and the two scores drift apart.
+        pip install -e ".[dev]"
     - name: Analysing the code with pylint
       run: |
         pylint $(git ls-files '*.py' | grep -v '^examples/') \

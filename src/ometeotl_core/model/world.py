@@ -12,23 +12,27 @@ Objects directly supported by a world are treated as minimal objects and
 
 from __future__ import annotations
 
+import hmac
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Optional
+
 from .base import (
     JsonMap,
-    ObjectId,
     ModelObject,
+    ObjectId,
     _base_kwargs_from_typed_payload,
+    _context_payload,
     _dict_from_data,
+    _generate_from_context,
     _require_non_empty,
 )
+from .registry import WorldModelRegistry
+from .space_relations import SpaceRelation, SpaceRelationGraph
 from .spaces import (
     Space,
     SpaceObjectGraph,
     SpaceObjectMembership,
 )
-from .space_relations import SpaceRelation, SpaceRelationGraph
-from .registry import WorldModelRegistry
 
 SpaceId = str
 
@@ -59,6 +63,8 @@ class World(Space):
         self.attributes["kind"] = "world"
         self.attributes["is_root_world"] = self.is_root_world
         self.model_registry.set_mutation_guard(self._assert_mutation_allowed)
+        self.space_object_graph.set_mutation_guard(self._assert_mutation_allowed)
+        self.space_relation_graph.set_mutation_guard(self._assert_mutation_allowed)
         self.set_mutation_guard(self._assert_bound_object_mutation_allowed)
         self._bind_existing_objects()
 
@@ -82,20 +88,53 @@ class World(Space):
         when authority mode is disabled.
         """
         _require_non_empty(token, "Authority token cannot be empty")
+        if not isinstance(token, str):
+            raise TypeError("Authority token must be a string")
         if self._authority_mode_enabled:
             raise RuntimeError("Authority mode is already enabled for this world")
         self._authority_mode_enabled = True
         self._authority_token = token
 
-    def disable_authority_mode(self) -> None:
-        """Disable authoritative mutation mode."""
+    def disable_authority_mode(self, authority_token: Optional[str] = None) -> None:
+        """Disable authoritative mutation mode.
+
+        While authority mode is enabled the matching token is required:
+        otherwise any holder of the world could drop the boundary and then
+        mutate it directly. Calling this on a world that is not in authority
+        mode is a no-op and needs no token.
+
+        Raises:
+            PermissionError: If authority mode is enabled and the token does
+                not match.
+        """
+        if self._authority_mode_enabled and not self._is_authority_token(
+            authority_token
+        ):
+            raise PermissionError(
+                "Authority mode can only be disabled with the authority token"
+            )
         self._authority_mode_enabled = False
         self._authority_token = None
+
+    def _is_authority_token(self, candidate: Optional[str]) -> bool:
+        """Compare *candidate* to the authority token in constant time."""
+        expected = self._authority_token
+        if expected is None or not isinstance(candidate, str):
+            return False
+        # surrogatepass: any str must compare, never raise an encoding error.
+        return hmac.compare_digest(
+            candidate.encode("utf-8", "surrogatepass"),
+            expected.encode("utf-8", "surrogatepass"),
+        )
+
+    def release_mutation_guard(self) -> None:
+        """A world released by its owner goes back to guarding itself."""
+        self.set_mutation_guard(self._assert_bound_object_mutation_allowed)
 
     def _assert_mutation_allowed(self, authority_token: Optional[str]) -> None:
         if not self._authority_mode_enabled:
             return
-        if authority_token != self._authority_token:
+        if not self._is_authority_token(authority_token):
             raise PermissionError(
                 "World mutation denied: use the authoritative command interface"
             )
@@ -105,7 +144,7 @@ class World(Space):
     def add_space(self, space: Space, authority_token: Optional[str] = None) -> None:
         """Add a sub-space to this world's space object graph."""
         self._assert_mutation_allowed(authority_token)
-        self.space_object_graph.add_space(space)
+        self.space_object_graph.add_space(space, authority_token=authority_token)
         space.set_mutation_guard(self._assert_bound_object_mutation_allowed)
 
     def get_space(self, space_id: SpaceId) -> Optional[Space]:
@@ -119,7 +158,9 @@ class World(Space):
     ) -> None:
         """Add a directional or symmetric relation between two sub-spaces."""
         self._assert_mutation_allowed(authority_token)
-        self.space_relation_graph.add_relation(relation)
+        self.space_relation_graph.add_relation(
+            relation, authority_token=authority_token
+        )
 
     # --- Object placement ---------------------------------------------------
 
@@ -141,7 +182,9 @@ class World(Space):
             space_id=space_id,
             role=role,
         )
-        self.space_object_graph.add_object_membership(membership)
+        self.space_object_graph.add_object_membership(
+            membership, authority_token=authority_token
+        )
 
     # --- Registry operations ------------------------------------------------
 
@@ -160,9 +203,17 @@ class World(Space):
         obj_id: ObjectId,
         authority_token: Optional[str] = None,
     ) -> None:
-        """Remove an object from this world-scoped registry."""
+        """Remove an object from this world-scoped registry.
+
+        The object stops being world-owned: its mutation guard is released, so
+        it no longer keeps a reference to this world and can be edited again.
+        An object that is also one of this world's sub-spaces stays guarded.
+        """
         self._assert_mutation_allowed(authority_token)
+        obj = self.model_registry.get(obj_id)
         self.model_registry.unregister(obj_id, authority_token=authority_token)
+        if obj is not None and self.space_object_graph.spaces.get(obj_id) is not obj:
+            obj.release_mutation_guard()
 
     def is_space_abstract(self, space_id: SpaceId) -> bool:
         """Check whether a sub-space is marked as abstract.
@@ -185,7 +236,12 @@ class World(Space):
 
         This is a convenience method that ensures the object is registered
         before being placed in the specified sub-space.
+
+        Both steps happen or neither does: an unknown sub-space is refused
+        before the object is registered.
         """
+        self._assert_mutation_allowed(authority_token)
+        self.space_object_graph.require_space(space_id)
         self.register_object(obj, authority_token=authority_token)
         self.place_object(
             obj.id,
@@ -231,22 +287,10 @@ class World(Space):
     @classmethod
     def from_context(cls, context: Mapping[str, Any]) -> "World":
         """Build a world from contextual payload via generation pipeline."""
-        from ometeotl_core.generation import (
-            ContextualGenerationPipeline,
-            GenerationContext,
-            GenerationPlacement,
-        )
+        from ometeotl_core.generation import GenerationContext, GenerationPlacement
         from ometeotl_core.generation.context import _base_context_kwargs
-        from ometeotl_core.validation import (
-            StructuralValidator,
-            ValidationException,
-            ValidationPipeline,
-        )
 
-        payload = dict(context)
-        world_id = str(payload.get("id") or "")
-        if not world_id:
-            raise ValueError("World.from_context requires non-empty 'id'")
+        payload, world_id = _context_payload(context, cls.__name__)
 
         def _parse_contexts(raw_contexts: Any, kind: str) -> list[GenerationContext]:
             parsed: list[GenerationContext] = []
@@ -307,15 +351,4 @@ class World(Space):
             resources=_parse_contexts(payload.get("resources"), "resource"),
             placements=placements,
         )
-
-        pipeline = ContextualGenerationPipeline(
-            validation_pipeline=ValidationPipeline(validators=[StructuralValidator()])
-        )
-        result = pipeline.generate(generation_context)
-        if result.validation is not None and not result.validation.valid:
-            raise ValidationException(result.validation)
-        if not isinstance(result.generated, cls):
-            raise TypeError(
-                f"World.from_context expected generated World, got {type(result.generated).__name__}"
-            )
-        return result.generated
+        return _generate_from_context(cls, generation_context)

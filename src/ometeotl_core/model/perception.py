@@ -22,17 +22,20 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Union
 
 from .base import (
-    ObjectId,
+    SUPPORTED_SCHEMA_VERSION,
     JsonMap,
+    ObjectId,
     _canonical_json_map,
     _dict_from_data,
-    _str_from_data,
+    _nested_list_from_data,
+    _nested_mapping_from_data,
     _require_non_null_mapping,
     _require_non_null_string,
+    _str_from_data,
     _validate_schema_version,
 )
-from .spaces import Space, SpaceObjectMembership
 from .space_relations import SpaceRelation
+from .spaces import Space, SpaceObjectMembership
 
 SpaceId = str
 
@@ -234,7 +237,7 @@ class Perception:
     id: str
     actor_id: ObjectId
     source_id: ObjectId  # ID of the world or space this perception is derived from
-    schema_version: str = "1.0"
+    schema_version: str = SUPPORTED_SCHEMA_VERSION
     timestamp: Optional[Union[int, float, str]] = None
     perceived_spaces: Dict[SpaceId, PerceivedSpace] = field(default_factory=dict)
     perceived_memberships: List[PerceivedMembership] = field(default_factory=list)
@@ -355,19 +358,23 @@ class Perception:
             timestamp=data.get("timestamp"),
             perceived_spaces={
                 space_id: PerceivedSpace.from_dict(ps_data)
-                for space_id, ps_data in (data.get("perceived_spaces") or {}).items()
+                for space_id, ps_data in _nested_mapping_from_data(
+                    data, "perceived_spaces"
+                ).items()
             },
             perceived_memberships=[
                 PerceivedMembership.from_dict(pm_data)
-                for pm_data in (data.get("perceived_memberships") or [])
+                for pm_data in _nested_list_from_data(data, "perceived_memberships")
             ],
             perceived_relations=[
                 PerceivedRelation.from_dict(pr_data)
-                for pr_data in (data.get("perceived_relations") or [])
+                for pr_data in _nested_list_from_data(data, "perceived_relations")
             ],
             perceived_component_links=[
                 PerceivedComponentLink.from_dict(pcl_data)
-                for pcl_data in (data.get("perceived_component_links") or [])
+                for pcl_data in _nested_list_from_data(
+                    data, "perceived_component_links"
+                )
             ],
             context=_dict_from_data(data, "context"),
             provenance=_dict_from_data(data, "provenance"),

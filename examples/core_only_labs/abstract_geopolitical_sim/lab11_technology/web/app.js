@@ -14,7 +14,7 @@
 
 "use strict";
 
-const API = "http://127.0.0.1:8774";  // Lab 11 server port
+const API = "";  // same origin as the page: the lab server serves both
 
 // SVG viewport dimensions (must match viewBox in HTML)
 const SVG_W = 800;

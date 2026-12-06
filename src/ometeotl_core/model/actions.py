@@ -18,16 +18,18 @@ from dataclasses import dataclass, field
 from typing import Any, List, Mapping, Optional
 
 from .base import (
-    _base_kwargs_from_typed_payload,
-    _dict_from_data,
-    _str_from_data,
+    JsonMap,
     ModelObject,
     ObjectId,
-    JsonMap,
+    _base_kwargs_from_typed_payload,
     _canonical_json,
     _canonical_json_map,
+    _deep_plain_copy,
+    _dict_from_data,
+    _nested_list_from_data,
     _require_non_empty,
     _require_non_null_string,
+    _str_from_data,
 )
 
 
@@ -105,7 +107,7 @@ class ActionPrerequisite:
         return cls(
             prerequisite_type=_str_from_data(data, "prerequisite_type", "resource"),
             field_name=_require_non_null_string(data, "field_name"),
-            required_value=data.get("required_value"),
+            required_value=_deep_plain_copy(data.get("required_value")),
             metadata=_dict_from_data(data, "metadata"),
         )
 
@@ -198,11 +200,11 @@ class Action(ModelObject):
             action_type=_str_from_data(data, "action_type", "generic"),
             resource_effects=[
                 ResourceEffect.from_dict(re_data)
-                for re_data in (data.get("resource_effects") or [])
+                for re_data in _nested_list_from_data(data, "resource_effects")
             ],
             prerequisites=[
                 ActionPrerequisite.from_dict(p_data)
-                for p_data in (data.get("prerequisites") or [])
+                for p_data in _nested_list_from_data(data, "prerequisites")
             ],
             outcome_description=_str_from_data(data, "outcome_description", ""),
             state_changes=_dict_from_data(data, "state_changes"),

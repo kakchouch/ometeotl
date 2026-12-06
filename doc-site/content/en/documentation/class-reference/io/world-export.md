@@ -22,11 +22,13 @@ Uses `_deep_plain_copy` to strip guarded subclasses before returning, so the res
 
 Returns a deterministic JSON string.
 Key ordering is always sorted. UTF-8 text output.
+Raises `ValueError` if the world holds `NaN` or an infinity: JSON has no representation for them and `NaN` breaks round-trip equality.
 
 ### `world_to_yaml(world)`
 
 Returns a deterministic YAML string.
 YAML is a secondary projection of the same canonical payload returned by `world_to_mapping`. It is not an independent serialization path.
+Raises `ValueError` on `NaN` or an infinity as well, although YAML could write `.nan`: both formats accept exactly the same data.
 
 ### `write_world_json(world, path, *, indent=2)`
 
@@ -41,7 +43,7 @@ Writes YAML to a file. Returns the resolved `Path` object.
 - JSON is the canonical reference format (F-2).
 - YAML is always derived from the same mapping as JSON; the two formats must encode the same payload.
 - Exports are deterministic: same world always produces the same byte sequence (F-6).
-- The exporter does not validate: call the import pipeline if validation is needed on re-import.
+- The exporter does not validate: call the import pipeline if validation is needed on re-import. The one exception is non-finite numbers, which no format may carry; the import side refuses them too.
 
 Example:
 

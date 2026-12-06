@@ -632,3 +632,76 @@ def test_goal_from_context_forwards_validate_flag(monkeypatch):
 
     assert isinstance(goal, Goal)
     assert goal.id == "goal-ctx-forward-1"
+
+
+# ---------------------------------------------------------------------------
+# Tree integrity on hostile shapes
+# ---------------------------------------------------------------------------
+
+
+def _goal_chain(length: int) -> dict[str, Goal]:
+    """A single line of goals: g0 -> g1 -> ... -> g(length - 1)."""
+    goals: dict[str, Goal] = {}
+    for index in range(length):
+        goal_id = f"g{index:05d}"
+        goals[goal_id] = Goal(
+            id=goal_id,
+            actor_id="actor-1",
+            kind="final" if index == 0 else "intermediate",
+            parent_goal_id=(f"g{index - 1:05d}" if index else None),
+            child_goal_ids=([f"g{index + 1:05d}"] if index + 1 < length else []),
+        )
+    return goals
+
+
+def test_goal_tree_validates_chains_longer_than_the_recursion_limit():
+    """Cycle detection is iterative: a very deep hierarchy validates."""
+    tree = GoalDecompositionTree(root_goal_id="g00000", goals=_goal_chain(5_000))
+
+    tree.validate_tree()
+
+
+def test_goal_tree_detects_a_cycle_at_the_end_of_a_long_chain():
+    """A cycle is found however deep it sits."""
+    goals = _goal_chain(5_000)
+    goals["g04999"].child_goal_ids = ["g02500"]
+    tree = GoalDecompositionTree(root_goal_id="g00000", goals=goals)
+
+    with pytest.raises(ValueError, match="contains a cycle"):
+        tree.validate_tree()
+
+
+def test_goal_tree_root_checks_are_identical_at_construction_and_validation():
+    """Construction and validate_tree report a parented root the same way."""
+    goals = _goal_chain(2)
+    tree = GoalDecompositionTree(root_goal_id="g00000", goals=goals)
+    goals["g00000"].parent_goal_id = "g00001"
+
+    with pytest.raises(ValueError, match="'g00000' must not have a parent_goal_id"):
+        tree.validate_tree()
+    with pytest.raises(ValueError, match="'g00000' must not have a parent_goal_id"):
+        GoalDecompositionTree(root_goal_id="g00000", goals=goals)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"root_goal_id": "g", "goals": [1]},
+        {"root_goal_id": "g", "goals": {"g": 5}},
+        {"root_goal_id": "g", "goals": {"g": {"id": "g", "actor_id": "a"}}, "x": 1},
+    ],
+    ids=["goals-is-a-list", "goal-is-a-number", "well-formed"],
+)
+def test_goal_tree_from_dict_fails_cleanly_on_malformed_payloads(payload):
+    """Malformed goal containers raise TypeError; a well-formed one loads."""
+    if payload.get("x") == 1:
+        assert GoalDecompositionTree.from_dict(payload).root_goal_id == "g"
+        return
+    with pytest.raises(TypeError):
+        GoalDecompositionTree.from_dict(payload)
+
+
+def test_goal_from_dict_rejects_string_id_lists():
+    """A string where a list of ids is expected is not split into characters."""
+    with pytest.raises(TypeError, match="must be a list"):
+        Goal.from_dict({"id": "g", "actor_id": "a", "child_goal_ids": "abc"})

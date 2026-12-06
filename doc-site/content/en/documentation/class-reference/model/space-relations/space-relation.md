@@ -31,15 +31,16 @@ Example:
 ```python
 from ometeotl_core.model.space_relations import SpaceRelation
 
-# Directed relation: zone-1 is adjacent to zone-2
+# zone-2 is adjacent to zone-1 ("adjacent_to" is symmetric)
 relation = SpaceRelation(
-    source_space_id="zone-1",
-    target_space_id="zone-2",
-    relation_type="adjacent",
+    source_space_id="zone-2",
+    target_space_id="zone-1",
+    relation_type="adjacent_to",
     metadata={"distance": 10},
 )
-# Canonicalize sorts source/target for symmetric relations
-canonical = relation.canonicalize(is_symmetric=True)
+# canonicalize() sorts source/target for symmetric relation types
+canonical = relation.canonicalize()
+assert canonical.source_space_id == "zone-1"
 data = relation.to_dict()
 r2 = SpaceRelation.from_dict(data)
 ```

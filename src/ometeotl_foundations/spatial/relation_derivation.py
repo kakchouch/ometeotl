@@ -9,9 +9,13 @@ adjacency), enforcing all algebraic constraints defined in core.
 Design notes:
 - Containment is checked before intersection: if A contains B, they are
   not additionally recorded as intersecting.
-- Adjacency (adjacent_to) is derived only when a positive
-  ``adjacency_tolerance`` is given and no containment or intersection
-  relation was detected.
+- The relations partition the pairs the way DE-9IM does: spaces that
+  meet only on their boundary (``touches``: an edge or a corner, no common
+  area) are ``adjacent_to``; spaces whose interiors overlap are
+  ``intersects_with``, even when they also share part of a boundary.
+  ``adjacency_tolerance`` extends adjacency to spaces separated by a gap.
+- Each flag only suppresses its own relation: a pair that overlaps is never
+  reported as adjacent because ``derive_intersection`` is False.
 - When two geometries have different concrete types, comparison falls
   back to their ``.bounds`` (both always return BoundingBox).  This is
   documented in the function docstring.
@@ -28,7 +32,6 @@ from typing import Iterable, List
 
 from ometeotl_core.model.space_relations import SpaceRelation, SpaceRelationGraph
 
-from .bounding_box import BoundingBox
 from .geometric_space import GeometricSpace
 from .geometry import Geometry
 
@@ -45,6 +48,13 @@ def _safe_intersects(a: Geometry, b: Geometry) -> bool:
     if type(a) is type(b):
         return a.intersects(b)
     return a.bounds.intersects(b.bounds)
+
+
+def _safe_touches(a: Geometry, b: Geometry) -> bool:
+    """Touches check with BoundingBox fallback on type mismatch."""
+    if type(a) is type(b):
+        return a.touches(b)
+    return a.bounds.touches(b.bounds)
 
 
 def _safe_distance(a: Geometry, b: Geometry) -> float:
@@ -71,11 +81,18 @@ def derive_space_relations(
     1. **contains_space** (A contains B): if ``derive_containment`` and
        ``A.geometry.contains(B.geometry)``.
     2. **contains_space** (B contains A): symmetric containment check.
-    3. **intersects_with**: if ``derive_intersection`` and the geometries
-       share interior area (and neither contains the other).
-    4. **adjacent_to**: if ``derive_adjacency`` and
-       ``distance(A, B) <= adjacency_tolerance`` (with the default of
-       0.0, only touching boundaries qualify).
+    3. **adjacent_to**: if ``derive_adjacency`` and the geometries touch:
+       they meet only on their boundary (an edge or a corner) and have no
+       area in common.
+    4. **intersects_with**: if ``derive_intersection`` and the interiors
+       overlap (neither contains the other). Sharing part of a boundary as
+       well does not make the pair adjacent.
+    5. **adjacent_to**: if ``derive_adjacency`` and the geometries have no
+       point in common but ``distance(A, B) <= adjacency_tolerance``.
+
+    A disabled step suppresses its relation without passing the pair on: a
+    touching pair with ``derive_adjacency=False``, or an overlapping pair
+    with ``derive_intersection=False``, gets no relation.
 
     Args:
         spaces: GeometricSpace objects to include.  The caller decides
@@ -83,9 +100,10 @@ def derive_space_relations(
             a subset is given.
         skip_abstract: When True (default), spaces where
             ``space.is_abstract`` is True are silently excluded.
-        adjacency_tolerance: Maximum distance (in the geometry's native
-            units) at which two non-overlapping spaces are considered
-            adjacent.  Set to 0.0 to require exact boundary contact.
+        adjacency_tolerance: Maximum gap (in the geometry's native units)
+            at which two spaces with no point in common are still
+            considered adjacent.  With 0.0 (default), only boundary contact
+            qualifies.
             Units are those of the respective coordinate systems — no
             conversion is performed.
         derive_containment: Include ``contains_space`` relations.
@@ -136,25 +154,24 @@ def derive_space_relations(
                 )
                 continue
 
-            if derive_intersection and _safe_intersects(geom_a, geom_b):
-                graph.add_relation(
-                    SpaceRelation(
-                        source_space_id=gs_a.id,
-                        target_space_id=gs_b.id,
-                        relation_type="intersects_with",
-                    )
-                )
-                continue
-
-            if (
+            if _safe_touches(geom_a, geom_b):
+                relation_type = "adjacent_to" if derive_adjacency else None
+            elif _safe_intersects(geom_a, geom_b):
+                relation_type = "intersects_with" if derive_intersection else None
+            elif (
                 derive_adjacency
                 and _safe_distance(geom_a, geom_b) <= adjacency_tolerance
             ):
+                relation_type = "adjacent_to"
+            else:
+                relation_type = None
+
+            if relation_type is not None:
                 graph.add_relation(
                     SpaceRelation(
                         source_space_id=gs_a.id,
                         target_space_id=gs_b.id,
-                        relation_type="adjacent_to",
+                        relation_type=relation_type,
                     )
                 )
 

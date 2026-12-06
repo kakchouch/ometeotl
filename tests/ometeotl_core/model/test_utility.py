@@ -2,9 +2,9 @@
 
 import pytest
 
-from ometeotl_core.model.utility import UtilityFunction, UtilityFrame
-from ometeotl_core.model.perception import Perception
 from ometeotl_core.model.actors import Actor
+from ometeotl_core.model.perception import Perception
+from ometeotl_core.model.utility import UtilityFrame, UtilityFunction
 
 
 def test_utility_frame_scalar_instantiation():
@@ -643,3 +643,90 @@ def test_utility_function_build_utility_frame_adds_standard_metadata():
     assert frame.metadata["framework_id"] == "builder-framework"
     assert frame.metadata["utility_shape"] == "vector"
     assert frame.metadata["note"] == "custom"
+
+
+# ---------------------------------------------------------------------------
+# Unrankable metric values and canonical frames
+# ---------------------------------------------------------------------------
+
+
+class _MetricProbe(UtilityFunction):
+    """Minimal concrete utility function exposing resolve_numeric_metrics."""
+
+    @property
+    def framework_id(self) -> str:
+        return "probe"
+
+    @property
+    def is_multi_criteria(self) -> bool:
+        return False
+
+    def evaluate(self, perception, actor, context):
+        values, metadata = self.resolve_numeric_metrics(
+            ["m"], perception=perception, context=context
+        )
+        return self.build_utility_frame(value=values["m"], metadata=metadata)
+
+
+def _probe_perception() -> Perception:
+    return Perception(id="p-probe", actor_id="actor-1", source_id="world-1")
+
+
+@pytest.mark.parametrize("raw", [float("nan"), "nan", "NaN", 10**400])
+def test_resolve_numeric_metrics_treats_unrankable_values_as_invalid(raw):
+    """NaN and unconvertible numbers fall back like any invalid value."""
+    values, trace = _MetricProbe().resolve_numeric_metrics(
+        ["m"],
+        perception=_probe_perception(),
+        context={"m": raw, "missing_metric_default": -7},
+    )
+
+    assert values == {"m": -7.0}
+    assert trace["metric_sources"] == {"m": "default_invalid"}
+    assert trace["fallback_applied_count"] == 1
+
+
+@pytest.mark.parametrize("raw", [float("nan"), "nan", 10**400])
+def test_resolve_numeric_metrics_strict_mode_rejects_unrankable_values(raw):
+    """Strict mode raises instead of silently substituting a default."""
+    with pytest.raises(ValueError, match="non-numeric value under strict mode"):
+        _MetricProbe().resolve_numeric_metrics(
+            ["m"],
+            perception=_probe_perception(),
+            context={"m": raw, "missing_metric_strict_invalid": True},
+        )
+
+
+def test_resolve_numeric_metrics_keeps_infinite_values():
+    """Infinity is orderable and stays a legitimate metric value."""
+    values, trace = _MetricProbe().resolve_numeric_metrics(
+        ["m"],
+        perception=_probe_perception(),
+        context={"m": float("inf")},
+    )
+
+    assert values == {"m": float("inf")}
+    assert trace["fallback_applied_count"] == 0
+
+
+def test_utility_frame_to_dict_is_canonical_and_insulated():
+    """Frame metadata is exported sorted at every depth, as a copy."""
+    frame = UtilityFrame(
+        value=1.0,
+        framework_id="probe",
+        metadata={"z": 1, "a": {"y": 1, "x": [1, 2]}},
+    )
+
+    exported = frame.to_dict()
+    exported["metadata"]["a"]["x"].append(3)
+
+    assert list(exported["metadata"]) == ["a", "z"]
+    assert list(exported["metadata"]["a"]) == ["x", "y"]
+    assert frame.metadata["a"]["x"] == [1, 2]
+
+
+@pytest.mark.parametrize("payload", [5, "text", ["value", 1]])
+def test_utility_frame_from_dict_rejects_non_mapping_payload(payload):
+    """A payload that is not a mapping fails with TypeError."""
+    with pytest.raises(TypeError, match="Expected a mapping payload"):
+        UtilityFrame.from_dict(payload)

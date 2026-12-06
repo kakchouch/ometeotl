@@ -870,3 +870,160 @@ def test_authority_sequence_history_is_bounded():
     assert result_three.accepted is True
     assert result_four.accepted is True
     assert result_five.accepted is False
+
+
+# ---------------------------------------------------------------------------
+# Hostile payloads and the token boundary
+# ---------------------------------------------------------------------------
+
+
+def _deeply_nested_mapping(depth: int) -> dict:
+    root: dict = {}
+    cursor = root
+    for _ in range(depth):
+        cursor["n"] = {}
+        cursor = cursor["n"]
+    return root
+
+
+def _self_referencing_mapping() -> dict:
+    loop: dict = {"id": "loop", "object_type": "generic"}
+    loop["attributes"] = {"self": loop}
+    return loop
+
+
+_MALFORMED_COMMANDS = {
+    "relation is a string": ("add_space_relation", {"relation": "x"}),
+    "relation is a number": ("add_space_relation", {"relation": 5}),
+    "relation is a list": ("add_space_relation", {"relation": ["a", "b"]}),
+    "space is a number": ("add_space", {"space": 5}),
+    "object is a string": ("register_object", {"object": "abc"}),
+    "nested graph is a number": (
+        "register_object",
+        {"object": {"id": "w2", "object_type": "world", "space_object_graph": 5}},
+    ),
+    "nested membership is a number": (
+        "register_object",
+        {
+            "object": {
+                "id": "w3",
+                "object_type": "world",
+                "space_object_graph": {"object_memberships": [5]},
+            }
+        },
+    ),
+    "relation targets are a string": (
+        "register_object",
+        {"object": {"id": "o1", "object_type": "generic", "relations": {"r": "abc"}}},
+    ),
+    "payload nested far too deep": (
+        "register_object",
+        {
+            "object": {
+                "id": "o2",
+                "object_type": "generic",
+                "attributes": _deeply_nested_mapping(3000),
+            }
+        },
+    ),
+    "payload references itself": (
+        "register_object",
+        {"object": _self_referencing_mapping()},
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("command_type", "payload"),
+    list(_MALFORMED_COMMANDS.values()),
+    ids=list(_MALFORMED_COMMANDS),
+)
+def test_authority_handler_rejects_malformed_payload_without_raising(
+    command_type, payload
+):
+    """A hostile payload is a rejected command, never a crashed authority."""
+    world = World(id="world-hostile-1")
+    handler = AuthorityCommandHandler(world)
+    try:
+        result = handler.submit(
+            CommandEnvelope(
+                command_id="c-hostile",
+                actor_id="system",
+                command_type=command_type,
+                sequence=1,
+                payload=payload,
+            )
+        )
+        last_audit = handler.audit_log[-1]
+    finally:
+        handler.close()
+
+    assert result.accepted is False
+    assert result.reason.startswith("Invalid command payload")
+    assert last_audit.accepted is False
+    assert world.space_object_graph.spaces == {}
+    assert world.space_relation_graph.relations == []
+    assert world.model_registry.all_ids() == []
+
+
+def test_authority_handler_still_accepts_a_valid_command_after_a_malformed_one():
+    """A rejected hostile command leaves the handler fully usable."""
+    world = World(id="world-hostile-2")
+    handler = AuthorityCommandHandler(world)
+    try:
+        rejected = handler.submit(
+            CommandEnvelope(
+                command_id="c-1",
+                actor_id="system",
+                command_type="add_space_relation",
+                sequence=1,
+                payload={"relation": "x"},
+            )
+        )
+        accepted = handler.submit(
+            CommandEnvelope(
+                command_id="c-2",
+                actor_id="system",
+                command_type="add_space",
+                sequence=2,
+                payload={"space": Space(id="zone-1").to_dict()},
+            )
+        )
+    finally:
+        handler.close()
+
+    assert rejected.accepted is False
+    assert accepted.accepted is True
+    assert world.get_space("zone-1") is not None
+
+
+def test_authority_handler_lock_cannot_be_dropped_without_its_token():
+    """Holding the world is not enough to bypass the authority boundary."""
+    world = World(id="world-lock-1")
+    handler = AuthorityCommandHandler(world)
+    try:
+        with pytest.raises(PermissionError):
+            world.disable_authority_mode()
+        with pytest.raises(PermissionError):
+            world.disable_authority_mode("guess")
+        with pytest.raises(PermissionError):
+            world.add_space(Space(id="bypass"))
+    finally:
+        handler.close()
+
+    world.add_space(Space(id="after-close"))
+
+    assert world.get_space("bypass") is None
+    assert world.get_space("after-close") is not None
+
+
+def test_authority_handler_tokens_are_unique_and_unguessable_in_length():
+    """Each handler gets its own long random token."""
+    first = AuthorityCommandHandler(World(id="world-token-1"))
+    second = AuthorityCommandHandler(World(id="world-token-2"))
+    try:
+        assert first._authority_token != second._authority_token
+        assert len(first._authority_token) >= 64
+    finally:
+        first.close()
+        second.close()

@@ -1,69 +1,69 @@
 """ometeotl_core model layer: abstract core of objects, spaces, perceptions, and actions."""
 
-from .base import ModelObject
-from .objects import GenericObject
+from .actions import Action, ActionPrerequisite, ResourceEffect
 from .actors import Actor
+from .base import ModelObject
+from .goal_tools import (
+    DefaultGoalFeasibilityTool,
+    GoalAdmissibilityChecker,
+    GoalAdmissibilityResult,
+    GoalFeasibilityResult,
+    GoalFeasibilityTool,
+)
+from .goals import (
+    Goal,
+    GoalBuildStep,
+    GoalDecompositionTree,
+    build_goal_hierarchy,
+)
+from .interfaces import (
+    ContextualBuildable,
+    LLMExportable,
+    Serializable,
+    Validatable,
+)
+from .objects import GenericObject
+from .perception import (
+    VALID_EPISTEMIC_STATUSES,
+    PerceivedMembership,
+    PerceivedRelation,
+    PerceivedSpace,
+    Perception,
+)
+from .projection import (
+    ActionProjection,
+    DefaultProjectionTool,
+    ProjectedPerceptionChange,
+    ProjectedPerceptionState,
+    ProjectionAssumption,
+    ProjectionBatch,
+    ProjectionTool,
+    project_actions,
+)
 from .resources import Resource
+from .sensor import (
+    CoverageRule,
+    IdentityNoiseRule,
+    NoiseRule,
+    Sensor,
+    TotalCoverageRule,
+)
+from .space_relations import SpaceRelation, SpaceRelationGraph
 from .spaces import (
     Space,
     SpaceObjectGraph,
     SpaceObjectMembership,
 )
-from .space_relations import SpaceRelation, SpaceRelationGraph
-from .perception import (
-    Perception,
-    PerceivedSpace,
-    PerceivedMembership,
-    PerceivedRelation,
-    VALID_EPISTEMIC_STATUSES,
-)
-from .sensor import (
-    Sensor,
-    CoverageRule,
-    NoiseRule,
-    TotalCoverageRule,
-    IdentityNoiseRule,
-)
-from .world import World
-from .actions import Action, ActionPrerequisite, ResourceEffect
-from .projection import (
-    ActionProjection,
-    ProjectionAssumption,
-    ProjectedPerceptionChange,
-    ProjectedPerceptionState,
-    ProjectionBatch,
-    ProjectionTool,
-    DefaultProjectionTool,
-    project_actions,
-)
 from .strategies import (
     Strategy,
+    StrategyBuildStep,
     StrategyNode,
     StrategyOutcomeBranch,
-    StrategyBuildStep,
     build_branching_strategy,
     build_linear_strategy,
 )
-from .goals import (
-    Goal,
-    GoalDecompositionTree,
-    GoalBuildStep,
-    build_goal_hierarchy,
-)
-from .goal_tools import (
-    GoalFeasibilityResult,
-    GoalFeasibilityTool,
-    DefaultGoalFeasibilityTool,
-    GoalAdmissibilityResult,
-    GoalAdmissibilityChecker,
-)
-from .utility import UtilityFunction, UtilityFrame
-from .interfaces import (
-    Serializable,
-    Validatable,
-    LLMExportable,
-    ContextualBuildable,
-)
+from .utility import UtilityFrame, UtilityFunction
+from .world import World
 
 __all__ = [
     "ModelObject",

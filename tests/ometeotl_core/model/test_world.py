@@ -1,5 +1,7 @@
 """Tests for ometeotl_core.model.world."""
 
+import copy
+
 import pytest
 
 from ometeotl_core.model.actors import Actor
@@ -204,7 +206,7 @@ def test_world_to_dict_roundtrip_preserves_registered_objects():
         with pytest.raises(PermissionError):
             restored_actor.attributes["label"] = "forbidden"
     finally:
-        restored.disable_authority_mode()
+        restored.disable_authority_mode("secret")
 
 
 def test_world_from_dict_null_optional_maps_defaults_empty():
@@ -339,3 +341,234 @@ def test_world_from_context_forwards_validate_flag(monkeypatch):
 
     assert isinstance(world, World)
     assert world.id == "world-ctx-forward-1"
+
+
+# ---------------------------------------------------------------------------
+# Authority boundary on the world itself
+# ---------------------------------------------------------------------------
+
+
+def test_disable_authority_mode_requires_the_token():
+    """Authority mode cannot be dropped without the token that enabled it."""
+    world = World(id="world-disable-1")
+    world.enable_authority_mode("secret")
+
+    with pytest.raises(PermissionError):
+        world.disable_authority_mode()
+    with pytest.raises(PermissionError):
+        world.disable_authority_mode("wrong")
+    with pytest.raises(PermissionError):
+        world.add_space(Space(id="still-locked"))
+
+    world.disable_authority_mode("secret")
+    world.add_space(Space(id="unlocked"))
+
+    assert world.get_space("unlocked") is not None
+
+
+def test_disable_authority_mode_is_a_noop_when_not_enabled():
+    """A world that is not locked needs no token to stay unlocked."""
+    world = World(id="world-disable-2")
+
+    world.disable_authority_mode()
+    world.add_space(Space(id="free"))
+
+    assert world.get_space("free") is not None
+
+
+def test_enable_authority_mode_rejects_non_string_token():
+    """Tokens are compared as text; anything else is refused up front."""
+    with pytest.raises(TypeError):
+        World(id="world-token-type").enable_authority_mode(12345)
+
+
+def test_authority_token_comparison_accepts_non_ascii_tokens():
+    """The constant-time comparison must work for any text token."""
+    world = World(id="world-token-unicode")
+    world.enable_authority_mode("clé-secrète")
+
+    world.add_space(Space(id="ok"), authority_token="clé-secrète")
+    with pytest.raises(PermissionError):
+        world.add_space(Space(id="ko"), authority_token="cle-secrete")
+    with pytest.raises(PermissionError):
+        world.add_space(Space(id="ko"), authority_token=None)
+
+    assert world.get_space("ok") is not None
+    assert world.get_space("ko") is None
+
+
+def test_unregister_object_releases_the_world_guard():
+    """An unregistered object stops being world-owned and world-referencing."""
+    world = World(id="world-unregister-guard")
+    actor = Actor(id="actor-1", attributes={"profile": {"k": 1}})
+    world.register_object(actor)
+    world.enable_authority_mode("secret")
+
+    world.unregister_object("actor-1", authority_token="secret")
+    actor.attributes["profile"]["k"] = 2
+
+    assert actor.attributes["profile"]["k"] == 2
+    assert getattr(actor._mutation_guard, "__self__", None) is not world
+
+
+def test_unregister_keeps_the_guard_of_an_object_that_is_still_a_sub_space():
+    """A space removed from the registry is still guarded as a sub-space."""
+    world = World(id="world-unregister-space")
+    zone = Space(id="zone")
+    world.add_space(zone)
+    world.register_object(zone)
+    world.enable_authority_mode("secret")
+
+    world.unregister_object("zone", authority_token="secret")
+
+    with pytest.raises(PermissionError):
+        zone.attributes["kind"] = "changed"
+
+
+# ---------------------------------------------------------------------------
+# Deep copy of a world
+# ---------------------------------------------------------------------------
+
+
+def test_deepcopy_world_rebinds_guards_to_the_copy():
+    """A copied world guards its own copied objects, independently."""
+    world = World(id="world-copy-1")
+    world.add_space(Space(id="zone"))
+    actor = Actor(id="actor-1", attributes={"profile": {"k": 1}})
+    world.register_object(actor)
+    world.enable_authority_mode("secret")
+
+    clone = copy.deepcopy(world)
+    cloned_actor = clone.model_registry.get("actor-1")
+
+    assert clone is not world
+    assert cloned_actor is not actor
+    with pytest.raises(PermissionError):
+        cloned_actor.attributes["profile"]["k"] = 2
+    with pytest.raises(PermissionError):
+        clone.get_space("zone").attributes["kind"] = "changed"
+    with pytest.raises(PermissionError):
+        clone.model_registry.register(Actor(id="intruder"))
+
+    # Unlocking the copy leaves the original locked.
+    clone.disable_authority_mode("secret")
+    cloned_actor.attributes["profile"]["k"] = 2
+    with pytest.raises(PermissionError):
+        actor.attributes["profile"]["k"] = 3
+
+    assert actor.attributes["profile"]["k"] == 1
+    assert cloned_actor.attributes["profile"]["k"] == 2
+
+
+def test_deepcopy_world_copies_each_object_once():
+    """Copying a world is linear: no object is copied more than once."""
+
+    class CountingSpace(Space):
+        copies = 0
+
+        def __deepcopy__(self, memo):
+            type(self).copies += 1
+            return super().__deepcopy__(memo)
+
+    world = World(id="world-copy-2")
+    for index in range(20):
+        world.add_space(CountingSpace(id=f"zone-{index:02d}"))
+
+    clone = copy.deepcopy(world)
+
+    assert CountingSpace.copies == 20
+    assert sorted(clone.space_object_graph.spaces) == sorted(
+        world.space_object_graph.spaces
+    )
+
+
+def test_add_object_to_space_is_all_or_nothing():
+    """An unknown sub-space must not leave the object registered."""
+    world = World(id="world-atomic-1")
+    world.add_space(Space(id="zone"))
+    actor = Actor(id="actor-1")
+
+    with pytest.raises(ValueError, match="does not exist in the graph"):
+        world.add_object_to_space(actor, "missing-zone")
+
+    assert world.model_registry.exists("actor-1") is False
+    assert world.space_object_graph.object_memberships == []
+
+    world.add_object_to_space(actor, "zone")
+
+    assert world.model_registry.get("actor-1") is actor
+    assert world.space_object_graph.list_objects_in_space("zone") == ["actor-1"]
+
+
+def test_add_object_to_space_checks_authority_before_anything_else():
+    """Without the token nothing is checked, registered or placed."""
+    world = World(id="world-atomic-2")
+    world.add_space(Space(id="zone"))
+    world.enable_authority_mode("secret")
+
+    with pytest.raises(PermissionError):
+        world.add_object_to_space(Actor(id="actor-1"), "missing-zone")
+    with pytest.raises(PermissionError):
+        world.add_object_to_space(Actor(id="actor-1"), "zone")
+
+    world.add_object_to_space(Actor(id="actor-1"), "zone", authority_token="secret")
+
+    assert world.model_registry.exists("actor-1") is True
+
+
+def test_from_context_reports_a_wrongly_typed_generation_result(monkeypatch):
+    """The shared from_context tail names the class that was asked for."""
+    import ometeotl_core.generation as generation_module
+
+    class _WrongTypePipeline:
+        def __init__(self, *, validation_pipeline):
+            del validation_pipeline
+
+        def generate(self, generation_context):
+            del generation_context
+
+            class _Result:
+                generated = Actor(id="not-a-world")
+                validation = None
+
+            return _Result()
+
+    monkeypatch.setattr(
+        generation_module, "ContextualGenerationPipeline", _WrongTypePipeline
+    )
+
+    with pytest.raises(
+        TypeError, match="World.from_context expected generated World, got Actor"
+    ):
+        World.from_context({"id": "world-wrong-type"})
+
+
+def test_unregistered_nested_world_guards_itself_again():
+    """A world released by its parent keeps its own authority boundary."""
+    parent = World(id="world-parent")
+    child = World(id="world-child")
+    parent.register_object(child)
+    child.enable_authority_mode("child-secret")
+
+    parent.unregister_object("world-child")
+
+    assert child._mutation_guard == child._assert_bound_object_mutation_allowed
+    with pytest.raises(PermissionError):
+        child.attributes["kind"] = "changed"
+    child.disable_authority_mode("child-secret")
+    child.attributes["note"] = "editable again"
+    assert child.attributes["note"] == "editable again"
+
+
+def test_authority_token_comparison_never_raises_on_unencodable_text():
+    """A token with lone surrogates is compared, not turned into an error."""
+    world = World(id="world-token-surrogate")
+    world.enable_authority_mode("secret")
+
+    with pytest.raises(PermissionError):
+        world.add_space(Space(id="ko"), authority_token="\ud800 not utf-8")
+
+    odd = World(id="world-token-odd")
+    odd.enable_authority_mode("\ud800 odd token")
+    odd.add_space(Space(id="ok"), authority_token="\ud800 odd token")
+    assert odd.get_space("ok") is not None

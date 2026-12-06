@@ -9,8 +9,6 @@ Test 2 covers a concrete 2-actor game world:
 
 import json
 
-from tests.ometeotl_core._artifact_utils import write_json_artifact, write_text_artifact
-
 from ometeotl_core.game.utility import StrategyRanker, WeightedSumUtility
 from ometeotl_core.generation import (
     ContextualGenerationPipeline,
@@ -30,6 +28,7 @@ from ometeotl_core.model.projection import ProjectedPerceptionState
 from ometeotl_core.model.resources import Resource
 from ometeotl_core.model.strategies import Strategy, StrategyNode, StrategyOutcomeBranch
 from ometeotl_core.model.world import World
+from tests.ometeotl_core._artifact_utils import write_json_artifact, write_text_artifact
 
 
 def test_generation_roundtrip_full_chain():
@@ -167,8 +166,12 @@ def test_generation_roundtrip_full_chain():
     assert restored.id == "world-roundtrip-1"
     assert restored.get_space("zone-north") is not None
     assert restored.get_space("zone-south") is not None
-    assert "player-red" in restored.space_object_graph.list_objects_in_space("zone-north")
-    assert "player-blue" in restored.space_object_graph.list_objects_in_space("zone-south")
+    assert "player-red" in restored.space_object_graph.list_objects_in_space(
+        "zone-north"
+    )
+    assert "player-blue" in restored.space_object_graph.list_objects_in_space(
+        "zone-south"
+    )
     assert isinstance(restored.model_registry.get("player-red"), Actor)
     assert isinstance(restored.model_registry.get("supply-depot"), Resource)
 

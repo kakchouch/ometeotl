@@ -9,7 +9,7 @@ Local role:
 Module-level factory function that reconstructs any [ModelObject](/ometeotl/documentation/class-reference/model/base/model-object/) subclass from its canonical serialized dict.
 
 Big-picture role:
-Single deserialization entry point used by [WorldModelRegistry.from_dict](/ometeotl/documentation/class-reference/model/registry/world-model-registry/) and by [AuthorityCommandHandler](/ometeotl/documentation/class-reference/core/authority-command-handler/) when replaying serialized state.
+Single deserialization entry point used by [WorldModelRegistry.from_dict](/ometeotl/documentation/class-reference/model/registry/world-model-registry/) and by [AuthorityCommandHandler](/ometeotl/documentation/class-reference/generic/authority-command-handler/) when replaying serialized state.
 
 Signature:
 ```python

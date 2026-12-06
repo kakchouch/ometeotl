@@ -15,6 +15,7 @@ remain out of scope for this iteration.
 
 from __future__ import annotations
 
+import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Optional, Union
@@ -24,8 +25,10 @@ from .base import (
     JsonMap,
     _canonical_json_map,
     _dict_from_data,
-    _str_from_data,
+    _nested_list_from_data,
+    _require_mapping_payload,
     _require_non_empty,
+    _str_from_data,
 )
 from .perception import Perception
 
@@ -76,13 +79,13 @@ class UtilityFrame:
             ),
             "framework_id": self.framework_id,
             "criteria_labels": list(self.criteria_labels),
-            "metadata": dict(self.metadata),
+            "metadata": _canonical_json_map(self.metadata),
         }
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "UtilityFrame":
         """Reconstruct a utility frame from mapping data."""
-        raw_value = data.get("value")
+        raw_value = _require_mapping_payload(data).get("value")
         if isinstance(raw_value, list):
             value: Union[float, list[float]] = [float(v) for v in raw_value]
         else:
@@ -92,7 +95,7 @@ class UtilityFrame:
             value=value,
             framework_id=_str_from_data(data, "framework_id", ""),
             criteria_labels=[
-                str(label) for label in (data.get("criteria_labels") or [])
+                str(label) for label in _nested_list_from_data(data, "criteria_labels")
             ],
             metadata=_dict_from_data(data, "metadata"),
         )
@@ -247,12 +250,17 @@ class UtilityFunction(ABC):
                 continue
 
             try:
-                resolved[metric_key] = float(raw)
-            except (TypeError, ValueError):
+                numeric = float(raw)
+                if math.isnan(numeric):
+                    # NaN compares false with everything: one NaN metric would
+                    # make every ranking built on it order-dependent.
+                    raise ValueError("NaN cannot be ranked")
+                resolved[metric_key] = numeric
+            except (OverflowError, TypeError, ValueError) as exc:
                 if strict_invalid:
                     raise ValueError(
                         f"Metric '{metric_key}' has non-numeric value under strict mode"
-                    )
+                    ) from exc
                 resolved[metric_key] = default_for_missing
                 if metric_key not in missing_metrics:
                     missing_metrics.append(metric_key)

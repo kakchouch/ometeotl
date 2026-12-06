@@ -18,8 +18,9 @@ Parameters and fields (`ContextualGenerationPipeline`):
 - `validation_pipeline: ValidationPipeline | None` — optional validation pipeline; only runs when `context.validate=True`
 
 Methods (`ContextualGenerationPipeline`):
-- `generate(context, *, world=None) -> GenerationResult` — full pipeline: rules → build → register → validate
-- `generate_from_text_response(context, *, raw_response, ...)` — parses an LLM text response into context overrides then delegates to `generate`
+- `generate(context, *, world=None) -> GenerationResult` — full pipeline: rules → build → validate → register
+- `generate_from_text_response(context, *, raw_response, llm_adapter, fallback_to_base=True, world=None)` — parses an LLM text response into context overrides through `llm_adapter`, then delegates to `generate`
+- `generate_hybrid(context, *, llm_adapter, prompt_template=None, fallback_to_base=True, world=None)` — calls the LLM through `llm_adapter`, then delegates to `generate`
 
 Parameters and fields (`GenerationResult`, dataclass):
 - `generated: Any` — the model object produced by the builder
@@ -34,7 +35,9 @@ Notes:
 - Supported `context.registration_policy` values: `"none"`, `"if_available"`, `"require"`.
 - `applied_rule_names` reflects the rule set configuration, not which predicates fired.
 - Validation only runs when `context.validate=True` **and** a `validation_pipeline` is provided.
-- The pipeline does not call `LLMGenerationAdapter` automatically; callers must chain it explicitly.
+- **Validation gates writes.** When validation runs and fails, nothing is committed: a created object is not registered, and an update is not written to its target. The result still carries the generated object, the validation outcome and repair suggestions.
+- Updates (`partial_update`, `corrective_update`) under validation are first applied to a deep copy of the target; the real target is written only once that copy validates.
+- `generate` does not call `LLMGenerationAdapter`; `generate_hybrid` and `generate_from_text_response` do, and inherit its override allowlist (a model response cannot change `operation`, `target_id` or `validate` by default).
 
 See also:
 - [GenerationContext](/ometeotl/documentation/class-reference/generation/generation-context/)
@@ -72,8 +75,8 @@ if result.validation:
 ```
 GenerationContext
     → GenerationRuleSet.apply()        # constraint propagation and normalization
-    → build_from_context()             # kind dispatch → builder
-    → registration_policy check        # optional world registry update
+    → build_from_context()             # kind dispatch → builder (or update on a copy)
     → ValidationPipeline.validate()    # optional; only when context.validate=True
+    → registration / update write      # only if validation passed or did not run
     → GenerationResult
 ```

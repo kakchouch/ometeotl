@@ -6,7 +6,7 @@ Source:
 - [src/ometeotl_core/generic/authority.py](https://github.com/kakchouch/ometeotl/blob/main/src/ometeotl_core/generic/authority.py)
 
 Local role:
-Outcome container returned by [AuthorityCommandHandler](/ometeotl/documentation/class-reference/core/authority-command-handler/) after processing a [CommandEnvelope](/ometeotl/documentation/class-reference/core/command-envelope/).
+Outcome container returned by [AuthorityCommandHandler](/ometeotl/documentation/class-reference/generic/authority-command-handler/) after processing a [CommandEnvelope](/ometeotl/documentation/class-reference/generic/command-envelope/).
 
 Big-picture role:
 Stable contract for accepted/rejected command execution against [World](/ometeotl/documentation/class-reference/model/world/world/).
@@ -38,4 +38,4 @@ else:
 ```
 
 See also:
-- [AuditEntry](/ometeotl/documentation/class-reference/core/audit-entry/)
+- [AuditEntry](/ometeotl/documentation/class-reference/generic/audit-entry/)
