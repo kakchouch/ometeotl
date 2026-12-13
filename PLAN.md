@@ -44,6 +44,89 @@ Every task carries a difficulty, a model and an effort level.
 | 1.4 | Solver-facing game structures beyond ranking / best-response | ●●●●○ (shapes the public game API) | `claude-opus-5-5` | `xhigh` |
 | 1.5 | Additional end-to-end example worlds | ●○○○○ | `claude-haiku-5-5` / `claude-sonnet-5-5` | `medium` |
 
+### 1.4 — Design: ordinal solution concepts on normal-form games
+
+**Status:** validated (2026-12-13) · 1.4.0 done (F-41, F-42 in `specs_EN.md` / `specs_FR.md`).
+
+#### What the code offers today
+
+- `NormalFormGame` (`game/normal_form.py`) is a flat `payoff_vectors` list. `payoffs_for_profile`
+  is a linear scan, and nothing checks that the matrix is complete (one vector per profile,
+  one frame per player) when the game is built directly.
+- `BestResponseCalculator` (`game/best_response.py`) scans every vector on each call.
+- Payoffs are `UtilityFrame`s, possibly multi-criteria (G-6). The only comparison is
+  `preference_sort_key`: the comparison vector (`_extract_comparison_vector`), compared
+  lexicographically, higher is better. That is an **ordinal total preorder**: no addition,
+  no scaling, no probability.
+- `IndependentPayoffFunction` evaluates each (player, strategy) once per profile: n·kⁿ
+  evaluations where n·k suffice (open ticket, `TICKETS.md` › Game).
+
+#### Guiding principle
+
+**Only concepts that the existing preference order supports.** The game layer compares frames;
+it never adds them. Every concept below needs only "is a better than, worse than or as good as
+b for this player", so it works unchanged for scalar and lexicographic multi-criteria
+utilities, and imposes no purpose (P-1, A-23).
+
+#### Decisions to validate
+
+1. **Scope: ordinal concepts only.** Strict and weak dominance with iterated elimination,
+   pure-strategy Nash equilibria, maxmin (security) strategies, Pareto-optimal profiles.
+   *Out of scope:* mixed strategies and mixed equilibria (they need cardinal utilities and
+   linear programming: an adapter, `stochastic_numpy` or a future `game_*` one), correlated
+   equilibria, extensive form and subgames (G-5, G-10: they need the objective transition of
+   Roadmap 2), imperfect-information games built from perceptions (G-4).
+2. **One comparison.** A single `compare_frames(a, b) -> -1 | 0 | 1` next to
+   `preference_sort_key`, on the same comparison vector; two frames of one player with
+   vectors of different lengths are a `ValueError`, never a silent tuple comparison.
+   `preference_sort_key` stays the tie-break for rankings.
+3. **One analyzer over a checked, indexed matrix.** `NormalFormAnalyzer(game)` checks once that
+   the matrix is complete (every profile of the Cartesian product exactly once, a frame for
+   every player, a consistent vector length per player) and raises `ValueError` otherwise; it
+   indexes vectors by strategy-id tuple in player order (O(1) lookup). Its methods:
+   `dominated_strategies(actor_id, *, weak=False)`, `iterated_elimination(*, weak=False)`,
+   `pure_nash_equilibria()`, `maxmin_strategies(actor_id)`, `pareto_optimal_profiles()`.
+   `BestResponseCalculator.compute` and `payoffs_for_profile` reuse the same index (results
+   unchanged, pinned by the existing tests).
+4. **Deterministic, reproducible procedures (F-1).**
+   - Weak-dominance elimination is order-dependent in theory; the procedure is fixed:
+     each round removes, for **every** player at once, all strategies dominated in the
+     current reduced game; rounds repeat until none is removed. Strict dominance gives
+     the same result whatever the order.
+   - Every result is a frozen dataclass with `to_dict()`, ordered canonically (players in
+     game order, strategy ids ascending, profiles by their tuple of strategy ids in player
+     order), and records the
+     dominator and round of each elimination.
+   - An equilibrium is a profile where no player has a **strictly** preferred deviation;
+     ties do not break an equilibrium.
+5. **Batch payoff hook.** `PayoffFunction.evaluate_all(profiles, players, context)`, whose
+   default calls `evaluate` per profile (existing subclasses unchanged).
+   `IndependentPayoffFunction` overrides it to evaluate each (player, strategy) once, and
+   `from_game_state` calls it. Closes the n·kⁿ ticket.
+6. **Size guard, caller-chosen.** `from_game_state(..., max_profiles=None)`: when given, a
+   product of strategy counts above it is refused before anything is evaluated.
+7. **Spec:** F-37…F-40 are reserved by Roadmap 2, so this adds **F-41** (ordinal solution
+   concepts over a complete normal-form game) and **F-42** (deterministic procedures and
+   canonical results), and updates item 9 and TODO 4 of "Current repository state".
+
+#### Tasks
+
+| # | Task | Difficulty | Model | Effort |
+|---|---|---|---|---|
+| 1.4.0 | ~~Spec amendment F-41, F-42 (text only)~~ **done 2026-12-13** | ●●●○○ (fixes the public contract) | `claude-opus-5-5` | `high` |
+| 1.4.1 | `compare_frames`, batch payoff hook, `max_profiles` | ●●○○○ | `claude-sonnet-5-5` | `high` |
+| 1.4.2 | `NormalFormAnalyzer`: completeness check, index, best response on the index | ●●●○○ (a silently incomplete matrix is the risk) | `claude-sonnet-5-5` | `xhigh` |
+| 1.4.3 | Dominance and iterated elimination | ●●●○○ (weak-dominance procedure must be exactly the specified one) | `claude-sonnet-5-5` | `xhigh` |
+| 1.4.4 | Pure Nash, maxmin, Pareto | ●●○○○ | `claude-sonnet-5-5` | `high` |
+| 1.4.5 | Result artifacts, doc-site, spec state | ●○○○○ | `claude-sonnet-5-5` | `medium` |
+
+Verification for 1.4.3–1.4.4: classic games with known answers (prisoner's dilemma, matching
+pennies: no pure equilibrium, coordination: two, a game where only weak dominance removes
+anything, a 3-player game), multi-criteria frames where lexicographic order decides,
+every permutation of strategy order giving the same result and of player order the same
+answers (listed in the new player order), and an
+incomplete or inconsistent matrix refused with `ValueError`.
+
 ---
 
 ## Roadmap 2 — Objective transition

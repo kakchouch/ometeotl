@@ -93,6 +93,9 @@
 - **F-34. Priorité d’implémentation** : la V1 doit prouver la chaîne complète représentation → validation → export → génération → jeu.
 - **F-35. Noyau minimal** : la V1 doit d’abord livrer le noyau abstrait, JSON canonique, YAML, validation de base, génération contextuelle minimale et interface théorie des jeux minimale.
 - **F-36. Exemples de référence** : la V1 doit inclure au moins deux exemples : un monde simple et un cas multi-acteurs hiérarchique.
+- F-37 à F-40 sont réservées à la transition objective (`PLAN.md`, Roadmap 2).
+- **F-41. Concepts de solution ordinaux** : sur un jeu sous forme normale complet, la couche game doit calculer, quel que soit le nombre de joueurs, les stratégies strictement et faiblement dominées et leur élimination itérée, les équilibres de Nash en stratégies pures, les stratégies maxmin (de sécurité) et les profils Pareto-optimaux. Elle ne doit utiliser que l'ordre de préférence de chaque joueur entre deux cadres d'utilité (meilleur, pire ou équivalent) et ne jamais additionner, mettre à l'échelle ni moyenner des utilités, afin que les utilités scalaires et multicritères lexicographiques soient analysées de la même façon. Une matrice à laquelle manque un profil ou un gain, qui contient un profil en double, ou dont un joueur ne peut pas comparer les utilités, doit être rejetée avec un diagnostic explicite. Les concepts qui exigent des utilités cardinales (stratégies et équilibres mixtes) restent hors du cœur et relèvent d'un adaptateur.
+- **F-42. Analyse de jeu déterministe** : un résultat d'analyse doit être sérialisable et déterministe : un même jeu donne le même résultat quel que soit l'ordre de ses stratégies, présenté dans un ordre canonique. Une procédure dont le résultat dépend d'un ordre fixe cet ordre dans sa définition : l'élimination par dominance faible retire, à chaque tour, toutes les stratégies dominées de tous les joueurs à la fois, et se répète jusqu'à ce qu'un tour ne retire rien. Un profil cesse d'être un équilibre seulement si un joueur dispose d'une déviation unilatérale strictement préférée ; l'indifférence ne le rompt pas.
 
 ## V1 prioritaire
 
@@ -360,7 +363,7 @@ La V1 est validée sur la chaîne complète : ontologie, perception, projection,
 1. Fait : `ometeotl_adapters/spatial_shapely/` (`SpatialBackend` + `SpatialIndex` adossés à Shapely, voir l'item 17 ci-dessus).
 2. Fait : `ometeotl_adapters/networks_networkx/` (`Graph` + `GraphBackend` adossés à NetworkX, voir l'item 18 ci-dessus).
 3. Fait : test d’intégration complet du pipeline de génération (context → pipeline → objets générés → export IO → `to_llm_view()` → parse → validate, voir l'item 19 ci-dessus).
-4. Étendre la couche game au-delà des primitives actuelles d’utilité/ranking avec des structures orientées solveur.
+4. Étendre la couche game au-delà des primitives actuelles d’utilité/ranking avec les concepts de solution ordinaux de F-41 et F-42 (dominance, équilibres de Nash purs, maxmin, optimalité de Pareto ; `PLAN.md` 1.4). Les stratégies mixtes sont laissées à un adaptateur.
 5. Étendre `examples/` avec des démonstrations de bout en bout supplémentaires au-delà de la série de labs existante.
 
 ## Status

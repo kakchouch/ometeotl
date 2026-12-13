@@ -93,6 +93,9 @@
 - **F-34. Implementation priority** V1 must prove the full chain representation → validation → export → generation → game.
 - **F-35. Minimal core** V1 must first deliver the abstract core, canonical JSON, YAML, basic validation, minimal contextual generation, and a minimal game-theory interface.
 - **F-36. Reference examples** V1 must include at least two examples: a simple world and a hierarchical multi-actor case.
+- F-37 to F-40 are reserved for the objective transition (`PLAN.md`, Roadmap 2).
+- **F-41. Ordinal solution concepts** on a complete normal-form game, the game layer must compute, for any number of players, the strictly and the weakly dominated strategies and their iterated elimination, the pure-strategy Nash equilibria, the maxmin (security) strategies and the Pareto-optimal profiles. It must use only each player's preference order between two utility frames (better, worse or as good) and never add, scale or average utilities, so that scalar and lexicographic multi-criteria utilities are analysed alike. A matrix with a missing or duplicated profile, a missing payoff, or utilities a player cannot compare must be rejected with an explicit diagnosis. Concepts that need cardinal utilities (mixed strategies and mixed equilibria) stay outside the core and belong in an adapter.
+- **F-42. Deterministic game analysis** an analysis result must be serializable and deterministic: the same game gives the same result whatever the order of its strategies, listed in a canonical order. A procedure whose outcome depends on an order fixes that order in its definition: weak-dominance elimination removes, in each round, every dominated strategy of every player at once, and repeats until a round removes nothing. A profile stops being an equilibrium only when some player has a strictly preferred unilateral deviation; indifference does not break it.
 
 ## V1 priority
 
@@ -209,5 +212,5 @@ The repository now contains a broader functional V1-incremental core spanning mo
 1. Done: `ometeotl_adapters/spatial_shapely/` (Shapely-backed `SpatialBackend` + `SpatialIndex`).
 2. Done: `ometeotl_adapters/networks_networkx/` (NetworkX-backed `Graph` + `GraphBackend`).
 3. Done: full generation roundtrip integration test covering the complete chain (context → pipeline → generated objects → IO export → `to_llm_view()` → parse → validate), next to the 2-actor game scenario wiring goals, strategies and utility ranking end to end (`tests/ometeotl_core/integration/`).
-4. Extend the game layer beyond the current utility/ranking primitives with solver-facing structures.
+4. Extend the game layer beyond the current utility/ranking primitives with the ordinal solution concepts of F-41 and F-42 (dominance, pure Nash equilibria, maxmin, Pareto optimality). Mixed strategies are left to an adapter.
 5. Extend `examples/` with additional end-to-end demo worlds beyond the existing lab series.
