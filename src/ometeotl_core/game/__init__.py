@@ -15,6 +15,12 @@ from .normal_form import (
     PayoffVector,
     StrategyProfile,
 )
+from .solutions import (
+    MaxminResult,
+    ParetoResult,
+    PureNashResult,
+    StrategySecurity,
+)
 from .utility import (
     LexicographicUtility,
     RankedStrategy,
@@ -42,4 +48,8 @@ __all__ = [
     "DominatedStrategy",
     "DominatedStrategiesResult",
     "IteratedEliminationResult",
+    "PureNashResult",
+    "MaxminResult",
+    "StrategySecurity",
+    "ParetoResult",
 ]

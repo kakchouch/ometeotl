@@ -33,10 +33,10 @@ from tests.ometeotl_core.game._dominance_games import (
     MATCHING_PENNIES,
     PRISONERS_DILEMMA,
     Spec,
-    build_game,
+    big_game,
     game_of,
     lexicographic_game,
-    make_frame,
+    random_game,
     record_of,
     strict_result,
     surviving_of,
@@ -206,29 +206,6 @@ def _reference(game: NormalFormGame, weak: bool):
             alive[actor] = [s for s in alive[actor] if s not in removed[actor]]
 
 
-def _random_game(seed: int) -> NormalFormGame:
-    """Small games full of ties: scalars, vectors or comparison values."""
-    rng = random.Random(seed)
-    ids = {
-        f"a{i}": [f"s{j}" for j in range(rng.randint(1, 4))]
-        for i in range(rng.randint(1, 3))
-    }
-    kind = rng.choice(["scalar", "vector", "comparison values"])
-    width = {a: rng.randint(1, 3) if kind != "scalar" else 1 for a in ids}
-
-    def frame(actor):
-        numbers = [rng.choice((0.0, -0.0, 1.0, 2.0)) for _ in range(width[actor])]
-        if kind == "scalar":
-            return make_frame(numbers[0], actor)
-        if kind == "vector":
-            return make_frame(numbers, actor, [f"c{i}" for i in range(width[actor])])
-        return make_frame(
-            float(rng.randint(0, 9)), actor, metadata={"comparison_values": numbers}
-        )
-
-    return build_game(ids, lambda choice: {a: frame(a) for a in ids})
-
-
 RANDOM_SEEDS = range(150)
 
 
@@ -236,7 +213,7 @@ RANDOM_SEEDS = range(150)
 def test_the_fast_procedure_matches_the_reference_on_random_games(weak):
     deep = 0
     for seed in RANDOM_SEEDS:
-        game = _random_game(seed)
+        game = random_game(seed)
         rounds, eliminations, alive = _reference(game, weak)
         result = NormalFormAnalyzer(game).iterated_elimination(weak=weak)
         assert (result.rounds, record_of(result), surviving_of(result)) == (
@@ -251,7 +228,7 @@ def test_the_fast_procedure_matches_the_reference_on_random_games(weak):
 @pytest.mark.parametrize("weak", [False, True])
 def test_every_player_keeps_at_least_one_strategy(weak):
     for seed in RANDOM_SEEDS:
-        game = _random_game(seed)
+        game = random_game(seed)
         result = NormalFormAnalyzer(game).iterated_elimination(weak=weak)
         assert list(result.surviving) == [p.actor.id for p in game.players], seed
         for player in game.players:
@@ -263,7 +240,7 @@ def test_every_player_keeps_at_least_one_strategy(weak):
 
 def test_strict_and_weak_single_steps_follow_the_reference_on_random_games():
     for seed in RANDOM_SEEDS:
-        game = _random_game(seed)
+        game = random_game(seed)
         analyzer = NormalFormAnalyzer(game)
         for weak in (False, True):
             first_round = [e for e in _reference(game, weak)[1] if e[0] == 1]
@@ -278,7 +255,7 @@ def test_strict_and_weak_single_steps_follow_the_reference_on_random_games():
 @pytest.mark.parametrize("seed", range(40))
 def test_the_cached_comparison_vectors_order_like_compare_frames(seed):
     """What the analyzer compares is what compare_frames compares (-0.0 included)."""
-    game = _random_game(seed)
+    game = random_game(seed)
     analyzer = NormalFormAnalyzer(game)
     players = analyzer.player_ids
     comparison = analyzer._comparison  # pylint: disable=protected-access
@@ -365,17 +342,6 @@ def test_dominance_on_a_game_built_by_from_game_state():
 # ---------------------------------------------------------------------------
 
 
-def _big_game(payoff) -> NormalFormGame:
-    """Four players, six strategies each: 1296 profiles."""
-    ids = {f"a{i}": [f"s{j}" for j in range(6)] for i in range(4)}
-
-    def payoff_of(choice):
-        picks = [int(choice[a][1:]) for a in ids]
-        return {a: make_frame(float(payoff(i, picks)), a) for i, a in enumerate(ids)}
-
-    return build_game(ids, payoff_of)
-
-
 @pytest.mark.parametrize(
     "payoff, rounds, left",
     [
@@ -399,7 +365,7 @@ def test_weak_elimination_of_a_1296_profile_game_stays_within_its_cost(
         calls.append(None)
         return _compare_vectors(a, b)
 
-    analyzer = NormalFormAnalyzer(_big_game(payoff))
+    analyzer = NormalFormAnalyzer(big_game(payoff))
     monkeypatch.setattr(dominance, "_compare_vectors", counting)
     result = analyzer.iterated_elimination(weak=True)
 

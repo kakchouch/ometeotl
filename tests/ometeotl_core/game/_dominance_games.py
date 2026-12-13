@@ -6,6 +6,7 @@ be checked by hand.
 """
 
 import itertools
+import random
 from typing import NamedTuple
 
 from ometeotl_core.game.analysis import NormalFormAnalyzer
@@ -251,3 +252,37 @@ def lexicographic_game(vector_order=None) -> NormalFormGame:
 
     ids = {"p1": ["x", "y", "w"], "p2": ["u", "v"]}
     return build_game(ids, payoff_of, vector_order)
+
+
+def random_game(seed: int) -> NormalFormGame:
+    """Small seeded games full of ties: scalars, vectors or comparison values."""
+    rng = random.Random(seed)
+    ids = {
+        f"a{i}": [f"s{j}" for j in range(rng.randint(1, 4))]
+        for i in range(rng.randint(1, 3))
+    }
+    kind = rng.choice(["scalar", "vector", "comparison values"])
+    width = {a: rng.randint(1, 3) if kind != "scalar" else 1 for a in ids}
+
+    def frame(actor):
+        numbers = [rng.choice((0.0, -0.0, 1.0, 2.0)) for _ in range(width[actor])]
+        if kind == "scalar":
+            return make_frame(numbers[0], actor)
+        if kind == "vector":
+            return make_frame(numbers, actor, [f"c{i}" for i in range(width[actor])])
+        return make_frame(
+            float(rng.randint(0, 9)), actor, metadata={"comparison_values": numbers}
+        )
+
+    return build_game(ids, lambda choice: {a: frame(a) for a in ids})
+
+
+def big_game(payoff) -> NormalFormGame:
+    """Four players, six strategies each: 1296 profiles."""
+    ids = {f"a{i}": [f"s{j}" for j in range(6)] for i in range(4)}
+
+    def payoff_of(choice):
+        picks = [int(choice[a][1:]) for a in ids]
+        return {a: make_frame(float(payoff(i, picks)), a) for i, a in enumerate(ids)}
+
+    return build_game(ids, payoff_of)

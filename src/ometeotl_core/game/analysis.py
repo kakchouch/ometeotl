@@ -31,6 +31,7 @@ from typing import Any, Sequence
 from ometeotl_core.model.strategies import Strategy
 from ometeotl_core.model.utility import UtilityFrame
 
+from ._profiles import profile_dict, with_strategy
 from .best_response import (
     BestResponseResult,
     _opponent_strategy_ids,
@@ -45,6 +46,17 @@ from .dominance import (
 )
 from .game_state import PlayerProfile, _require_players
 from .normal_form import NormalFormGame, PayoffVector, ProfileKey, StrategyProfile
+from .solutions import (
+    MaxminResult,
+    ParetoResult,
+    PlayerRanking,
+    PureNashResult,
+    RankTable,
+    maxmin_strategies,
+    pareto_optimal_profiles,
+    pure_nash_equilibria,
+    rank_vectors,
+)
 from .utility import _finite_comparison_vector, _require_mutually_comparable
 
 
@@ -121,6 +133,10 @@ class NormalFormAnalyzer:
         self._comparison: dict[str, dict[ProfileKey, ComparisonVector]] = (
             self._read_comparison_vectors()
         )
+        # Each player's ranking, computed on first use and kept: the snapshot
+        # never changes. Two threads may both compute one; they get equal
+        # rankings and the last assignment wins, so no lock is needed.
+        self._rankings: dict[str, PlayerRanking] = {}
 
     # ------------------------------------------------------------------
     # Accessors
@@ -197,14 +213,14 @@ class NormalFormAnalyzer:
         opponent_ids = _opponent_strategy_ids(
             actor_id, opponent_profile, self._strategy_sets
         )
-        # The focal slot is filled with each of the focal player's strategies.
-        cells = [opponent_ids.get(pid, "") for pid in self._player_ids]
         focal = self._player_ids.index(actor_id)
+        opponents = tuple(
+            opponent_ids[pid] for pid in self._player_ids if pid != actor_id
+        )
         responses: list[tuple[Strategy, UtilityFrame]] = []
         vectors: list[ComparisonVector] = []
         for strategy_id in self._strategy_ids[actor_id]:
-            cells[focal] = strategy_id
-            key = tuple(cells)
+            key = with_strategy(opponents, focal, strategy_id)
             vector = self._index[key]
             responses.append((vector.profile[actor_id], vector.payoffs[actor_id]))
             # Ranked on the vectors read at construction, as every analysis is.
@@ -281,12 +297,89 @@ class NormalFormAnalyzer:
         )
 
     # ------------------------------------------------------------------
+    # Pure Nash, maxmin, Pareto
+    # ------------------------------------------------------------------
+
+    def pure_nash_equilibria(self) -> PureNashResult:
+        """Return the pure-strategy Nash equilibria of the game.
+
+        A profile is an equilibrium when no player has a STRICTLY preferred
+        unilateral deviation: every player's strategy is among its best
+        responses (all the strategies tied at the top of its order) to the
+        others' strategies. Indifference does not break an equilibrium (F-42).
+        Only the players' order on their utility frames is read; utilities are
+        never added or averaged. The result lists the equilibria ordered by
+        their tuple of strategy ids in player order, whatever the order of the
+        strategies and of the payoff vectors; it is empty when there is none
+        in pure strategies (mixed equilibria need cardinal utilities and are
+        out of scope).
+
+        Cost: one ranking of the vectors per player (kept for every later
+        analysis of this analyzer), then O(n * P) integer comparisons and the
+        O(n^2 * P) work of building each profile's tuple of opponents, n the
+        players and P the profiles.
+        """
+        return pure_nash_equilibria(self._player_ids, self._rank_tables())
+
+    def maxmin_strategies(self, actor_id: str) -> MaxminResult:
+        """Return the maxmin (security) strategies of ``actor_id``.
+
+        The worst outcome of a strategy is the least preferred of its outcomes
+        over every profile of the opponents; the maxmin strategies are those
+        whose worst outcome is the best of these. That outcome is the security
+        level, reported as its comparison vector. The result also lists, for
+        each strategy (ascending by id), its worst outcome and the opponent
+        profiles that attain it. With no opponent the maxmin strategies are the
+        player's best strategies.
+
+        Cost: one ranking of the player's vectors (kept), then one pass over
+        its profiles.
+
+        Raises:
+            ValueError: ``actor_id`` is not a player of the game.
+        """
+        self._require_player(actor_id)
+        return maxmin_strategies(
+            actor_id, self._player_ids, self._strategy_ids, self._ranking(actor_id)
+        )
+
+    def pareto_optimal_profiles(self) -> ParetoResult:
+        """Return the profiles that no other profile Pareto-dominates.
+
+        A profile ``q`` dominates ``p`` when every player likes ``q`` at least
+        as much as ``p`` and at least one prefers it strictly; profiles with
+        the same outcome for every player do not dominate each other. Each
+        player's order is its own: utilities of different players are never
+        compared, added or averaged.
+
+        Cost: one ranking per player (kept), then O(P log P) with two players,
+        whatever the game (a constant-sum game, where every profile is
+        optimal, included). With three players or more each profile is tested
+        against the current front of optimal profiles only: at most P * F
+        tests, F the number of distinct optimal outcomes (quadratic only when
+        nearly every profile is optimal with its own outcome).
+        """
+        return pareto_optimal_profiles(self._player_ids, self._rank_tables())
+
+    def _ranking(self, actor_id: str) -> PlayerRanking:
+        """Return a player's ranking of its vectors, ranked on first use only."""
+        ranking = self._rankings.get(actor_id)
+        if ranking is None:
+            ranking = rank_vectors(self._comparison[actor_id])
+            self._rankings[actor_id] = ranking
+        return ranking
+
+    def _rank_tables(self) -> list[RankTable]:
+        """Return every player's rank table, in player order."""
+        return [self._ranking(actor_id)[0] for actor_id in self._player_ids]
+
+    # ------------------------------------------------------------------
     # Checks made once, at construction
     # ------------------------------------------------------------------
 
     def _describe(self, key: Sequence[str]) -> str:
         """Return a profile as ``{actor id: strategy id}``, for a diagnosis."""
-        return str(dict(zip(self._player_ids, key, strict=True)))
+        return str(profile_dict(self._player_ids, key))
 
     def _key_of(self, ids: dict[str, Any], where: str) -> ProfileKey:
         """Return the index key of ``actor id -> strategy id``, or refuse it.

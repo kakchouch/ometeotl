@@ -34,12 +34,12 @@ removes them all at once, and the rounds repeat until one removes nothing.
 
 from __future__ import annotations
 
-import itertools
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
 
+from ._profiles import opponent_profiles, with_strategy
 from .normal_form import ProfileKey
 from .utility import _compare_vectors
 
@@ -202,12 +202,10 @@ def _dominators_by_strategy(
     O(k^2 * m) comparisons at worst.
     """
     own = alive[position]
-    opponents = list(
-        itertools.product(*(ids for i, ids in enumerate(alive) if i != position))
-    )
+    opponents = opponent_profiles(alive, position)
     rows: dict[str, list[ComparisonVector]] = {
         strategy_id: [
-            vectors[(*opponent[:position], strategy_id, *opponent[position:])]
+            vectors[with_strategy(opponent, position, strategy_id)]
             for opponent in opponents
         ]
         for strategy_id in own
