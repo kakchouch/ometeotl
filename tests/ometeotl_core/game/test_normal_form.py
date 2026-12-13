@@ -621,9 +621,9 @@ class TestMaxProfiles:
             )
 
     @pytest.mark.parametrize("bad", [True, False, 2.0, "4", [4]])
-    def test_non_int_limit_raises_type_error(self, bad):
-        """Non int limit raises type error."""
-        with pytest.raises(TypeError):
+    def test_non_int_limit_raises_value_error(self, bad):
+        """A non-integer limit is refused with ValueError, like every game argument."""
+        with pytest.raises(ValueError, match="max_profiles must be an integer"):
             NormalFormGame.from_game_state(
                 _make_two_player_game_state(),
                 IndependentPayoffFunction(),
@@ -635,7 +635,7 @@ class TestMaxProfiles:
         calls: list = []
         gs = _make_counted_game_state(2, 2, calls)
 
-        with pytest.raises(TypeError):
+        with pytest.raises(ValueError):
             NormalFormGame.from_game_state(
                 gs, IndependentPayoffFunction(), max_profiles=True
             )

@@ -32,6 +32,9 @@ from .utility import RankedStrategy, StrategyRanker
 # actor_id → Strategy chosen for that actor in a single profile
 StrategyProfile = dict[str, Strategy]
 
+# The strategy ids of a profile, in player order: the key of an indexed matrix.
+ProfileKey = tuple[str, ...]
+
 
 @dataclass
 class PayoffVector:
@@ -204,13 +207,17 @@ def _independent_copy(frame: UtilityFrame) -> UtilityFrame:
 
 
 def _profile_limit(value: object) -> int:
-    """Read ``max_profiles``: any integer but a bool, at least 1."""
+    """Read ``max_profiles``: any integer but a bool, at least 1.
+
+    ``ValueError`` only, wrong type included, like every argument check of the
+    game layer (``compare_frames``, ``NormalFormAnalyzer``).
+    """
     if isinstance(value, bool):
-        raise TypeError("max_profiles must be an integer or None, not a bool")
+        raise ValueError("max_profiles must be an integer or None, not a bool")
     try:
         limit = operator.index(value)
     except TypeError as exc:
-        raise TypeError(
+        raise ValueError(
             f"max_profiles must be an integer or None, got {type(value).__name__}"
         ) from exc
     if limit < 1:
@@ -322,8 +329,8 @@ class NormalFormGame:
                 any payoff is evaluated. ``None`` (default) applies no bound.
 
         Raises:
-            TypeError: ``max_profiles`` is not an integer (a bool is refused).
-            ValueError: ``max_profiles`` < 1, the game has more profiles than
+            ValueError: ``max_profiles`` is not an integer (a bool is refused)
+                or is < 1, the game has more profiles than
                 ``max_profiles``, or ``payoff_function.evaluate_all`` did not
                 return one mapping per profile holding a payoff for exactly
                 the players of that profile. The order of the results cannot be

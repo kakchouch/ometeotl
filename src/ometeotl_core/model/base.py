@@ -529,6 +529,43 @@ def _require_matching_id(key: Any, object_id: ObjectId, label: str) -> None:
         )
 
 
+def _require_id_keyed(
+    entries: Any,
+    value_type: type,
+    label: str,
+    id_of: Callable[[Any], ObjectId] = lambda value: value.id,
+) -> None:
+    """Check, at construction, an id-keyed mapping of model objects.
+
+    The rule ``from_dict`` enforces through ``_require_matching_id``, preceded
+    by the type checks that make reading an id safe: a constructor given a
+    malformed container refuses it with ``TypeError`` instead of failing with
+    an ``AttributeError`` on the first missing ``.id``.
+
+    Args:
+        entries: the mapping to check (``key -> object``).
+        value_type: the type every value must have.
+        label: names the entries in the error messages.
+        id_of: reads the id a value must be filed under (``value.id``).
+
+    Raises:
+        TypeError: ``entries`` is not a mapping, or a value is not a
+            ``value_type``.
+        ValueError: a key differs from the id of its value.
+    """
+    if not isinstance(entries, Mapping):
+        raise TypeError(
+            f"{label} entries must be a mapping, got {type(entries).__name__}"
+        )
+    for key, value in entries.items():
+        if not isinstance(value, value_type):
+            raise TypeError(
+                f"{label} '{key}' must be a {value_type.__name__}, "
+                f"got {type(value).__name__}"
+            )
+        _require_matching_id(key, id_of(value), label)
+
+
 def _required_field(data: Any, key: str, owner: str) -> Any:
     """Read a field a payload must carry, whatever its value.
 

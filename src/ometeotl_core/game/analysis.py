@@ -16,7 +16,8 @@ malformed game.
 The analyzer only reads each player's preference between two utility frames
 (``compare_frames``, ``preference_sort_key``); it never adds, scales or
 averages utilities, so scalar and lexicographic multi-criteria utilities are
-analysed alike.
+analysed alike. It reads each frame's comparison vector once, at construction,
+so the analyses compare vectors instead of validating frames again.
 """
 
 from __future__ import annotations
@@ -35,12 +36,16 @@ from .best_response import (
     _opponent_strategy_ids,
     _result_from_responses,
 )
+from .dominance import (
+    ComparisonVector,
+    DominatedStrategiesResult,
+    IteratedEliminationResult,
+    dominated_in_full_game,
+    iterated_elimination,
+)
 from .game_state import PlayerProfile, _require_players
-from .normal_form import NormalFormGame, PayoffVector, StrategyProfile
-from .utility import _require_mutually_comparable
-
-# The strategy ids of a profile, in player order: the key of the index.
-ProfileKey = tuple[str, ...]
+from .normal_form import NormalFormGame, PayoffVector, ProfileKey, StrategyProfile
+from .utility import _finite_comparison_vector, _require_mutually_comparable
 
 
 def _strategy_ids_of(player: PlayerProfile) -> list[str]:
@@ -95,7 +100,8 @@ class NormalFormAnalyzer:
     ``payoff_vector`` returns copies of the vector's mappings for that reason.
 
     Memory is one dictionary entry per profile, O(product of the players'
-    strategy counts), the size of the matrix itself.
+    strategy counts), the size of the matrix itself, plus one comparison vector
+    per player and profile.
     """
 
     def __init__(self, game: NormalFormGame) -> None:
@@ -112,6 +118,9 @@ class NormalFormAnalyzer:
         )
         self._check_complete()
         self._check_comparable()
+        self._comparison: dict[str, dict[ProfileKey, ComparisonVector]] = (
+            self._read_comparison_vectors()
+        )
 
     # ------------------------------------------------------------------
     # Accessors
@@ -128,9 +137,13 @@ class NormalFormAnalyzer:
         Raises:
             ValueError: ``actor_id`` is not a player of the game.
         """
-        if actor_id not in self._strategy_ids:
-            raise ValueError(f"Actor '{actor_id}' is not a player in this game")
+        self._require_player(actor_id)
         return list(self._strategy_ids[actor_id])
+
+    def _require_player(self, actor_id: str) -> None:
+        """Refuse an ``actor_id`` that is not a player of the game."""
+        if not isinstance(actor_id, str) or actor_id not in self._strategy_ids:
+            raise ValueError(f"Actor '{actor_id}' is not a player in this game")
 
     def payoff_vector(self, choice: Mapping[str, str]) -> PayoffVector:
         """Return the payoff vector of a profile: one lookup, no scan.
@@ -176,9 +189,10 @@ class NormalFormAnalyzer:
                 strategies are matched by id.
 
         Raises:
-            ValueError: ``actor_id`` is not a player, ``opponent_profile``
-                holds the focal actor or an actor that is not a player, lacks a
-                player, or gives an opponent a strategy that is not its own.
+            ValueError: ``actor_id`` is not a player, ``opponent_profile`` is
+                not a mapping, holds the focal actor or an actor that is not a
+                player, lacks a player, or gives an opponent a strategy that is
+                not its own.
         """
         opponent_ids = _opponent_strategy_ids(
             actor_id, opponent_profile, self._strategy_sets
@@ -187,11 +201,84 @@ class NormalFormAnalyzer:
         cells = [opponent_ids.get(pid, "") for pid in self._player_ids]
         focal = self._player_ids.index(actor_id)
         responses: list[tuple[Strategy, UtilityFrame]] = []
+        vectors: list[ComparisonVector] = []
         for strategy_id in self._strategy_ids[actor_id]:
             cells[focal] = strategy_id
-            vector = self._index[tuple(cells)]
+            key = tuple(cells)
+            vector = self._index[key]
             responses.append((vector.profile[actor_id], vector.payoffs[actor_id]))
-        return _result_from_responses(actor_id, opponent_profile, responses)
+            # Ranked on the vectors read at construction, as every analysis is.
+            vectors.append(self._comparison[actor_id][key])
+        return _result_from_responses(actor_id, opponent_profile, responses, vectors)
+
+    # ------------------------------------------------------------------
+    # Dominance
+    # ------------------------------------------------------------------
+
+    def dominated_strategies(
+        self, actor_id: str, *, weak: bool = False
+    ) -> DominatedStrategiesResult:
+        """Return the strategies of ``actor_id`` dominated in the FULL game.
+
+        Strategy ``t`` strictly dominates ``s`` when ``actor_id`` strictly
+        prefers ``t`` to ``s`` against every profile of the opponents; it
+        weakly dominates ``s`` when ``t`` is at least as good against every
+        profile and strictly better against at least one. Preference is the
+        player's own order on its utility frames (``compare_frames``, higher is
+        better); utilities are never added or averaged. Only pure strategies
+        of the same player dominate: dominance by a mixed strategy needs
+        cardinal utilities and is out of scope.
+
+        With ``weak=True`` a strategy is reported when it is weakly dominated,
+        which includes the strictly dominated ones. Each reported strategy
+        lists ALL the strategies that dominate it, ascending by id, and is
+        marked as removed in round 1: the first step of
+        ``iterated_elimination`` on the full game. The result is the same
+        whatever the order of the strategies and of the payoff vectors.
+
+        Args:
+            actor_id: the player examined.
+            weak: ``False`` (default) for strict dominance, ``True`` for weak.
+
+        Raises:
+            ValueError: ``actor_id`` is not a player, or ``weak`` is not a bool.
+        """
+        self._require_player(actor_id)
+        return dominated_in_full_game(
+            actor_id,
+            self._player_ids,
+            self._strategy_ids,
+            self._comparison,
+            weak=weak,
+        )
+
+    def iterated_elimination(self, *, weak: bool = False) -> IteratedEliminationResult:
+        """Eliminate dominated strategies round after round (F-42).
+
+        Each round examines every player in the game left by the previous
+        rounds, collects every strategy dominated in it (strictly dominated,
+        or weakly dominated with ``weak=True``; see ``dominated_strategies``),
+        and removes them ALL at once, for all players. Rounds repeat until one
+        removes nothing. The procedure is the same for strict and weak
+        dominance. Strict elimination ends in the same game whatever the order
+        of removals; weak elimination does not, which is why the simultaneous
+        order is fixed here. At least one strategy per player always survives.
+
+        The result lists, for each eliminated strategy, its player, its round
+        (from 1) and ALL its dominators in that round's game, then the
+        survivors of each player, ascending by id. Same game, same result
+        whatever the order of the strategies and of the payoff vectors; players
+        are listed in the order of the game.
+
+        Cost: per round and player, O(k^2 * m) comparisons of cached vectors,
+        k the strategies left and m the opponent profiles left.
+
+        Raises:
+            ValueError: ``weak`` is not a bool.
+        """
+        return iterated_elimination(
+            self._player_ids, self._strategy_ids, self._comparison, weak=weak
+        )
 
     # ------------------------------------------------------------------
     # Checks made once, at construction
@@ -326,3 +413,17 @@ class NormalFormAnalyzer:
                 raise ValueError(
                     f"Player '{actor_id}' has utilities it cannot compare: {exc}"
                 ) from exc
+
+    def _read_comparison_vectors(self) -> dict[str, dict[ProfileKey, ComparisonVector]]:
+        """Read, once, the vector each player's utility is compared on.
+
+        The same extraction ``compare_frames`` uses, so a cached comparison
+        always agrees with it. Called after the checks: no frame can fail here.
+        """
+        return {
+            actor_id: {
+                key: _finite_comparison_vector(vector.payoffs[actor_id], "a payoff")
+                for key, vector in self._index.items()
+            }
+            for actor_id in self._player_ids
+        }

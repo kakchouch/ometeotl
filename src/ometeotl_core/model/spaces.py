@@ -31,6 +31,7 @@ from .base import (
     _dict_from_data,
     _nested_list_from_data,
     _nested_mapping_from_data,
+    _require_id_keyed,
     _require_matching_id,
     _require_non_empty,
     _require_non_null_string,
@@ -238,8 +239,7 @@ class SpaceObjectGraph(TokenGuardedStore):
     )
 
     def __post_init__(self) -> None:
-        for space_id, space in self.spaces.items():
-            _require_matching_id(space_id, space.id, "Space graph space")
+        _require_id_keyed(self.spaces, Space, "Space graph space")
         unique_memberships = {
             self._membership_key(membership): membership
             for membership in self.object_memberships

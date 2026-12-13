@@ -79,12 +79,14 @@ def preference_sort_key(
     return tuple(-float(value) for value in comparison_values), strategy_id
 
 
-def _finite_comparison_vector(frame: UtilityFrame, side: str) -> list[float]:
+def _finite_comparison_vector(frame: UtilityFrame, side: str) -> tuple[float, ...]:
     """Read a frame's comparison values strictly, as ``ValueError`` only.
 
     Same values as ``_extract_comparison_vector``, but a value that is not a
     finite real number is refused instead of converted: ``float("1.5")`` and
-    ``float(True)`` would let a string or a flag rank as a number.
+    ``float(True)`` would let a string or a flag rank as a number. The one
+    extraction behind ``compare_frames``, and behind the vectors the analyzer
+    keeps so that it does not read every frame again for every comparison.
     """
     vector: list[float] = []
     for index, value in enumerate(_raw_comparison_values(frame)):
@@ -92,7 +94,27 @@ def _finite_comparison_vector(frame: UtilityFrame, side: str) -> list[float]:
             vector.append(_finite_float(value, f"comparison value {index} of {side}"))
         except (TypeError, ValueError) as exc:
             raise ValueError(f"Cannot compare utility frames: {exc}") from exc
-    return vector
+    return tuple(vector)
+
+
+def _compare_vectors(a: Sequence[float], b: Sequence[float]) -> int:
+    """Compare two comparison vectors of one player: ``1``, ``0`` or ``-1``.
+
+    Lexicographic, higher being better; ``-0.0`` and ``0.0`` are equal. The one
+    place that orders two vectors, so ``compare_frames`` and the analyses that
+    compare cached vectors can never disagree.
+
+    Raises:
+        ValueError: the vectors do not have the same length.
+    """
+    if len(a) != len(b):
+        raise ValueError(
+            "Compared utility frames must expose comparison vectors of the same "
+            f"length (got {len(a)} and {len(b)})"
+        )
+    if a == b:
+        return 0
+    return 1 if a > b else -1
 
 
 def _require_frame_shape(frame: Any, side: str) -> None:
@@ -158,14 +180,7 @@ def compare_frames(a: UtilityFrame, b: UtilityFrame) -> int:
             )
     vector_a = _finite_comparison_vector(a, "the first frame")
     vector_b = _finite_comparison_vector(b, "the second frame")
-    if len(vector_a) != len(vector_b):
-        raise ValueError(
-            "Compared utility frames must expose comparison vectors of the same "
-            f"length (got {len(vector_a)} and {len(vector_b)})"
-        )
-    if vector_a == vector_b:
-        return 0
-    return 1 if vector_a > vector_b else -1
+    return _compare_vectors(vector_a, vector_b)
 
 
 def _require_mutually_comparable(

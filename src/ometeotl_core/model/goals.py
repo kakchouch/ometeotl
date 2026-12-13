@@ -30,6 +30,7 @@ from .base import (
     _metadata_with_promoted_keys,
     _nested_list_from_data,
     _nested_mapping_from_data,
+    _require_id_keyed,
     _require_in,
     _require_mapping_payload,
     _require_matching_id,
@@ -236,8 +237,7 @@ class GoalDecompositionTree:
 
     def _require_keys_match_ids(self) -> None:
         """Every goal must be filed under its own id (as ``to_dict`` writes it)."""
-        for goal_id, goal in self.goals.items():
-            _require_matching_id(goal_id, goal.id, "Goal tree goal")
+        _require_id_keyed(self.goals, Goal, "Goal tree goal")
 
     def _require_valid_root(self) -> None:
         """The root must be a registered goal without a parent."""

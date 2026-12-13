@@ -29,6 +29,7 @@ from .base import (
     _dict_from_data,
     _nested_list_from_data,
     _nested_mapping_from_data,
+    _require_id_keyed,
     _require_matching_id,
     _require_non_null_mapping,
     _require_non_null_string,
@@ -258,10 +259,12 @@ class Perception:
             )
         # The same rule from_dict enforces: a perception built here must
         # re-import. Entries added later are the producer's to key correctly.
-        for space_id, perceived_space in self.perceived_spaces.items():
-            _require_matching_id(
-                space_id, perceived_space.space.id, "Perception perceived space"
-            )
+        _require_id_keyed(
+            self.perceived_spaces,
+            PerceivedSpace,
+            "Perception perceived space",
+            id_of=lambda perceived: getattr(perceived.space, "id", None),
+        )
 
     # --- Query API ----------------------------------------------------------
 

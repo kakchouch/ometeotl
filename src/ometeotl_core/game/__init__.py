@@ -2,6 +2,11 @@
 
 from .analysis import NormalFormAnalyzer
 from .best_response import BestResponseCalculator, BestResponseResult
+from .dominance import (
+    DominatedStrategiesResult,
+    DominatedStrategy,
+    IteratedEliminationResult,
+)
 from .game_state import GameState, PlayerProfile
 from .normal_form import (
     IndependentPayoffFunction,
@@ -34,4 +39,7 @@ __all__ = [
     "NormalFormAnalyzer",
     "BestResponseResult",
     "BestResponseCalculator",
+    "DominatedStrategy",
+    "DominatedStrategiesResult",
+    "IteratedEliminationResult",
 ]
