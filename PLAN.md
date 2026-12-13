@@ -46,7 +46,7 @@ Every task carries a difficulty, a model and an effort level.
 
 ### 1.4 — Design: ordinal solution concepts on normal-form games
 
-**Status:** validated (2026-12-13) · 1.4.0 done (F-41, F-42 in `specs_EN.md` / `specs_FR.md`).
+**Status:** validated (2026-12-13) · 1.4.0, 1.4.1 done.
 
 #### What the code offers today
 
@@ -114,7 +114,7 @@ utilities, and imposes no purpose (P-1, A-23).
 | # | Task | Difficulty | Model | Effort |
 |---|---|---|---|---|
 | 1.4.0 | ~~Spec amendment F-41, F-42 (text only)~~ **done 2026-12-13** | ●●●○○ (fixes the public contract) | `claude-opus-5-5` | `high` |
-| 1.4.1 | `compare_frames`, batch payoff hook, `max_profiles` | ●●○○○ | `claude-sonnet-5-5` | `high` |
+| 1.4.1 | ~~`compare_frames`, batch payoff hook, `max_profiles`~~ **done 2026-12-13** (one review round) | ●●○○○ | `claude-sonnet-5-5` | `high` |
 | 1.4.2 | `NormalFormAnalyzer`: completeness check, index, best response on the index | ●●●○○ (a silently incomplete matrix is the risk) | `claude-sonnet-5-5` | `xhigh` |
 | 1.4.3 | Dominance and iterated elimination | ●●●○○ (weak-dominance procedure must be exactly the specified one) | `claude-sonnet-5-5` | `xhigh` |
 | 1.4.4 | Pure Nash, maxmin, Pareto | ●●○○○ | `claude-sonnet-5-5` | `high` |

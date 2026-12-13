@@ -163,9 +163,9 @@ Les tests locaux révèlent que l'architecture actuelle est trop abstraite pour 
     - `GoalAdmissibilityResult`, `GoalAdmissibilityChecker`.
     - `UtilityFunction`, `UtilityFrame`.
 9. Couche game dans `src/ometeotl_core/game/` :
-    - `WeightedSumUtility`, `LexicographicUtility`, `RankedStrategy`, `StrategyRanker`.
+    - `WeightedSumUtility`, `LexicographicUtility`, `RankedStrategy`, `StrategyRanker` ; `compare_frames`, la seule comparaison entre deux cadres d'utilité d'un joueur (F-41).
     - `PlayerProfile`, `GameState` — snapshot de jeu multi-acteurs (G-1, G-2, G-3).
-    - `PayoffFunction` (abstrait), `IndependentPayoffFunction`, `PayoffVector`, `NormalFormGame` — matrice de gains sur profils de stratégies (G-7, G-8, G-9).
+    - `PayoffFunction` (abstrait, avec le point d'entrée groupé `evaluate_all`), `IndependentPayoffFunction` (chaque couple joueur-stratégie évalué une seule fois), `PayoffVector`, `NormalFormGame` — matrice de gains sur les profils de stratégies (G-7, G-8, G-9) ; `from_game_state` accepte une borne optionnelle `max_profiles`.
     - `BestResponseResult`, `BestResponseCalculator` — calcul de meilleure réponse sur un `NormalFormGame` préconstitué.
 10. Infrastructure runtime dans `src/ometeotl_core/generic/` :
     - `AuthorityCommandHandler`, `CommandEnvelope`, `CommandResult`, `AuditEntry`.
@@ -226,7 +226,7 @@ Les tests locaux révèlent que l'architecture actuelle est trop abstraite pour 
 19. Contrôle qualité :
     - Tests automatisés dans `tests/ometeotl_core/model/`, `tests/ometeotl_core/generic/`, `tests/ometeotl_core/game/`, `tests/ometeotl_core/io/`, `tests/ometeotl_core/validation/`, `tests/ometeotl_core/generation/`, `tests/ometeotl_foundations/spatial/`, `tests/ometeotl_foundations/networks/`, `tests/ometeotl_adapters/spatial_shapely/` et `tests/ometeotl_adapters/networks_networkx/` (chacun ignoré sans sa bibliothèque ; `tools/check.sh` échoue alors).
     - Aller-retour complet de la génération dans `tests/ometeotl_core/integration/test_generation_roundtrip.py` : contexte → pipeline (validé, enregistré) → JSON / YAML → `world_from_*` → `to_llm_view()` → `parse_serialized_payload`, le chemin du modèle de langage avec un générateur de texte factice, ainsi que les réponses hostiles et les exports falsifiés.
-    - Base actuelle : `2584` tests collectés.
+    - Base actuelle : `2658` tests collectés.
 
 ### Présent mais encore incomplet ou partiellement scaffoldé
 

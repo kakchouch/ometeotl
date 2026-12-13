@@ -118,7 +118,7 @@ Example:
 - [x] `SpaceRelationGraph(relations=[...])` skipped the checks `add_relation` enforces. Both now go through `_checked_relation`, and both keep the first of two duplicates.
 - [ ] `SpaceObjectGraph` membership queries scan every membership; unlike the relation graph they have no index (`src/ometeotl_core/model/spaces.py`).
 - [ ] The string-attribute property pattern (`kind`, `rivalry`, `composition_mode`…) is written out a dozen times across `Actor`, `Resource` and `Space`.
-- [ ] Core `from_dict` still read numbers with a bare `float(...)`, which converts the string `"1.5"` and `true` instead of refusing them: `Action` `quantity` (`model/actions.py`), `Goal` priority (`model/goals.py`), `model/utility.py`, and the frame values of `game/utility.py`. Move them to `_finite_float` (foundations did, 2026-12-06), deciding case by case where a string number is legitimate input (an LLM response, a CLI value).
+- [ ] Core `from_dict` still read numbers with a bare `float(...)`, which converts the string `"1.5"` and `true` instead of refusing them: `Action` `quantity` (`model/actions.py`), `Goal` priority (`model/goals.py`), `model/utility.py`, and the frame values of `game/utility.py` (rankings still read comparison values with `float()` through `_extract_comparison_vector`; `compare_frames` reads the same values strictly since PLAN 1.4.1). Move them to `_finite_float` (foundations did, 2026-12-06), deciding case by case where a string number is legitimate input (an LLM response, a CLI value).
 
 ## Foundations
 
@@ -164,7 +164,7 @@ Example:
 
 - [x] `StrategyRanker.rank_strategies` broke ties by descending strategy id while `BestResponseCalculator` used ascending id: the two named a different "best" strategy. Both use `preference_sort_key`.
 - [x] `BestResponseCalculator` re-implemented the comparison-vector extraction of the ranker.
-- [ ] `IndependentPayoffFunction` re-evaluates each (player, strategy) once per profile: n·kⁿ evaluations where n·k would do (87 ms for 4 players × 6 strategies). Needs a batch hook on `PayoffFunction`.
+- [x] `IndependentPayoffFunction` re-evaluated each (player, strategy) once per profile: n·kⁿ evaluations where n·k would do (87 ms for 4 players × 6 strategies). `PayoffFunction.evaluate_all` is the batch hook; `IndependentPayoffFunction` evaluates each pair once and deep-copies the frame per profile, falling back to per-profile evaluation when a frame cannot be copied or `evaluate` is overridden (PLAN 1.4.1).
 - [x] `NormalFormGame.from_game_state` used a random UUID when `game_id` was omitted. The default id is now a SHA-256 of the canonical game content; it falls back to a UUID only when a payoff frame is not JSON-serializable.
 - [x] A payoff frame nested too deeply made `from_game_state` raise `RecursionError` instead of falling back to a UUID; `_canonical_json` also turns that error into `ValueError` (PLAN 1.3 review).
 

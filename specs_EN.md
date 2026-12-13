@@ -161,9 +161,9 @@ The project delivers a broad functional V1 core. All layers from model through v
     - `GoalAdmissibilityResult`, `GoalAdmissibilityChecker`.
     - `UtilityFunction`, `UtilityFrame`.
 9. Game layer in `src/ometeotl_core/game/`:
-    - `WeightedSumUtility`, `LexicographicUtility`, `RankedStrategy`, `StrategyRanker`.
+    - `WeightedSumUtility`, `LexicographicUtility`, `RankedStrategy`, `StrategyRanker`; `compare_frames`, the single comparison between two utility frames of a player (F-41).
     - `PlayerProfile`, `GameState` — multi-actor game snapshot (G-1, G-2, G-3).
-    - `PayoffFunction` (abstract), `IndependentPayoffFunction`, `PayoffVector`, `NormalFormGame` — payoff matrix over strategy profiles (G-7, G-8, G-9).
+    - `PayoffFunction` (abstract, with the batch hook `evaluate_all`), `IndependentPayoffFunction` (each player-strategy pair evaluated once), `PayoffVector`, `NormalFormGame` — payoff matrix over strategy profiles (G-7, G-8, G-9); `from_game_state` takes an optional `max_profiles` bound.
     - `BestResponseResult`, `BestResponseCalculator` — best-response computation over a prebuilt `NormalFormGame`.
 10. Core runtime infrastructure in `src/ometeotl_core/generic/`:
     - `AuthorityCommandHandler`, `CommandEnvelope`, `CommandResult`, `AuditEntry`.
@@ -224,7 +224,7 @@ The project delivers a broad functional V1 core. All layers from model through v
 19. Quality gate:
     - Automated tests in `tests/ometeotl_core/model/`, `tests/ometeotl_core/generic/`, `tests/ometeotl_core/game/`, `tests/ometeotl_core/io/`, `tests/ometeotl_core/validation/`, `tests/ometeotl_core/generation/`, `tests/ometeotl_foundations/spatial/`, `tests/ometeotl_foundations/networks/`, `tests/ometeotl_adapters/spatial_shapely/` and `tests/ometeotl_adapters/networks_networkx/` (each skipped when its library is absent; `tools/check.sh` then fails).
     - Full generation roundtrip in `tests/ometeotl_core/integration/test_generation_roundtrip.py`: context → pipeline (validated, registered) → JSON / YAML → `world_from_*` → `to_llm_view()` → `parse_serialized_payload`, the language-model path with a fake text generator, and hostile responses and tampered exports.
-    - Current baseline: `2584` collected tests.
+    - Current baseline: `2658` collected tests.
 
 ### Present but still incomplete or scaffolded
 
