@@ -11,6 +11,7 @@ Files:
 - `best_response.py`
 - `analysis.py`
 - `dominance.py`
+- `solutions.py`
 
 Classes:
 - [WeightedSumUtility](/ometeotl/documentation/class-reference/game/utility/weighted-sum-utility/)
