@@ -24,7 +24,7 @@ Class methods:
   - evaluates every combination in one call to `payoff_function.evaluate_all`, then checks the result: one mapping per profile, each with a frame for exactly the players of that profile, otherwise `ValueError` naming the profile
   - `max_profiles`: an integer ≥ 1 (any value `operator.index` accepts, a bool excepted; anything else is refused with `ValueError`); a game with more profiles is refused with `ValueError` before any payoff is evaluated. `None` sets no bound.
   - complexity: O(∏ strategy counts) — intentionally bounded for V1 small-game scope
-  - without `game_id`, the id is `game-<16 hex>`, a SHA-256 of the canonical players and payoff vectors: the same game always gets the same id, so `to_dict()` is reproducible (F-1). If a payoff frame holds a value JSON cannot represent (a set, a datetime…), or is nested too deeply to canonicalize, the id falls back to a random UUID; pass `game_id` to stay reproducible then.
+  - without `game_id`, the id is `game-<16 hex>`, a SHA-256 of the game state's id, its world id, and the canonical players and payoff vectors: the same game state always gets the same id, so `to_dict()` is reproducible (F-1), and games from different game states or worlds never share an id because their payoffs happen to be equal. If a payoff frame holds a value JSON cannot represent (a set, a datetime…), or is nested too deeply to canonicalize, the id falls back to a random UUID; pass `game_id` to stay reproducible then.
 
 Fields:
 - `id: str`

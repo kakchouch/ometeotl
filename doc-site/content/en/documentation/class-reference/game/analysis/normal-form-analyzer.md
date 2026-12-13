@@ -93,6 +93,7 @@ Results (frozen dataclasses with `to_dict()`, in [solutions.py](https://github.c
 - `ParetoResult(player_ids, optimal_profiles)`: same profile format
 - `MaxminResult(actor_id, opponent_ids, security_level, maxmin_strategies, strategies)`; `strategies` lists one `StrategySecurity(strategy_id, worst_level, worst_against)` per strategy, ascending by id, `worst_against` holding the opponent profiles (in the order of `opponent_ids`) that attain the worst level
 - In `to_dict()`, every profile is an `{actor id: strategy id}` mapping in player order; a level written `-0.0` is reported as `0.0`.
+- Every `to_dict()` of the game layer, these results included, is a registered audit-artifact surface (`local_lab/artifacts/exports/game/to_dict/`).
 
 On the prisoner's dilemma (p1 and p2 play C or D; payoffs as (p1, p2): C/C (3, 3), C/D (0, 5), D/C (5, 0), D/D (1, 1)):
 

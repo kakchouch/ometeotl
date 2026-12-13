@@ -225,7 +225,7 @@ The project delivers a broad functional V1 core. All layers from model through v
 19. Quality gate:
     - Automated tests in `tests/ometeotl_core/model/`, `tests/ometeotl_core/generic/`, `tests/ometeotl_core/game/`, `tests/ometeotl_core/io/`, `tests/ometeotl_core/validation/`, `tests/ometeotl_core/generation/`, `tests/ometeotl_foundations/spatial/`, `tests/ometeotl_foundations/networks/`, `tests/ometeotl_adapters/spatial_shapely/` and `tests/ometeotl_adapters/networks_networkx/` (each skipped when its library is absent; `tools/check.sh` then fails).
     - Full generation roundtrip in `tests/ometeotl_core/integration/test_generation_roundtrip.py`: context → pipeline (validated, registered) → JSON / YAML → `world_from_*` → `to_llm_view()` → `parse_serialized_payload`, the language-model path with a fake text generator, and hostile responses and tampered exports.
-    - Current baseline: `3096` collected tests.
+    - Current baseline: `3133` collected tests.
 
 ### Present but still incomplete or scaffolded
 
@@ -366,7 +366,7 @@ V1 is validated on the full chain: ontology, perception, projection, strategy, t
 1. Done: `ometeotl_adapters/spatial_shapely/` (Shapely-backed `SpatialBackend` + `SpatialIndex`, see item 17 above).
 2. Done: `ometeotl_adapters/networks_networkx/` (NetworkX-backed `Graph` + `GraphBackend`, see item 18 above).
 3. Done: full generation roundtrip integration test (context → pipeline → generated objects → IO export → `to_llm_view()` → parse → validate, see item 19 above).
-4. Extend the game layer beyond the current utility/ranking primitives with the ordinal solution concepts of F-41 and F-42 (dominance, pure Nash equilibria, maxmin, Pareto optimality; `PLAN.md` 1.4). Mixed strategies are left to an adapter. *All four concepts are implemented in `NormalFormAnalyzer`; left: the audit artifacts of their results (`PLAN.md` 1.4.5).*
+4. Extend the game layer beyond the current utility/ranking primitives with the ordinal solution concepts of F-41 and F-42 (dominance, pure Nash equilibria, maxmin, Pareto optimality; `PLAN.md` 1.4). Mixed strategies are left to an adapter. *Done (`PLAN.md` 1.4): all four concepts are implemented in `NormalFormAnalyzer`, and every `to_dict()` of the game layer is an audit-artifact surface (`exports/game/to_dict/`).*
 5. Extend `examples/` with additional end-to-end demo worlds beyond the existing lab series.
 
 

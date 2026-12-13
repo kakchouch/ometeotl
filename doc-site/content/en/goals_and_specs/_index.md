@@ -195,7 +195,7 @@ The repository now contains a broader functional V1-incremental core spanning mo
 14. Quality gate:
 	- Automated tests across `tests/ometeotl_core/`, `tests/ometeotl_foundations/spatial/`, `tests/ometeotl_foundations/networks/`, `tests/ometeotl_adapters/spatial_shapely/` and `tests/ometeotl_adapters/networks_networkx/`.
 	- Full generation roundtrip in `tests/ometeotl_core/integration/test_generation_roundtrip.py`: context → pipeline (validated, registered) → JSON / YAML → `world_from_*` → `to_llm_view()` → `parse_serialized_payload`, the language-model path with a fake text generator, and hostile responses and tampered exports.
-	- Current baseline: `3096` collected tests.
+	- Current baseline: `3133` collected tests.
 15. **Adapters** (optional extras, each library imported only in its own subpackage):
 	- [`spatial_shapely`](/ometeotl/documentation/class-reference/adapters/spatial_shapely/) (extra `spatial`): Shapely-backed `Geometry`, `SpatialBackend` and `SpatialIndex`, in agreement with `BoundingBox` on rectangles.
 	- [`networks_networkx`](/ometeotl/documentation/class-reference/adapters/networks_networkx/) (extra `networks`): NetworkX-backed `Graph` and `GraphBackend`, in agreement with `AdjacencyGraph`, plus deterministic shortest paths and connected components.
@@ -212,5 +212,5 @@ The repository now contains a broader functional V1-incremental core spanning mo
 1. Done: `ometeotl_adapters/spatial_shapely/` (Shapely-backed `SpatialBackend` + `SpatialIndex`).
 2. Done: `ometeotl_adapters/networks_networkx/` (NetworkX-backed `Graph` + `GraphBackend`).
 3. Done: full generation roundtrip integration test covering the complete chain (context → pipeline → generated objects → IO export → `to_llm_view()` → parse → validate), next to the 2-actor game scenario wiring goals, strategies and utility ranking end to end (`tests/ometeotl_core/integration/`).
-4. Extend the game layer beyond the current utility/ranking primitives with the ordinal solution concepts of F-41 and F-42 (dominance, pure Nash equilibria, maxmin, Pareto optimality). Mixed strategies are left to an adapter. *All four concepts are implemented in `NormalFormAnalyzer`; left: the audit artifacts of their results.*
+4. Extend the game layer beyond the current utility/ranking primitives with the ordinal solution concepts of F-41 and F-42 (dominance, pure Nash equilibria, maxmin, Pareto optimality). Mixed strategies are left to an adapter. *Done: all four concepts are implemented in `NormalFormAnalyzer`, and every `to_dict()` of the game layer is an audit-artifact surface.*
 5. Extend `examples/` with additional end-to-end demo worlds beyond the existing lab series.

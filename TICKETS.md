@@ -112,6 +112,7 @@ Example:
 - [x] The canonical relation key was computed in three places, two of them reaching into `SpaceRelationGraph._relation_keys` from foundations; `has_relation` is the public entry.
 - [x] Dead code: `_default_goal_id`, and 31 unused imports across `src/` and `tests/`.
 - [x] `ModelObject` equality included the mutation guard (bound to its own instance), so `Actor(id="a") == Actor(id="a")` was False; `World` equality also compared the authority token and the registry by identity. The guard and the authority state are `compare=False`, `WorldModelRegistry` compares its objects: a world read back from JSON or YAML equals the original (PLAN 1.3).
+- [x] `_deep_plain_copy` recursed without a bound: a `from_dict` given a self-referencing or deeply nested field (`attributes`, a prerequisite's `required_value`, a graph node's metadata) raised `RecursionError`. It now refuses more than `MAX_PAYLOAD_DEPTH` levels with `ValueError`; the parser and the copy share that one constant, defined in `model/base.py` (PLAN 1.4.5 review).
 - [ ] An object accepts metadata of any depth at construction, but `to_dict()` recurses once per level (`_canonical_json_map`) and raises `RecursionError` beyond the recursion limit. Construction should refuse what the export cannot write.
 - [ ] `MinimalModelRegistry` is process-global mutable state without locking, used by tests only: deprecate or remove (`src/ometeotl_core/model/registry.py`).
 - [ ] `resolve_component_tree` and `get_real_world_base` recurse once per level: a component chain deeper than the recursion limit raises `RecursionError` (`src/ometeotl_core/model/actors.py`).
@@ -155,6 +156,7 @@ Example:
 - [x] NetworkX counts an undirected self-loop twice in `degree` and raises on an unknown node; `NetworkXGraph` answers as `AdjacencyGraph` (distinct neighbours, `[]` / `0`), pinned by `tests/ometeotl_adapters/networks_networkx/test_parity.py`.
 - [x] Shortest paths depended on insertion order when paths tie; the algorithms run on a copy built in sorted order (F-1).
 - [x] Node metadata was only checked to be a mapping: NaN metadata exported a payload `from_dict` refused, and a self-referencing dict raised `RecursionError`. Metadata passes `check_payload_shape` at every entry point.
+- [x] `AdjacencyGraph.from_dict` read falsy node metadata (`[]`, `0`, `""`, `False`) as "no metadata"; only `null` means that now, the rest is a `TypeError` (PLAN 1.4.5 review).
 - [x] `shortest_path(a, a)` returned `[a]` with a reachable negative cycle while `shortest_path(a, b)` raised: Bellman-Ford now runs without a target, so any reachable negative cycle raises.
 - [x] Every shortest-path query re-sorted the whole graph; the sorted copy and its negative-weight flag are cached and dropped by every mutation.
 - [x] Without NetworkX the adapter tests were skipped silently; `tools/check.sh` fails with the install command, CI installs `.[dev,spatial,networks]`, and `NetworkXGraph.to_dict` is captured (`exports/adapters/networks_networkx/to_dict/`).
@@ -165,7 +167,7 @@ Example:
 - [x] `StrategyRanker.rank_strategies` broke ties by descending strategy id while `BestResponseCalculator` used ascending id: the two named a different "best" strategy. Both use `preference_sort_key`.
 - [x] `BestResponseCalculator` re-implemented the comparison-vector extraction of the ranker.
 - [x] `IndependentPayoffFunction` re-evaluated each (player, strategy) once per profile: n·kⁿ evaluations where n·k would do (87 ms for 4 players × 6 strategies). `PayoffFunction.evaluate_all` is the batch hook; `IndependentPayoffFunction` evaluates each pair once and deep-copies the frame per profile, falling back to per-profile evaluation when a frame cannot be copied or `evaluate` is overridden (PLAN 1.4.1).
-- [x] `NormalFormGame.from_game_state` used a random UUID when `game_id` was omitted. The default id is now a SHA-256 of the canonical game content; it falls back to a UUID only when a payoff frame is not JSON-serializable.
+- [x] `NormalFormGame.from_game_state` used a random UUID when `game_id` was omitted. The default id is now a SHA-256 of the game state's id, its world id and the canonical game content (the origin was added in the PLAN 1.4.5 review: two game states with equal payoffs shared an id); it falls back to a UUID only when a payoff frame is not JSON-serializable.
 - [x] A payoff frame nested too deeply made `from_game_state` raise `RecursionError` instead of falling back to a UUID; `_canonical_json` also turns that error into `ValueError` (PLAN 1.3 review).
 
 ## Tests and tooling
@@ -177,6 +179,7 @@ Example:
 - [x] New boundary check: `yaml.load*` / `json.loads` only in `validation/syntactic.py` and `generation/llm_integration.py`. Tightened on 2026-12-06 (PLAN 1.3): `validation/syntactic.py` only, the LLM adapter now parses through `parse_serialized_payload`.
 - [x] An empty `src/examples/` package shadowed the real `examples/` everywhere except at the repository root; removed.
 - [x] `.gitattributes` keeps `*.sh` in LF so `tools/check.sh` survives a Windows checkout.
+- [x] Audit capture (PLAN 1.4.5): every `to_dict` of the game layer is captured (`exports/game/to_dict/`); one slug limit for every layer; only exports asked for by test code are recorded (nested and internal calls wrote thousands of files); the fallback of a failed write is guarded and short, so an audit write never fails a test.
 
 ## CI and workflows
 

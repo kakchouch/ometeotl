@@ -227,7 +227,7 @@ Les tests locaux révèlent que l'architecture actuelle est trop abstraite pour 
 19. Contrôle qualité :
     - Tests automatisés dans `tests/ometeotl_core/model/`, `tests/ometeotl_core/generic/`, `tests/ometeotl_core/game/`, `tests/ometeotl_core/io/`, `tests/ometeotl_core/validation/`, `tests/ometeotl_core/generation/`, `tests/ometeotl_foundations/spatial/`, `tests/ometeotl_foundations/networks/`, `tests/ometeotl_adapters/spatial_shapely/` et `tests/ometeotl_adapters/networks_networkx/` (chacun ignoré sans sa bibliothèque ; `tools/check.sh` échoue alors).
     - Aller-retour complet de la génération dans `tests/ometeotl_core/integration/test_generation_roundtrip.py` : contexte → pipeline (validé, enregistré) → JSON / YAML → `world_from_*` → `to_llm_view()` → `parse_serialized_payload`, le chemin du modèle de langage avec un générateur de texte factice, ainsi que les réponses hostiles et les exports falsifiés.
-    - Base actuelle : `3096` tests collectés.
+    - Base actuelle : `3133` tests collectés.
 
 ### Présent mais encore incomplet ou partiellement scaffoldé
 
@@ -368,7 +368,7 @@ La V1 est validée sur la chaîne complète : ontologie, perception, projection,
 1. Fait : `ometeotl_adapters/spatial_shapely/` (`SpatialBackend` + `SpatialIndex` adossés à Shapely, voir l'item 17 ci-dessus).
 2. Fait : `ometeotl_adapters/networks_networkx/` (`Graph` + `GraphBackend` adossés à NetworkX, voir l'item 18 ci-dessus).
 3. Fait : test d’intégration complet du pipeline de génération (context → pipeline → objets générés → export IO → `to_llm_view()` → parse → validate, voir l'item 19 ci-dessus).
-4. Étendre la couche game au-delà des primitives actuelles d’utilité/ranking avec les concepts de solution ordinaux de F-41 et F-42 (dominance, équilibres de Nash purs, maxmin, optimalité de Pareto ; `PLAN.md` 1.4). Les stratégies mixtes sont laissées à un adaptateur. *Les quatre concepts sont implémentés dans `NormalFormAnalyzer` ; reste : les artefacts d’audit de leurs résultats (`PLAN.md` 1.4.5).*
+4. Étendre la couche game au-delà des primitives actuelles d’utilité/ranking avec les concepts de solution ordinaux de F-41 et F-42 (dominance, équilibres de Nash purs, maxmin, optimalité de Pareto ; `PLAN.md` 1.4). Les stratégies mixtes sont laissées à un adaptateur. *Fait (`PLAN.md` 1.4) : les quatre concepts sont implémentés dans `NormalFormAnalyzer`, et chaque `to_dict()` de la couche game est une surface d’artefacts d’audit (`exports/game/to_dict/`).*
 5. Étendre `examples/` avec des démonstrations de bout en bout supplémentaires au-delà de la série de labs existante.
 
 ## Status
