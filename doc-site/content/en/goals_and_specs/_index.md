@@ -195,7 +195,7 @@ The repository now contains a broader functional V1-incremental core spanning mo
 14. Quality gate:
 	- Automated tests across `tests/ometeotl_core/`, `tests/ometeotl_foundations/spatial/`, `tests/ometeotl_foundations/networks/`, `tests/ometeotl_adapters/spatial_shapely/` and `tests/ometeotl_adapters/networks_networkx/`.
 	- Full generation roundtrip in `tests/ometeotl_core/integration/test_generation_roundtrip.py`: context → pipeline (validated, registered) → JSON / YAML → `world_from_*` → `to_llm_view()` → `parse_serialized_payload`, the language-model path with a fake text generator, and hostile responses and tampered exports.
-	- Current baseline: `2749` collected tests.
+	- Current baseline: `2959` collected tests.
 15. **Adapters** (optional extras, each library imported only in its own subpackage):
 	- [`spatial_shapely`](/ometeotl/documentation/class-reference/adapters/spatial_shapely/) (extra `spatial`): Shapely-backed `Geometry`, `SpatialBackend` and `SpatialIndex`, in agreement with `BoundingBox` on rectangles.
 	- [`networks_networkx`](/ometeotl/documentation/class-reference/adapters/networks_networkx/) (extra `networks`): NetworkX-backed `Graph` and `GraphBackend`, in agreement with `AdjacencyGraph`, plus deterministic shortest paths and connected components.

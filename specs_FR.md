@@ -167,7 +167,7 @@ Les tests locaux révèlent que l'architecture actuelle est trop abstraite pour 
     - `PlayerProfile`, `GameState` — snapshot de jeu multi-acteurs (G-1, G-2, G-3).
     - `PayoffFunction` (abstrait, avec le point d'entrée groupé `evaluate_all`), `IndependentPayoffFunction` (chaque couple joueur-stratégie évalué une seule fois), `PayoffVector`, `NormalFormGame` — matrice de gains sur les profils de stratégies (G-7, G-8, G-9) ; `from_game_state` accepte une borne optionnelle `max_profiles`.
     - `BestResponseResult`, `BestResponseCalculator` — calcul de meilleure réponse sur un `NormalFormGame` préconstitué ; refuse les réponses qu'il ne peut pas classer (profil répété, cadres incomparables).
-    - `NormalFormAnalyzer` — vérifie une fois qu'une matrice de gains peut être analysée (complète, sans profil dupliqué, chaque gain présent, les utilités de chaque joueur comparables entre elles) et l'indexe ; meilleure réponse et lecture d'un gain sur l'index (F-41).
+    - `NormalFormAnalyzer` — vérifie une fois qu'une matrice de gains peut être analysée (complète, sans profil dupliqué, chaque gain présent, les utilités de chaque joueur comparables entre elles) et l'indexe ; meilleure réponse et lecture d'un gain sur l'index ; stratégies strictement et faiblement dominées et leur élimination itérée par la procédure simultanée de F-42 (`dominance.py` : `DominatedStrategy`, `DominatedStrategiesResult`, `IteratedEliminationResult`) (F-41).
 10. Infrastructure runtime dans `src/ometeotl_core/generic/` :
     - `AuthorityCommandHandler`, `CommandEnvelope`, `CommandResult`, `AuditEntry`.
     - `RuntimeContext` et `build_runtime(...)`.
@@ -227,7 +227,7 @@ Les tests locaux révèlent que l'architecture actuelle est trop abstraite pour 
 19. Contrôle qualité :
     - Tests automatisés dans `tests/ometeotl_core/model/`, `tests/ometeotl_core/generic/`, `tests/ometeotl_core/game/`, `tests/ometeotl_core/io/`, `tests/ometeotl_core/validation/`, `tests/ometeotl_core/generation/`, `tests/ometeotl_foundations/spatial/`, `tests/ometeotl_foundations/networks/`, `tests/ometeotl_adapters/spatial_shapely/` et `tests/ometeotl_adapters/networks_networkx/` (chacun ignoré sans sa bibliothèque ; `tools/check.sh` échoue alors).
     - Aller-retour complet de la génération dans `tests/ometeotl_core/integration/test_generation_roundtrip.py` : contexte → pipeline (validé, enregistré) → JSON / YAML → `world_from_*` → `to_llm_view()` → `parse_serialized_payload`, le chemin du modèle de langage avec un générateur de texte factice, ainsi que les réponses hostiles et les exports falsifiés.
-    - Base actuelle : `2749` tests collectés.
+    - Base actuelle : `2959` tests collectés.
 
 ### Présent mais encore incomplet ou partiellement scaffoldé
 
@@ -264,7 +264,8 @@ ometeotl/
 │   │   │   ├── game_state.py
 │   │   │   ├── normal_form.py
 │   │   │   ├── best_response.py
-│   │   │   └── analysis.py
+│   │   │   ├── analysis.py
+│   │   │   └── dominance.py
 │   │   ├── validation/
 │   │   │   ├── base.py
 │   │   │   ├── pipeline.py

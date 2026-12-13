@@ -10,6 +10,7 @@ Files:
 - `normal_form.py`
 - `best_response.py`
 - `analysis.py`
+- `dominance.py`
 
 Classes:
 - [WeightedSumUtility](/ometeotl/documentation/class-reference/game/utility/weighted-sum-utility/)

@@ -30,7 +30,8 @@ Important behavior:
 - an opponent's strategy is matched by its `id`: any object with a string `id` is accepted
 - scans the matrix, so it also answers on an incomplete matrix, as long as the focal player has at least one response for this opponent profile
 - raises `ValueError` if:
-  - `actor_id` is not a player in the game;
+  - `actor_id` is not a player in the game (a non-string included);
+  - `opponent_profile` is not a mapping;
   - a key in `opponent_profile` equals `actor_id`, or is not a player in the game;
   - `opponent_profile` lacks an opponent;
   - an opponent is given an object without a string `id`, or a strategy that is not one of its own (`Strategy 'w' is not a strategy of player 'a2'`);

@@ -46,7 +46,7 @@ Every task carries a difficulty, a model and an effort level.
 
 ### 1.4 — Design: ordinal solution concepts on normal-form games
 
-**Status:** validated (2026-12-13) · 1.4.0, 1.4.1, 1.4.2 done.
+**Status:** validated (2026-12-13) · 1.4.0 to 1.4.3 done.
 
 #### What the code offers today
 
@@ -124,9 +124,15 @@ utilities, and imposes no purpose (P-1, A-23).
 | 1.4.0 | ~~Spec amendment F-41, F-42 (text only)~~ **done 2026-12-13** | ●●●○○ (fixes the public contract) | `claude-opus-5-5` | `high` |
 | 1.4.1 | ~~`compare_frames`, batch payoff hook, `max_profiles`~~ **done 2026-12-13** (one review round) | ●●○○○ | `claude-sonnet-5-5` | `high` |
 | 1.4.2 | ~~`NormalFormAnalyzer`: completeness check, index, best response on the index~~ **done 2026-12-13** (one review round) | ●●●○○ (a silently incomplete matrix is the risk) | `claude-sonnet-5-5` | `xhigh` |
-| 1.4.3 | Dominance and iterated elimination | ●●●○○ (weak-dominance procedure must be exactly the specified one) | `claude-sonnet-5-5` | `xhigh` |
+| 1.4.3 | ~~Dominance and iterated elimination~~ **done 2026-12-13** (one review round) | ●●●○○ (weak-dominance procedure must be exactly the specified one) | `claude-sonnet-5-5` | `xhigh` |
 | 1.4.4 | Pure Nash, maxmin, Pareto | ●●○○○ | `claude-sonnet-5-5` | `high` |
 | 1.4.5 | Result artifacts, doc-site, spec state | ●○○○○ | `claude-sonnet-5-5` | `medium` |
+
+*Artifacts deferred to 1.4.5 (decided 2026-12-13):* the `to_dict()` results added by 1.4.3
+and 1.4.4 (`DominatedStrategy`, `DominatedStrategiesResult`, `IteratedEliminationResult`,
+then the equilibrium, maxmin and Pareto results) are registered as one game-analysis export
+surface in the centralized capture (`tests/conftest.py`, `_artifact_utils.py`), once the set
+of results is complete. Until then their tests prove correctness only.
 
 Verification for 1.4.3–1.4.4: classic games with known answers (prisoner's dilemma, matching
 pennies: no pure equilibrium, coordination: two, a game where only weak dominance removes
