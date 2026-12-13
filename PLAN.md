@@ -47,7 +47,7 @@ Every task carries a difficulty, a model and an effort level.
 
 ### 1.4 — Design: ordinal solution concepts on normal-form games
 
-**Status:** validated (2026-12-13) · 1.4.0 to 1.4.4 done.
+**Status:** validated (2026-12-13) · 1.4.0 to 1.4.5 done: Roadmap 1.4 complete.
 
 #### What the code offers today
 
@@ -127,7 +127,7 @@ utilities, and imposes no purpose (P-1, A-23).
 | 1.4.2 | ~~`NormalFormAnalyzer`: completeness check, index, best response on the index~~ **done 2026-12-13** (one review round) | ●●●○○ (a silently incomplete matrix is the risk) | `claude-sonnet-5-5` | `xhigh` |
 | 1.4.3 | ~~Dominance and iterated elimination~~ **done 2026-12-13** (one review round) | ●●●○○ (weak-dominance procedure must be exactly the specified one) | `claude-sonnet-5-5` | `xhigh` |
 | 1.4.4 | ~~Pure Nash, maxmin, Pareto~~ **done 2026-12-13** (one review round) | ●●○○○ | `claude-sonnet-5-5` | `high` |
-| 1.4.5 | Result artifacts, doc-site, spec state | ●○○○○ | `claude-sonnet-5-5` | `medium` |
+| 1.4.5 | ~~Result artifacts, doc-site, spec state~~ **done 2026-12-13** (one review round; doc-site and spec state kept current task by task) | ●○○○○ | `claude-sonnet-5-5` | `medium` |
 
 *Artifacts deferred to 1.4.5 (decided 2026-12-13):* the `to_dict()` results added by 1.4.3
 and 1.4.4 (`DominatedStrategy`, `DominatedStrategiesResult`, `IteratedEliminationResult`,
