@@ -71,13 +71,17 @@ Example:
 - [x] `TemporalValidator` read naive datetimes in the host's local time: the verdict depended on the machine's timezone and a date before 1970 raised `OSError` on Windows. Naive values are read as UTC.
 - [x] A `NaN` interaction time passed every validity interval.
 - [x] `StructuralValidator` let `AttributeError` escape when a strategy or goal-tree payload held a wrongly typed entry (fixed through the `from_dict` helpers).
+- [x] The generation pipeline and `AuthorityCommandHandler` each built their own world-aware `ValidationContext`, with different keys. Both go through `ValidationContext.for_world` (PLAN 1.3 review).
+- [ ] One `ValidationPipeline` cannot validate both perceptions and model objects: `EpistemicValidator` refuses a goal (`EPI-UNSUPPORTED-TYPE`) and `StructuralValidator` a perception (`STR-UNSUPPORTED-TYPE`), so each kind needs its own pipeline. A validator could skip a type it does not handle instead of failing it.
 
 ## LLM views (P-6)
 
 - [x] `space_view` reported `is_abstract: false` for an abstract space: it read the flag at the top level of the serialized space instead of in its attributes.
 - [x] `_build_base_view` and `_build_reality_block` implemented the same `include_*` rules twice; the fallback view of `ModelObject.to_llm_view` duplicated the epistemic block inside `model/`. One implementation each, in `io/llm_export.py`.
 - [x] The top-level fields of a view and its `reality` block shared their nested containers.
-- [ ] `goal_view` and `strategy_view` fill a `structure` block from relations the builders never set (always empty); the goal view omits `actor_id`, `kind`, `priority`, `status`, `target_condition` and the parent/child links (`src/ometeotl_core/io/llm_export.py`).
+- [x] `world_view` listed registry members only: a world with two sub-spaces reported `total_spaces: 0`, and no placement or space relation reached the view. It now lists graph sub-spaces once, `placements` and `space_relations` (PLAN 1.3).
+- [ ] `goal_view` and `strategy_view` fill a `structure` block from relations the builders never set (always empty); the goal view omits `actor_id`, `kind`, `priority`, `status`, `target_condition` and the parent/child links, the strategy view `actor_id` and `goal_id`, and the generic view of an action `actor_id`, `space_id` and `action_type` (`src/ometeotl_core/io/llm_export.py`). Pinned by the strict xfail `test_view_carries_typed_fields` (`tests/ometeotl_core/integration/test_generation_roundtrip.py`). Schema decision.
+- [ ] `world_view` does not list the registered goals, strategies and actions in `members`.
 - [ ] `LLMViewContext.seen_ids` and `reference_style` are written but never read: the cycle handling its docstring announces does not exist (`llm_export.py`).
 
 ## Generation
@@ -90,6 +94,12 @@ Example:
 - [x] The builders repeated "metadata first, then context" twenty times (`_generation_value`).
 - [x] `build_world` silently dropped the `goals`, `strategies` and `actions` of a world `GenerationContext`; they are now built and registered after actors and resources, and an invalid one raises instead of vanishing (`src/ometeotl_core/generation/builders.py`).
 - [x] `GenerationContext.copy_with` listed every field by hand; it now iterates `dataclasses.fields`, so a new field cannot be lost by copies (`src/ometeotl_core/generation/context.py`).
+- [x] The pipeline never handed the world to its validators: `SpatialValidator` only warned `SPATIAL-NO-WORLD`, so an action in an unknown space was registered (PLAN 1.3).
+- [x] An update of the world itself was validated against the world before the update: a world made invalid by the update passed and was written. The updated copy is now the world the validators receive (PLAN 1.3 review).
+- [x] `registration_policy="require"` was silently ignored for a perception, a space or a world. It now raises before anything is built (PLAN 1.3).
+- [x] A model response nested past the interpreter's stack let a bare `RecursionError` out of the default parser when the fallback was off; it now parses through `parse_serialized_payload` (PLAN 1.3), and its output is no longer walked a second time.
+- [ ] The pipeline cannot pass `interaction_time` to its validators, so `TemporalValidator` checks nothing during generation.
+- [ ] A model response's `metadata` override replaces the whole mapping instead of merging into it. Decide which is intended.
 - [ ] `generation/examples.py` ships demo code with `print` calls and domain-flavoured data inside the core package (P-1).
 
 ## Model
@@ -101,6 +111,8 @@ Example:
 - [x] A `NaN` metric made strategy ranking order-dependent; `resolve_numeric_metrics` treats it as an invalid value.
 - [x] The canonical relation key was computed in three places, two of them reaching into `SpaceRelationGraph._relation_keys` from foundations; `has_relation` is the public entry.
 - [x] Dead code: `_default_goal_id`, and 31 unused imports across `src/` and `tests/`.
+- [x] `ModelObject` equality included the mutation guard (bound to its own instance), so `Actor(id="a") == Actor(id="a")` was False; `World` equality also compared the authority token and the registry by identity. The guard and the authority state are `compare=False`, `WorldModelRegistry` compares its objects: a world read back from JSON or YAML equals the original (PLAN 1.3).
+- [ ] An object accepts metadata of any depth at construction, but `to_dict()` recurses once per level (`_canonical_json_map`) and raises `RecursionError` beyond the recursion limit. Construction should refuse what the export cannot write.
 - [ ] `MinimalModelRegistry` is process-global mutable state without locking, used by tests only: deprecate or remove (`src/ometeotl_core/model/registry.py`).
 - [ ] `resolve_component_tree` and `get_real_world_base` recurse once per level: a component chain deeper than the recursion limit raises `RecursionError` (`src/ometeotl_core/model/actors.py`).
 - [x] `SpaceRelationGraph(relations=[...])` skipped the checks `add_relation` enforces. Both now go through `_checked_relation`, and both keep the first of two duplicates.
@@ -154,6 +166,7 @@ Example:
 - [x] `BestResponseCalculator` re-implemented the comparison-vector extraction of the ranker.
 - [ ] `IndependentPayoffFunction` re-evaluates each (player, strategy) once per profile: n·kⁿ evaluations where n·k would do (87 ms for 4 players × 6 strategies). Needs a batch hook on `PayoffFunction`.
 - [x] `NormalFormGame.from_game_state` used a random UUID when `game_id` was omitted. The default id is now a SHA-256 of the canonical game content; it falls back to a UUID only when a payoff frame is not JSON-serializable.
+- [x] A payoff frame nested too deeply made `from_game_state` raise `RecursionError` instead of falling back to a UUID; `_canonical_json` also turns that error into `ValueError` (PLAN 1.3 review).
 
 ## Tests and tooling
 
@@ -161,7 +174,7 @@ Example:
 - [x] Three tests asserted `pytest.raises(Exception)` where `FrozenInstanceError` was meant.
 - [x] Ratchet: ruff now also runs `B` and `PLE`; findings went from 155 to 79 (all `E501`), Black from 6 files to 0, and `RUFF_MAX_OTHER=0` keeps every rule but `E501` at zero (`tools/check.sh`, `pyproject.toml`).
 - [x] `tools/check.sh` scored 0.00 as soon as a tracked `.py` file was deleted without being staged, and did not lint new untracked files.
-- [x] New boundary check: `yaml.load*` / `json.loads` only in `validation/syntactic.py` and `generation/llm_integration.py`.
+- [x] New boundary check: `yaml.load*` / `json.loads` only in `validation/syntactic.py` and `generation/llm_integration.py`. Tightened on 2026-12-06 (PLAN 1.3): `validation/syntactic.py` only, the LLM adapter now parses through `parse_serialized_payload`.
 - [x] An empty `src/examples/` package shadowed the real `examples/` everywhere except at the repository root; removed.
 - [x] `.gitattributes` keeps `*.sh` in LF so `tools/check.sh` survives a Windows checkout.
 

@@ -178,7 +178,7 @@ Les tests locaux révèlent que l'architecture actuelle est trop abstraite pour 
 13. Couche IO dans `src/ometeotl_core/io/` :
     - Export mondial JSON et YAML canonique (`world_to_json`, `world_to_yaml`, `write_world_json`, `write_world_yaml`).
     - Import mondial validé (`world_from_json`, `world_from_yaml`, `WorldImportResult`). Tout texte tiers passe par un analyseur sûr unique (`parse_serialized_payload`) qui refuse les structures auto-référentes, l'imbrication excessive, l'expansion d'alias et les nombres non finis (`NaN`, `Infinity`, que les exports refusent aussi) ; une charge utile impossible à reconstruire est signalée par une `ValidationException`.
-    - Exporteur de vue LLM/SLM (`llm_export.py`) implémentant F-5 : `world_to_llm_view`, `actor_to_llm_view`, `perception_to_llm_view`, et `ModelObject.to_llm_view()` avec séparation explicite réalité/perception/croyance/hypothèse/projection.
+    - Exporteur de vue LLM/SLM (`llm_export.py`) implémentant F-5 : `world_to_llm_view`, `actor_to_llm_view`, `perception_to_llm_view`, et `ModelObject.to_llm_view()` avec séparation explicite réalité/perception/croyance/hypothèse/projection. La vue du monde liste les acteurs, espaces et ressources enregistrés ainsi que les sous-espaces du graphe d'espaces, et porte la hiérarchie spatiale (`placements`, `space_relations`).
 14. Couche de génération dans `src/ometeotl_core/generation/` :
     - `GenerationContext` dataclass d'entrée déclarative avec contextes enfants imbriqués, instructions de placement, déclarations de contraintes, et `copy_with` pour mutation sûre dans les règles.
     - `GenerationPlacement` pour le placement explicite d'objets dans des espaces lors de la génération de mondes.
@@ -187,7 +187,7 @@ Les tests locaux révèlent que l'architecture actuelle est trop abstraite pour 
     - Règles de propagation de contraintes intégrées : `temporal_constraint_rules`, `spatial_constraint_rules`, `admissibility_constraint_rules`, et `combined_generation_rules`.
     - `default_rule_registry()` pré-rempli avec `"default"`, `"temporal"`, `"spatial"`, `"admissibility"`, `"combined"`.
     - `LLMGenerationAdapter` pour le raffinement de contexte assisté par LLM optionnel, agnostique vis-à-vis du fournisseur, avec fallback. Une réponse de modèle ne peut, par défaut, redéfinir que les champs de contenu ; les champs de pilotage du pipeline (`operation`, `target_id`, `validate`, …) exigent un `allowed_override_keys` explicite.
-    - `ContextualGenerationPipeline` orchestrant règles → construction → validation optionnelle → enregistrement ou mise à jour seulement si la validation a réussi → `GenerationResult`.
+    - `ContextualGenerationPipeline` orchestrant règles → construction → validation optionnelle → enregistrement ou mise à jour seulement si la validation a réussi → `GenerationResult`. Avec un monde, chaque étape de validation le reçoit par `ValidationContext.for_world` (le constructeur qu'utilise aussi le gestionnaire d'autorité). `registration_policy="require"` sur un type qu'aucun registre ne contient (perception, espace, monde) est refusé avant toute construction.
     - Méthodes de classe `from_context()` sur `World`, `Actor`, `Strategy`, et `Goal`.
     - Quatre scénarios de démonstration exécutables dans `generation/examples.py`.
 15. **Couche foundations spatiale** dans `src/ometeotl_foundations/spatial/` :
@@ -222,7 +222,8 @@ Les tests locaux révèlent que l'architecture actuelle est trop abstraite pour 
     - `NetworkXGraphBackend` : fabrique `GraphBackend` (`make_graph`, `make_from_edges`, `make_from_adjacency`).
 19. Contrôle qualité :
     - Tests automatisés dans `tests/ometeotl_core/model/`, `tests/ometeotl_core/generic/`, `tests/ometeotl_core/game/`, `tests/ometeotl_core/io/`, `tests/ometeotl_core/validation/`, `tests/ometeotl_core/generation/`, `tests/ometeotl_foundations/spatial/`, `tests/ometeotl_foundations/networks/`, `tests/ometeotl_adapters/spatial_shapely/` et `tests/ometeotl_adapters/networks_networkx/` (chacun ignoré sans sa bibliothèque ; `tools/check.sh` échoue alors).
-    - Base actuelle : `2530` tests collectés.
+    - Aller-retour complet de la génération dans `tests/ometeotl_core/integration/test_generation_roundtrip.py` : contexte → pipeline (validé, enregistré) → JSON / YAML → `world_from_*` → `to_llm_view()` → `parse_serialized_payload`, le chemin du modèle de langage avec un générateur de texte factice, ainsi que les réponses hostiles et les exports falsifiés.
+    - Base actuelle : `2584` tests collectés.
 
 ### Présent mais encore incomplet ou partiellement scaffoldé
 
@@ -358,7 +359,7 @@ La V1 est validée sur la chaîne complète : ontologie, perception, projection,
 
 1. Fait : `ometeotl_adapters/spatial_shapely/` (`SpatialBackend` + `SpatialIndex` adossés à Shapely, voir l'item 17 ci-dessus).
 2. Fait : `ometeotl_adapters/networks_networkx/` (`Graph` + `GraphBackend` adossés à NetworkX, voir l'item 18 ci-dessus).
-3. Ajouter un test d’intégration complet du pipeline de génération couvrant la chaîne complète : context → pipeline → objets générés → export IO → `to_llm_view()` → parse → validate.
+3. Fait : test d’intégration complet du pipeline de génération (context → pipeline → objets générés → export IO → `to_llm_view()` → parse → validate, voir l'item 19 ci-dessus).
 4. Étendre la couche game au-delà des primitives actuelles d’utilité/ranking avec des structures orientées solveur.
 5. Étendre `examples/` avec des démonstrations de bout en bout supplémentaires au-delà de la série de labs existante.
 

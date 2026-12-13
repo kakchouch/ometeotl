@@ -15,7 +15,7 @@ Optional pre-refinement step in the hybrid generation workflow (F-20). Keeps LLM
 
 Parameters and fields (`LLMGenerationAdapter`, keyword-only):
 - `text_generator: Callable[[str], str]` — any callable that takes a prompt and returns a text response
-- `response_parser: Callable[[str], Mapping[str, Any]] | None` — optional custom parser; defaults to a tolerant JSON-object parser
+- `response_parser: Callable[[str], Mapping[str, Any]] | None` — optional custom parser; defaults to a tolerant JSON-object parser that extracts the outermost `{...}` and reads it with `parse_serialized_payload` (the guarded parser: excessive nesting, `NaN` and infinities are refused)
 - `allowed_override_keys: Iterable[str] | None` — override keys a response may set; defaults to `CONTENT_OVERRIDE_KEYS`. A key outside `CONTENT_OVERRIDE_KEYS | CONTROL_OVERRIDE_KEYS` raises `ValueError`.
 
 Methods (`LLMGenerationAdapter`):
@@ -45,7 +45,7 @@ trusted = LLMGenerationAdapter(
 )
 ```
 
-The parsed response must also be a plain tree (`check_payload_shape`): a self-referencing or overly deep mapping returned by a custom parser triggers the fallback.
+The output of a custom parser (injected as `response_parser`, or a subclass override of the default one) must also be a plain tree (`check_payload_shape`): a self-referencing or overly deep mapping triggers the fallback. The default parser's output has already passed the guarded parser and is not walked a second time.
 
 Parameters and fields (`LLMRefinementResult`, frozen dataclass):
 - `refined_context: GenerationContext` — context after LLM-suggested refinements, or original on fallback

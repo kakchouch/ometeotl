@@ -29,6 +29,7 @@ Notes:
   A deep copy of the registry alone is detached from its world (no guard).
   Re-registering the exact same object instance is a no-op.
   Duplicate IDs from different object instances raise `ValueError`.
+- Two registries are equal when they hold equal objects under the same ids. A registry is mutable and compared by content, so it is unhashable.
 
 Example:
 

@@ -18,7 +18,7 @@ ometeotl is an abstract, teleologically neutral Python library for representing,
 
 - **Source of truth: [`specs_EN.md`](specs_EN.md)** for architecture, file organization, business rules, constraints and expected behaviour. If local code and the spec conflict, the spec wins unless the developer says otherwise. If the spec is visibly outdated on a point, say so explicitly instead of enforcing it blindly.
 - **Read before writing:** sections P (principles), A (axioms), "Current repository state" and "Current TODO priorities" of the spec.
-- **State (Dec 2026):** V1 core is complete and tested (2530 tests). `ometeotl_foundations/spatial` and `networks` are implemented, and so are their adapters, `ometeotl_adapters/spatial_shapely` (PLAN 1.1) and `networks_networkx` (PLAN 1.2); other foundations subpackages and the other adapters are stubs. Branch `example/new_lab` is replacing vestigial graph logic with spatial logic in `examples/foundations_labs/spatial_map_lab/` (WIP).
+- **State (Dec 2026):** V1 core is complete and tested (2584 tests, generation roundtrip included: PLAN 1.3). `ometeotl_foundations/spatial` and `networks` are implemented, and so are their adapters, `ometeotl_adapters/spatial_shapely` (PLAN 1.1) and `networks_networkx` (PLAN 1.2); other foundations subpackages and the other adapters are stubs. Branch `example/new_lab` is replacing vestigial graph logic with spatial logic in `examples/foundations_labs/spatial_map_lab/` (WIP).
 - **The spec's "Current repository state", "Current source layout" and "TODO priorities" sections must be updated when the implementation diverges.** Otherwise they become false, then ignored.
 
 ## Commands
@@ -103,7 +103,7 @@ check_payload_shape(data)                                       raises ValueErro
 | Technology | The only files that know it | Stays outside |
 |---|---|---|
 | PyYAML | `core/io/exporters.py` (dump), `core/validation/syntactic.py` (load) | everything else |
-| Parsing third-party text (JSON/YAML) | `core/validation/syntactic.py` (`parse_serialized_payload`); `core/generation/llm_integration.py` for model responses | everything else, `core/io/importers.py` included |
+| Parsing third-party text (JSON/YAML) | `core/validation/syntactic.py` (`parse_serialized_payload`), model responses included | everything else, `core/io/importers.py` and `core/generation/llm_integration.py` included |
 | Filesystem | `core/io/` (`write_world_*`, `world_from_*`) | model, validation, generation, game, foundations |
 | LLM provider | **none** — injected as `text_generator` into `LLMGenerationAdapter` | all of `src/` |
 | Shapely / NetworkX / Pydantic / NumPy / SimPy | its own adapter subpackage only (`ometeotl_adapters/spatial_shapely/`, `networks_networkx/`) | core, foundations, the other adapters |
@@ -122,7 +122,7 @@ Implemented as grep rules in the "boundaries" step of [`tools/check.sh`](tools/c
 | shapely/networkx/numpy/pydantic/simpy only in adapters | one technology = one place |
 | each of them only in its own adapter subpackage | one third-party library per subpackage |
 | PyYAML only in `io/exporters`, `validation/syntactic` | serialization format stays in IO |
-| `yaml.load*` / `json.loads` only in `validation/syntactic`, `generation/llm_integration` | every text from outside goes through the guarded parser |
+| `yaml.load*` / `json.loads` only in `validation/syntactic` | every text from outside goes through the guarded parser |
 | no module-level outward import in `model/` | only the sanctioned lazy imports exist |
 | no LLM provider named in `src/` | generation stays provider-neutral |
 | `open(` / `Path(` only in `core/io/` | filesystem access stays in IO |
@@ -226,9 +226,9 @@ When analysing or modifying code, scan the whole codebase for these classes, not
 
 1. **An enabled lint rule is never disabled.** If it gets in the way, the code changes.
 2. **After each review, enable the rule family that would have caught the defects found**, once they are fixed. A review delivers a fix **and** a stricter config.
-3. **Findings only go down.** The ceilings live at the top of [`tools/check.sh`](tools/check.sh) (`RUFF_MAX_FINDINGS`, `RUFF_MAX_OTHER`, `BLACK_MAX_FILES`) and the script fails above them. Lower them in the same change as each cleanup. Raising one requires an explicit decision from the developer. Pylint uses CI's `--fail-under=8.5` (score 9.25 on 2026-12-06).
+3. **Findings only go down.** The ceilings live at the top of [`tools/check.sh`](tools/check.sh) (`RUFF_MAX_FINDINGS`, `RUFF_MAX_OTHER`, `BLACK_MAX_FILES`) and the script fails above them. Lower them in the same change as each cleanup. Raising one requires an explicit decision from the developer. Pylint uses CI's `--fail-under=8.5` (score 9.28 on 2026-12-13).
 
-State on 2026-11-14, after the first full review: ruff runs `E`, `F`, `I`, `B`, `PLE`; the only findings left were 79 `E501` (78 since 2026-12-06), and `RUFF_MAX_OTHER=0` keeps every other rule at zero (an unused variable that hid a test asserting nothing had been tolerated under the old single ceiling).
+State on 2026-11-14, after the first full review: ruff runs `E`, `F`, `I`, `B`, `PLE`; the only findings left were 79 `E501` (77 since 2026-12-06), and `RUFF_MAX_OTHER=0` keeps every other rule at zero (an unused variable that hid a test asserting nothing had been tolerated under the old single ceiling).
 
 **No automatic mass fix on a security finding.** Style rules, yes (`ruff --fix` on I001/F401); security rules, each case is read.
 
