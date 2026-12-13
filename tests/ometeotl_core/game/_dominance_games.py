@@ -286,3 +286,8 @@ def big_game(payoff) -> NormalFormGame:
         return {a: make_frame(float(payoff(i, picks)), a) for i, a in enumerate(ids)}
 
     return build_game(ids, payoff_of)
+
+
+def export_of(exportable):
+    """Return ``exportable.to_dict()``: an export requested from a test helper."""
+    return exportable.to_dict()

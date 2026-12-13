@@ -4,7 +4,6 @@ import json
 
 from ometeotl_adapters.networks_networkx import NetworkXGraph
 from tests.ometeotl_core._artifact_utils import (
-    ADAPTER_SLUG_LIMIT,
     NETWORKX_TO_DICT_LAYER,
     artifact_directory,
     artifact_stem,
@@ -14,7 +13,7 @@ LABEL = "NetworkXGraph_to_dict"
 
 
 def _path(nodeid, counter):
-    stem = artifact_stem(nodeid, LABEL, counter, max_slug=ADAPTER_SLUG_LIMIT)
+    stem = artifact_stem(nodeid, LABEL, counter)
     return artifact_directory(NETWORKX_TO_DICT_LAYER) / f"{stem}.json"
 
 

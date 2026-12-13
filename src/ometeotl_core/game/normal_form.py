@@ -262,12 +262,17 @@ def _checked_payoffs(
     return checked
 
 
-def _content_game_id(player_ids: list[str], payoff_vectors: list[PayoffVector]) -> str:
+def _content_game_id(
+    game_state: GameState, player_ids: list[str], payoff_vectors: list[PayoffVector]
+) -> str:
     """Return the id of a game the caller did not name.
 
-    The id is derived from the game's canonical content, so the same players,
-    strategy profiles and payoffs give the same id and ``to_dict()`` is
-    reproducible (F-1). Any difference in the matrix gives another id.
+    The id is derived from where the game comes from (the game state's id and
+    its world id) and from its canonical content, so the same game state with
+    the same players, strategy profiles and payoffs gives the same id and
+    ``to_dict()`` is reproducible (F-1). Another game state, another world or
+    any difference in the matrix gives another id: two games of different
+    origins never share an id because their payoffs happen to be equal.
 
     That holds only when every payoff frame is JSON-serializable. A frame
     carrying a value JSON cannot represent (a set, a datetime, a Decimal, a
@@ -280,6 +285,8 @@ def _content_game_id(player_ids: list[str], payoff_vectors: list[PayoffVector]) 
     try:
         content = _canonical_json(
             {
+                "game_state_id": game_state.id,
+                "world_id": game_state.world_id,
                 "player_ids": player_ids,
                 "payoff_vectors": [pv.to_dict() for pv in payoff_vectors],
             }
@@ -366,7 +373,7 @@ class NormalFormGame:
         ]
 
         return cls(
-            id=game_id or _content_game_id(player_ids, payoff_vectors),
+            id=game_id or _content_game_id(game_state, player_ids, payoff_vectors),
             players=game_state.players,
             payoff_vectors=payoff_vectors,
         )

@@ -375,3 +375,38 @@ class TestStrictDirectedFlag:
         assert (
             AdjacencyGraph.from_dict({"type": "adjacency_graph"}).is_directed is False
         )
+
+
+def _payload_with_node_metadata(meta):
+    return {"type": "adjacency_graph", "nodes": {"a": meta}, "edges": []}
+
+
+def test_from_dict_refuses_node_metadata_that_contains_itself():
+    """A self-referencing metadata is a ValueError, not a RecursionError."""
+    meta = {}
+    meta["self"] = meta
+    with pytest.raises(ValueError, match="metadata of node 'a'"):
+        AdjacencyGraph.from_dict(_payload_with_node_metadata(meta))
+
+
+def test_from_dict_refuses_node_metadata_nested_too_deeply():
+    """Metadata nested 5000 levels deep is a ValueError, not a RecursionError."""
+    meta = {}
+    for _ in range(5000):
+        meta = {"k": meta}
+    with pytest.raises(ValueError, match="nested deeper than"):
+        AdjacencyGraph.from_dict(_payload_with_node_metadata(meta))
+
+
+@pytest.mark.parametrize("meta", [[], 0, False, "", "x", [1]])
+def test_from_dict_refuses_node_metadata_that_is_not_a_mapping(meta):
+    """Only null means 'no metadata': a falsy non-mapping is refused too."""
+    with pytest.raises(TypeError, match="must be a mapping"):
+        AdjacencyGraph.from_dict(_payload_with_node_metadata(meta))
+
+
+@pytest.mark.parametrize("meta", [None, {}])
+def test_from_dict_reads_null_or_empty_metadata_as_none(meta):
+    """Null and an empty mapping both mean a node without metadata."""
+    graph = AdjacencyGraph.from_dict(_payload_with_node_metadata(meta))
+    assert graph.has_node("a")

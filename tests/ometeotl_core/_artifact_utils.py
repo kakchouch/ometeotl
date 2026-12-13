@@ -10,7 +10,7 @@ import json
 import re
 import zlib
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 SHAPELY_TO_DICT_LAYER = "exports/adapters/spatial_shapely/to_dict"
 """Artifact layer of ``ShapelyGeometry.to_dict`` (an adapter export surface)."""
@@ -18,8 +18,11 @@ SHAPELY_TO_DICT_LAYER = "exports/adapters/spatial_shapely/to_dict"
 NETWORKX_TO_DICT_LAYER = "exports/adapters/networks_networkx/to_dict"
 """Artifact layer of ``NetworkXGraph.to_dict`` (an adapter export surface)."""
 
-ADAPTER_SLUG_LIMIT = 60
-"""Longest test-id slug kept whole in an adapter artifact name.
+GAME_TO_DICT_LAYER = "exports/game/to_dict"
+"""Artifact layer of every ``to_dict`` of ``ometeotl_core.game``."""
+
+SLUG_LIMIT = 60
+"""Longest test-id slug kept whole in an artifact name, whatever its layer.
 
 A longer slug is cut and followed by a checksum of the full slug, so the name
 stays unique, deterministic and short enough for Windows' 260-character path
@@ -31,20 +34,28 @@ def slug(value: str) -> str:
     return re.sub(r"[^a-zA-Z0-9_-]+", "_", value).strip("_").lower()
 
 
-def artifact_stem(
-    nodeid: str, label: str, counter: int, *, max_slug: Optional[int] = None
-) -> str:
+def artifact_stem(nodeid: str, label: str, counter: int) -> str:
     """Return the stable file stem of the *counter*-th artifact of a test.
 
-    ``<test id>__<label>__<counter>``. With *max_slug*, a test-id slug longer
-    than that is cut to *max_slug* characters plus ``_`` and the CRC-32 of the
-    whole slug (8 hex digits).
+    ``<test id>__<label>__<counter>``. A test-id slug longer than
+    ``SLUG_LIMIT`` is cut to ``SLUG_LIMIT`` characters plus ``_`` and the
+    CRC-32 of the whole slug (8 hex digits): one rule for every layer, so no
+    artifact path outgrows Windows' 260-character limit.
     """
     test_slug = slug(nodeid)
-    if max_slug is not None and len(test_slug) > max_slug:
+    if len(test_slug) > SLUG_LIMIT:
         checksum = f"{zlib.crc32(test_slug.encode('utf-8')):08x}"
-        test_slug = f"{test_slug[:max_slug]}_{checksum}"
+        test_slug = f"{test_slug[:SLUG_LIMIT]}_{checksum}"
     return f"{test_slug}__{slug(label)}__{counter:03d}"
+
+
+def fallback_stem(name: str) -> str:
+    """Return the short, stable stem of the fallback written when *name* failed.
+
+    The CRC-32 of *name* (8 hex digits) and ``_fallback``: a write that failed
+    because its path was too long must not retry under a longer name.
+    """
+    return f"{zlib.crc32(name.encode('utf-8')):08x}_fallback"
 
 
 def artifact_directory(layer: str) -> Path:

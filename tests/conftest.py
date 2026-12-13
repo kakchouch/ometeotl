@@ -2,6 +2,12 @@
 
 This test hook records serialization/export outputs so they can be audited under
 local_lab/artifacts without changing each test individually.
+
+Only the exports a test asks for are recorded: a wrapped call made from code
+under ``tests/``. The calls the library makes itself (a ``to_dict`` nested in
+another one, an id fingerprint computed from ``to_dict``) are part of the outer
+artifact or of no export at all, and recording them flooded the folders with
+one file per nested object.
 """
 
 from __future__ import annotations
@@ -11,45 +17,75 @@ import importlib
 import inspect
 import pkgutil
 from collections import defaultdict
-from typing import Any, Optional
+from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.ometeotl_core._artifact_utils import (
-    ADAPTER_SLUG_LIMIT,
+    GAME_TO_DICT_LAYER,
     NETWORKX_TO_DICT_LAYER,
     SHAPELY_TO_DICT_LAYER,
     artifact_stem,
+    fallback_stem,
     write_json_artifact,
     write_text_artifact,
 )
 
 _CURRENT_TEST_NODEID = ""
 _LAYER_COUNTERS: defaultdict[str, int] = defaultdict(int)
+_TESTS_DIR = Path(__file__).resolve().parent
+
+
+@functools.lru_cache(maxsize=None)
+def _is_test_code(filename: str) -> bool:
+    """Whether *filename* is a module under ``tests/`` (cached per file)."""
+    return Path(filename).resolve().is_relative_to(_TESTS_DIR)
+
+
+def _called_from_tests() -> bool:
+    """Whether the wrapped call being recorded was made by test code.
+
+    Called from a wrapper: one frame up is the wrapper, two frames up is the
+    code that called the wrapped export.
+    """
+    frame = inspect.currentframe()
+    caller = frame.f_back.f_back if frame and frame.f_back else None
+    return caller is not None and _is_test_code(caller.f_code.co_filename)
 
 
 def _safe_write_json(*, layer: str, name: str, payload: Any) -> None:
+    """Write a JSON artifact, or a fallback describing why it failed, or nothing.
+
+    Artifact writes are observational: no failure may reach the test. The
+    fallback can fail for the same reason as the write (a path over Windows'
+    260-character limit, a full disk), so it is guarded too.
+    """
     try:
         write_json_artifact(layer=layer, name=name, payload=payload)
-    except Exception as exc:  # pragma: no cover - never break tests on audit write
-        write_json_artifact(
-            layer=layer,
-            name=f"{name}_fallback",
-            payload={
-                "error": str(exc),
-                "payload_repr": repr(payload),
-            },
-        )
+    except Exception as exc:  # never break tests on audit write
+        try:
+            # A short name: the write may have failed because its path was
+            # too long, and a longer one would fail the same way.
+            write_json_artifact(
+                layer=layer,
+                name=fallback_stem(name),
+                payload={
+                    "artifact": name,
+                    "error": str(exc),
+                    "payload_repr": repr(payload),
+                },
+            )
+        except Exception:  # the fallback failed too: the artifact is lost
+            pass
 
 
-def _record_json_artifact(
-    *, layer: str, label: str, payload: Any, max_slug: Optional[int] = None
-) -> None:
+def _record_json_artifact(*, layer: str, label: str, payload: Any) -> None:
     if not _CURRENT_TEST_NODEID:
         return
     _LAYER_COUNTERS[layer] += 1
     counter = _LAYER_COUNTERS[layer]
-    name = artifact_stem(_CURRENT_TEST_NODEID, label, counter, max_slug=max_slug)
+    name = artifact_stem(_CURRENT_TEST_NODEID, label, counter)
     _safe_write_json(layer=layer, name=name, payload=payload)
 
 
@@ -77,7 +113,6 @@ def _wrap_method(
     cls: type[Any],
     method_name: str,
     layer: str,
-    max_slug: Optional[int] = None,
 ) -> None:
     method = getattr(cls, method_name, None)
     if method is None or not callable(method):
@@ -88,11 +123,12 @@ def _wrap_method(
     @functools.wraps(method)
     def wrapped(self: Any, *args: Any, **kwargs: Any) -> Any:
         result = method(self, *args, **kwargs)
+        if not _called_from_tests():
+            return result
         _record_json_artifact(
             layer=layer,
             label=f"{cls.__name__}_{method_name}",
             payload=result,
-            max_slug=max_slug,
         )
         return result
 
@@ -110,6 +146,8 @@ def _wrap_function(module: Any, function_name: str, layer: str, extension: str) 
     @functools.wraps(function)
     def wrapped(*args: Any, **kwargs: Any) -> Any:
         result = function(*args, **kwargs)
+        if not _called_from_tests():
+            return result
         if extension == "json":
             _record_text_artifact(
                 layer=layer,
@@ -136,18 +174,38 @@ def _wrap_function(module: Any, function_name: str, layer: str, extension: str) 
     setattr(module, function_name, wrapped)
 
 
-def _install_model_export_wrappers() -> None:
-    model_pkg = importlib.import_module("ometeotl_core.model")
+def _wrap_package_classes(
+    package_name: str,
+    exports: tuple[tuple[str, str], ...],
+) -> None:
+    """Wrap each ``(method, layer)`` of *exports* on every class of a package.
 
-    for module_info in pkgutil.walk_packages(
-        model_pkg.__path__, model_pkg.__name__ + "."
-    ):
+    Walks the modules of *package_name* and wraps the classes each one defines
+    (not the ones it merely imports).
+    """
+    package = importlib.import_module(package_name)
+
+    for module_info in pkgutil.walk_packages(package.__path__, package.__name__ + "."):
         module = importlib.import_module(module_info.name)
         for _, cls in inspect.getmembers(module, inspect.isclass):
             if cls.__module__ != module.__name__:
                 continue
-            _wrap_method(cls, "to_dict", "exports/model/to_dict")
-            _wrap_method(cls, "to_llm_view", "exports/model/to_llm_view")
+            for method_name, layer in exports:
+                _wrap_method(cls, method_name, layer)
+
+
+def _install_model_export_wrappers() -> None:
+    _wrap_package_classes(
+        "ometeotl_core.model",
+        (
+            ("to_dict", "exports/model/to_dict"),
+            ("to_llm_view", "exports/model/to_llm_view"),
+        ),
+    )
+
+
+def _install_game_export_wrappers() -> None:
+    _wrap_package_classes("ometeotl_core.game", (("to_dict", GAME_TO_DICT_LAYER),))
 
 
 def _install_io_export_wrappers() -> None:
@@ -182,11 +240,11 @@ def _install_adapter_export_wrappers() -> None:
             getattr(adapter, class_name),
             "to_dict",
             layer,
-            max_slug=ADAPTER_SLUG_LIMIT,
         )
 
 
 _install_model_export_wrappers()
+_install_game_export_wrappers()
 _install_io_export_wrappers()
 _install_adapter_export_wrappers()
 

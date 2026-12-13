@@ -233,6 +233,22 @@ class TestDefaultGameId:
             != NormalFormGame.from_game_state(other, fn).id
         )
 
+    @pytest.mark.parametrize(
+        "origin", [{"id": "gs-2"}, {"world_id": "world-2"}], ids=["state", "world"]
+    )
+    def test_default_id_depends_on_the_game_state_identity(self, origin):
+        """Equal matrices from another game state or world get another id."""
+        base = _make_two_player_game_state()
+        fields = {"id": base.id, "world_id": base.world_id, **origin}
+        other = GameState(players=list(base.players), **fields)
+        fn = IndependentPayoffFunction()
+
+        first = NormalFormGame.from_game_state(base, fn)
+        second = NormalFormGame.from_game_state(other, fn)
+
+        assert first.to_dict()["payoff_vectors"] == second.to_dict()["payoff_vectors"]
+        assert first.id != second.id
+
     def test_explicit_id_is_kept(self):
         """A caller-supplied game_id still wins over the derived one."""
         game = NormalFormGame.from_game_state(

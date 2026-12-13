@@ -63,6 +63,12 @@ _ModelT = TypeVar("_ModelT")
 # Immutable JSON scalars: safe to share between a model and its copies/exports.
 _ATOMIC_JSON_TYPES = frozenset({str, int, float, bool, type(None)})
 
+# Deepest container nesting accepted in a payload. Canonical exports stay far
+# below it; the limit keeps every recursive consumer (copy, canonicalization,
+# reconstruction, export) well inside the interpreter's recursion limit. The
+# parser (``validation.syntactic``) and the copies below share it.
+MAX_PAYLOAD_DEPTH = 100
+
 
 def _no_mutation_guard() -> None:
     """Default guard: every direct mutation is allowed."""
@@ -112,15 +118,39 @@ def _wrap_mutable_value(value: Any, mutation_guard: MutationGuard) -> Any:
     return value
 
 
-def _deep_plain_copy(value: Any) -> Any:
-    """Return an independent copy made of plain dicts and lists."""
+def _deep_plain_copy(value: Any, where: str = "value", _depth: int = 1) -> Any:
+    """Return an independent copy made of plain dicts and lists.
+
+    Dicts and lists nested deeper than ``MAX_PAYLOAD_DEPTH`` (counting *value*
+    as level 1, as the parser does) are refused, and so is a structure that
+    contains itself, which nests without end: ``ValueError`` instead of a
+    ``RecursionError``. Anything ``parse_serialized_payload`` accepts is copied.
+
+    Args:
+        value: the value to copy.
+        where: names the value in the error message.
+
+    Raises:
+        ValueError: the value nests too deeply or contains itself.
+    """
     if type(value) in _ATOMIC_JSON_TYPES:
         return value
+    if isinstance(value, (dict, list)) and _depth > MAX_PAYLOAD_DEPTH:
+        raise ValueError(
+            f"{where} is nested deeper than {MAX_PAYLOAD_DEPTH} levels "
+            "or contains itself"
+        )
     if isinstance(value, dict):
-        return {key: _deep_plain_copy(item) for key, item in value.items()}
+        return {
+            key: _deep_plain_copy(item, where, _depth + 1)
+            for key, item in value.items()
+        }
     if isinstance(value, list):
-        return [_deep_plain_copy(item) for item in value]
-    return copy.deepcopy(value)
+        return [_deep_plain_copy(item, where, _depth + 1) for item in value]
+    try:
+        return copy.deepcopy(value)
+    except RecursionError as exc:
+        raise ValueError(f"{where} is nested too deeply to copy") from exc
 
 
 def _canonical_json_value(value: Any) -> Any:
@@ -727,7 +757,10 @@ def _dict_from_data(data: Mapping[str, Any], key: str, default: Any = None) -> J
     if value is None or not isinstance(value, Mapping):
         return dict(default) if isinstance(default, Mapping) else {}
 
-    return {item_key: _deep_plain_copy(item) for item_key, item in value.items()}
+    # Level 1 is the mapping itself, so its items start at level 2.
+    return {
+        item_key: _deep_plain_copy(item, key, 2) for item_key, item in value.items()
+    }
 
 
 def _str_from_data(data: Mapping[str, Any], key: str, default: str = "") -> str:

@@ -228,14 +228,18 @@ class AdjacencyGraph:
             _directed=_payload_bool(payload, "directed", "AdjacencyGraph.from_dict")
         )
         for node_id, meta in _nested_mapping_from_data(payload, "nodes").items():
-            if meta and not isinstance(meta, Mapping):
+            if meta is not None and not isinstance(meta, Mapping):
                 raise TypeError(
                     f"AdjacencyGraph.from_dict: metadata of node {node_id!r} "
                     f"must be a mapping, got {type(meta).__name__}"
                 )
             g.add_node(
                 _non_null_str(node_id, "AdjacencyGraph.from_dict: node id"),
-                metadata=_deep_plain_copy(dict(meta)) if meta else None,
+                metadata=(
+                    _deep_plain_copy(dict(meta), f"metadata of node {node_id!r}")
+                    if meta
+                    else None
+                ),
             )
         for entry in _nested_list_from_data(payload, "edges"):
             if not isinstance(entry, (list, tuple)) or len(entry) != 3:

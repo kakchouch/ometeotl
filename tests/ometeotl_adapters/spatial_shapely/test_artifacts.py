@@ -6,8 +6,8 @@ from shapely.geometry import Point, Polygon
 
 from ometeotl_adapters.spatial_shapely import ShapelyGeometry
 from tests.ometeotl_core._artifact_utils import (
-    ADAPTER_SLUG_LIMIT,
     SHAPELY_TO_DICT_LAYER,
+    SLUG_LIMIT,
     artifact_directory,
     artifact_stem,
 )
@@ -16,7 +16,7 @@ LABEL = "ShapelyGeometry_to_dict"
 
 
 def _path(nodeid, counter):
-    stem = artifact_stem(nodeid, LABEL, counter, max_slug=ADAPTER_SLUG_LIMIT)
+    stem = artifact_stem(nodeid, LABEL, counter)
     return artifact_directory(SHAPELY_TO_DICT_LAYER) / f"{stem}.json"
 
 
@@ -41,16 +41,16 @@ def test_to_dict_leaves_an_artifact(request):
 def test_artifact_names_are_short_and_stable():
     """A long test id is cut and checksummed: deterministic, unique, path-safe."""
     nodeid = "tests/ometeotl_adapters/" + "very_long_name_" * 20 + "::test"
-    stem = artifact_stem(nodeid, LABEL, 7, max_slug=ADAPTER_SLUG_LIMIT)
-    assert stem == artifact_stem(nodeid, LABEL, 7, max_slug=ADAPTER_SLUG_LIMIT)
-    assert len(stem) <= ADAPTER_SLUG_LIMIT + 1 + 8 + 2 + len(LABEL) + 2 + 3
+    stem = artifact_stem(nodeid, LABEL, 7)
+    assert stem == artifact_stem(nodeid, LABEL, 7)
+    assert len(stem) <= SLUG_LIMIT + 1 + 8 + 2 + len(LABEL) + 2 + 3
     assert stem.endswith("__shapelygeometry_to_dict__007")
-    other = artifact_stem(nodeid + "x", LABEL, 7, max_slug=ADAPTER_SLUG_LIMIT)
+    other = artifact_stem(nodeid + "x", LABEL, 7)
     assert other != stem  # the checksum covers the whole slug, not the cut part
 
 
-def test_layers_without_a_limit_keep_the_whole_test_id():
-    """Existing layers are unchanged: the full slug, the label, a 3-digit counter."""
+def test_a_short_test_id_is_kept_whole():
+    """A slug within SLUG_LIMIT is kept whole: slug, label, a 3-digit counter."""
     assert artifact_stem("a/b.py::T::t[x y]", "Space_to_dict", 12) == (
         "a_b_py_t_t_x_y__space_to_dict__012"
     )
