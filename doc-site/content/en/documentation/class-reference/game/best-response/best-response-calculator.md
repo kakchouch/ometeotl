@@ -27,10 +27,16 @@ Methods:
 Important behavior:
 - filters `game.payoff_vectors` to rows where opponent strategy ids match `opponent_profile`
 - ranks remaining options descending by `comparison_values` from the utility frame metadata, falling back to the raw utility value; ties broken ascending by strategy id — consistent with the `rank_key` convention in `RankedStrategy`
-- raises `ValueError` if `actor_id` is not a player in the game
-- raises `ValueError` if any key in `opponent_profile` equals `actor_id`
-- raises `ValueError` if any opponent in the profile is not a player in the game
-- raises `ValueError` if no matching payoff vectors are found
+- an opponent's strategy is matched by its `id`: any object with a string `id` is accepted
+- scans the matrix, so it also answers on an incomplete matrix, as long as the focal player has at least one response for this opponent profile
+- raises `ValueError` if:
+  - `actor_id` is not a player in the game;
+  - a key in `opponent_profile` equals `actor_id`, or is not a player in the game;
+  - `opponent_profile` lacks an opponent;
+  - an opponent is given an object without a string `id`, or a strategy that is not one of its own (`Strategy 'w' is not a strategy of player 'a2'`);
+  - no matching payoff vectors are found;
+  - the responses cannot be ranked into one answer: the matrix holds the same focal strategy more than once for this opponent profile, or the focal player's frames are not mutually comparable under [compare_frames](/ometeotl/documentation/class-reference/game/utility/compare-frames/) (another framework, a NaN). Such a ranking would depend on the order of the matrix.
+- the argument checks, their messages and the ranking are shared with [NormalFormAnalyzer.best_response](/ometeotl/documentation/class-reference/game/analysis/normal-form-analyzer/), which gives the same result on a complete matrix by index lookup instead of a scan
 
 Example:
 
@@ -54,3 +60,4 @@ See also:
 - [BestResponseResult](/ometeotl/documentation/class-reference/game/best-response/best-response-result/)
 - [NormalFormGame](/ometeotl/documentation/class-reference/game/normal-form/normal-form-game/)
 - [RankedStrategy](/ometeotl/documentation/class-reference/game/utility/ranked-strategy/)
+- [NormalFormAnalyzer](/ometeotl/documentation/class-reference/game/analysis/normal-form-analyzer/)

@@ -18,7 +18,7 @@ ometeotl is an abstract, teleologically neutral Python library for representing,
 
 - **Source of truth: [`specs_EN.md`](specs_EN.md)** for architecture, file organization, business rules, constraints and expected behaviour. If local code and the spec conflict, the spec wins unless the developer says otherwise. If the spec is visibly outdated on a point, say so explicitly instead of enforcing it blindly.
 - **Read before writing:** sections P (principles), A (axioms), "Current repository state" and "Current TODO priorities" of the spec.
-- **State (Dec 2026):** V1 core is complete and tested (2658 tests, generation roundtrip included: PLAN 1.3). `ometeotl_foundations/spatial` and `networks` are implemented, and so are their adapters, `ometeotl_adapters/spatial_shapely` (PLAN 1.1) and `networks_networkx` (PLAN 1.2); other foundations subpackages and the other adapters are stubs. Branch `example/new_lab` is replacing vestigial graph logic with spatial logic in `examples/foundations_labs/spatial_map_lab/` (WIP).
+- **State (Dec 2026):** V1 core is complete and tested (2749 tests, generation roundtrip included: PLAN 1.3). `ometeotl_foundations/spatial` and `networks` are implemented, and so are their adapters, `ometeotl_adapters/spatial_shapely` (PLAN 1.1) and `networks_networkx` (PLAN 1.2); other foundations subpackages and the other adapters are stubs. Branch `example/new_lab` is replacing vestigial graph logic with spatial logic in `examples/foundations_labs/spatial_map_lab/` (WIP).
 - **The spec's "Current repository state", "Current source layout" and "TODO priorities" sections must be updated when the implementation diverges.** Otherwise they become false, then ignored.
 
 ## Commands
@@ -226,9 +226,9 @@ When analysing or modifying code, scan the whole codebase for these classes, not
 
 1. **An enabled lint rule is never disabled.** If it gets in the way, the code changes.
 2. **After each review, enable the rule family that would have caught the defects found**, once they are fixed. A review delivers a fix **and** a stricter config.
-3. **Findings only go down.** The ceilings live at the top of [`tools/check.sh`](tools/check.sh) (`RUFF_MAX_FINDINGS`, `RUFF_MAX_OTHER`, `BLACK_MAX_FILES`) and the script fails above them. Lower them in the same change as each cleanup. Raising one requires an explicit decision from the developer. Pylint uses CI's `--fail-under=8.5` (score 9.30 on 2026-12-13).
+3. **Findings only go down.** The ceilings live at the top of [`tools/check.sh`](tools/check.sh) (`RUFF_MAX_FINDINGS`, `RUFF_MAX_OTHER`, `BLACK_MAX_FILES`) and the script fails above them. Lower them in the same change as each cleanup. Raising one requires an explicit decision from the developer. Pylint uses CI's `--fail-under=8.5` (score 9.32 on 2026-12-13).
 
-State on 2026-11-14, after the first full review: ruff runs `E`, `F`, `I`, `B`, `PLE`; the only findings left were 79 `E501` (77 since 2026-12-06), and `RUFF_MAX_OTHER=0` keeps every other rule at zero (an unused variable that hid a test asserting nothing had been tolerated under the old single ceiling).
+State on 2026-11-14, after the first full review: ruff runs `E`, `F`, `I`, `B`, `PLE`; the only findings left were 79 `E501` (76 since 2026-12-13), and `RUFF_MAX_OTHER=0` keeps every other rule at zero (an unused variable that hid a test asserting nothing had been tolerated under the old single ceiling).
 
 **No automatic mass fix on a security finding.** Style rules, yes (`ruff --fix` on I001/F401); security rules, each case is read.
 

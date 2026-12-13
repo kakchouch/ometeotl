@@ -21,6 +21,7 @@ Behavior:
 - Comparison values are read strictly: a string, a bool, `None`, a nested list, NaN, an infinity or a number too large for a float is refused instead of converted.
 
 Comparability (raises `ValueError`):
+- an argument is not a `UtilityFrame`, its `metadata` is not a mapping, or its `criteria_labels` is not a list or a tuple;
 - the two frames have different `framework_id`s (two interpretive frameworks share no preference order);
 - both frames name their criteria and the `criteria_labels` differ (comparing `profit` with `risk` would rank silently);
 - the comparison vectors have different lengths;
@@ -44,3 +45,4 @@ compare_frames(narrow, narrow) # 0
 See also:
 - [StrategyRanker](/ometeotl/documentation/class-reference/game/utility/strategy-ranker/)
 - [BestResponseCalculator](/ometeotl/documentation/class-reference/game/best-response/best-response-calculator/)
+- [NormalFormAnalyzer](/ometeotl/documentation/class-reference/game/analysis/normal-form-analyzer/)

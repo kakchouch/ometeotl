@@ -46,7 +46,7 @@ Every task carries a difficulty, a model and an effort level.
 
 ### 1.4 — Design: ordinal solution concepts on normal-form games
 
-**Status:** validated (2026-12-13) · 1.4.0, 1.4.1 done.
+**Status:** validated (2026-12-13) · 1.4.0, 1.4.1, 1.4.2 done.
 
 #### What the code offers today
 
@@ -86,8 +86,16 @@ utilities, and imposes no purpose (P-1, A-23).
    indexes vectors by strategy-id tuple in player order (O(1) lookup). Its methods:
    `dominated_strategies(actor_id, *, weak=False)`, `iterated_elimination(*, weak=False)`,
    `pure_nash_equilibria()`, `maxmin_strategies(actor_id)`, `pareto_optimal_profiles()`.
-   `BestResponseCalculator.compute` and `payoffs_for_profile` reuse the same index (results
-   unchanged, pinned by the existing tests).
+   *Amended in 1.4.2:* the index is only meaningful on a checked matrix, so the analyzer
+   gets its own `best_response` (O(k) lookups) and `payoff_vector`, while
+   `BestResponseCalculator.compute` keeps scanning and still answers an incomplete
+   matrix, and `NormalFormGame.payoffs_for_profile` keeps returning `None` for an
+   absent profile (both public, kept for compatibility). What the two best-response
+   paths share is written once in `best_response.py`: argument validation (same
+   errors, an unknown opponent strategy included), the ranking, and the refusal of
+   responses that cannot be ranked (a repeated profile, incomparable or non-finite
+   frames). `compute` on a complete matrix and `NormalFormAnalyzer.best_response`
+   give the same result.
 4. **Deterministic, reproducible procedures (F-1).**
    - Weak-dominance elimination is order-dependent in theory; the procedure is fixed:
      each round removes, for **every** player at once, all strategies dominated in the
@@ -115,7 +123,7 @@ utilities, and imposes no purpose (P-1, A-23).
 |---|---|---|---|---|
 | 1.4.0 | ~~Spec amendment F-41, F-42 (text only)~~ **done 2026-12-13** | ●●●○○ (fixes the public contract) | `claude-opus-5-5` | `high` |
 | 1.4.1 | ~~`compare_frames`, batch payoff hook, `max_profiles`~~ **done 2026-12-13** (one review round) | ●●○○○ | `claude-sonnet-5-5` | `high` |
-| 1.4.2 | `NormalFormAnalyzer`: completeness check, index, best response on the index | ●●●○○ (a silently incomplete matrix is the risk) | `claude-sonnet-5-5` | `xhigh` |
+| 1.4.2 | ~~`NormalFormAnalyzer`: completeness check, index, best response on the index~~ **done 2026-12-13** (one review round) | ●●●○○ (a silently incomplete matrix is the risk) | `claude-sonnet-5-5` | `xhigh` |
 | 1.4.3 | Dominance and iterated elimination | ●●●○○ (weak-dominance procedure must be exactly the specified one) | `claude-sonnet-5-5` | `xhigh` |
 | 1.4.4 | Pure Nash, maxmin, Pareto | ●●○○○ | `claude-sonnet-5-5` | `high` |
 | 1.4.5 | Result artifacts, doc-site, spec state | ●○○○○ | `claude-sonnet-5-5` | `medium` |
