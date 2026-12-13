@@ -28,7 +28,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, List, Optional, Tuple, Union
 
-from .base import JsonMap, ObjectId
+from .base import JsonMap, ObjectId, _require_matching_id
 from .perception import (
     PerceivedMembership,
     PerceivedRelation,
@@ -258,6 +258,9 @@ class Sensor:
             # Deep copy before noise so the world is never mutated.
             space_copy = copy.deepcopy(space)
             space_copy, noise_meta = self._apply_noise_to_space(space_copy, actor_id)
+            # A noise rule distorts a space, it does not rename it: the
+            # perception would not re-import under a key that is not the id.
+            _require_matching_id(space_id, space_copy.id, "Sensor perceived space")
             perception.perceived_spaces[space_id] = PerceivedSpace(
                 space=space_copy,
                 epistemic_status=self.default_epistemic_status,

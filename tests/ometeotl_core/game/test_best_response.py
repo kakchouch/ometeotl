@@ -2,6 +2,7 @@
 
 import pytest
 
+from ometeotl_core.game.analysis import NormalFormAnalyzer
 from ometeotl_core.game.best_response import BestResponseCalculator
 from ometeotl_core.game.game_state import GameState, PlayerProfile
 from ometeotl_core.game.normal_form import IndependentPayoffFunction, NormalFormGame
@@ -221,3 +222,15 @@ def test_preference_sort_key_orders_by_value_then_ascending_id():
         ((1.0, 5.0), "a"),
         ((1.0, 5.0), "b"),
     ]
+
+
+@pytest.mark.parametrize("bad", ["a2-cooperate", None, 3], ids=["id", "none", "int"])
+def test_an_opponent_that_is_not_a_strategy_is_a_value_error(bad):
+    """compute and the analyzer refuse it alike, instead of an AttributeError."""
+    game, _ = _build_prisoner_dilemma_game()
+    for call in (
+        lambda: BestResponseCalculator().compute("actor-1", {"actor-2": bad}, game),
+        lambda: NormalFormAnalyzer(game).best_response("actor-1", {"actor-2": bad}),
+    ):
+        with pytest.raises(ValueError, match="without a string id"):
+            call()

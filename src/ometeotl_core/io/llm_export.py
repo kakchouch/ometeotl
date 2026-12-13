@@ -295,9 +295,10 @@ class LLMViewBuilder:
 
         The view includes:
         - World metadata (id, type, attributes)
-        - Member objects (actors, spaces, resources) as ID references
+        - Member objects (actors, spaces, resources) as ID references; the
+          spaces are the registered ones and the sub-spaces of the space graph
         - World state and relations
-        - Space hierarchy
+        - Space hierarchy: object placements and space-to-space relations
 
         Args:
             world: The World object (expects to_dict() and model_registry).
@@ -328,22 +329,64 @@ class LLMViewBuilder:
         # Member objects, grouped by type in one pass over the registry.
         member_ids: dict[str, list[str]] = {"actor": [], "space": [], "resource": []}
         registry = getattr(world, "model_registry", None)
-        if registry:
+        if registry is not None:
             for obj_id in registry.all_ids():  # already sorted
                 obj = registry.get(obj_id)
                 if obj is not None and obj.object_type in member_ids:
                     member_ids[obj.object_type].append(obj.id)
 
-            view["members"] = {
-                "actors": member_ids["actor"],
-                "spaces": member_ids["space"],
-                "resources": member_ids["resource"],
-            }
+        # Sub-spaces live in the space graph, not the registry; a space may be
+        # in both. Placements and space relations are the space hierarchy.
+        space_graph = getattr(world, "space_object_graph", None)
+        relation_graph = getattr(world, "space_relation_graph", None)
+        space_ids = sorted(
+            set(member_ids["space"])
+            | set(space_graph.spaces if space_graph is not None else ())
+        )
+        placements = sorted(
+            (
+                {
+                    "space_id": membership.space_id,
+                    "object_id": membership.object_id,
+                    "role": membership.role,
+                }
+                for membership in (
+                    space_graph.object_memberships if space_graph is not None else ()
+                )
+            ),
+            key=lambda item: (item["space_id"], item["object_id"], item["role"]),
+        )
+        space_relations = sorted(
+            (
+                {
+                    "source_space_id": relation.source_space_id,
+                    "target_space_id": relation.target_space_id,
+                    "relation_type": relation.relation_type,
+                }
+                for relation in (
+                    relation_graph.relations if relation_graph is not None else ()
+                )
+            ),
+            key=lambda item: (
+                item["source_space_id"],
+                item["target_space_id"],
+                item["relation_type"],
+            ),
+        )
 
+        view["members"] = {
+            "actors": member_ids["actor"],
+            "spaces": space_ids,
+            "resources": member_ids["resource"],
+        }
+        view["placements"] = placements
+        view["space_relations"] = space_relations
         view["members_summary"] = {
             "total_actors": len(member_ids["actor"]),
-            "total_spaces": len(member_ids["space"]),
+            "total_spaces": len(space_ids),
             "total_resources": len(member_ids["resource"]),
+            "total_placements": len(placements),
+            "total_space_relations": len(space_relations),
         }
 
         return view

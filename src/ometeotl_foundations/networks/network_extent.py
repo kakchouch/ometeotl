@@ -13,7 +13,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
-from ometeotl_core.model.base import JsonMap, ObjectId, _canonical_json_map
+from ometeotl_core.model.base import (
+    JsonMap,
+    ObjectId,
+    _canonical_json_map,
+    _dict_from_data,
+    _require_mapping_payload,
+    _required_string,
+)
 
 from .graph import NodeId
 
@@ -46,10 +53,13 @@ class NetworkExtent:
         """Reconstruct from a dict produced by :meth:`to_dict`.
 
         Raises:
-            KeyError: If required keys are missing.
+            TypeError: If *data* is not a mapping.
+            ValueError: If required keys are missing.
         """
+        owner = "NetworkExtent.from_dict"
+        payload = _require_mapping_payload(data)
         return cls(
-            network_id=str(data["network_id"]),
-            node_id=str(data["node_id"]),
-            metadata=dict(data.get("metadata") or {}),
+            network_id=_required_string(payload, "network_id", owner),
+            node_id=_required_string(payload, "node_id", owner),
+            metadata=_dict_from_data(payload, "metadata"),
         )

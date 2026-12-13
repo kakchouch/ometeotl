@@ -326,3 +326,87 @@ class TestStorageAndSerialisation:
     def test_from_dict_rejects_malformed_edges(self, edge):
         with pytest.raises(ValueError, match="each edge must be"):
             AdjacencyGraph.from_dict({"type": "adjacency_graph", "edges": [edge]})
+
+
+class TestNonFiniteWeights:
+    @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+    def test_add_edge_refuses(self, bad):
+        """add_edge refuses a NaN or infinite weight and leaves the graph as is."""
+        g = AdjacencyGraph.create()
+        with pytest.raises(ValueError, match="finite"):
+            g.add_edge("a", "b", bad)
+        assert g.node_count == 0
+
+    @pytest.mark.parametrize("bad", [10**400, float("nan"), float("inf")])
+    def test_from_dict_refuses(self, bad):
+        """from_dict refuses a non-finite edge weight."""
+        payload = {"type": "adjacency_graph", "edges": [["a", "b", bad]]}
+        with pytest.raises(ValueError):
+            AdjacencyGraph.from_dict(payload)
+
+    @pytest.mark.parametrize("bad", ["nan", "2.5", True, None, [1]])
+    def test_from_dict_refuses_a_weight_that_is_no_number(self, bad):
+        """A string, a boolean or a null weight is refused, never converted."""
+        payload = {"type": "adjacency_graph", "edges": [["a", "b", bad]]}
+        with pytest.raises(TypeError, match="real number"):
+            AdjacencyGraph.from_dict(payload)
+
+    def test_from_dict_keeps_int_and_float_weights(self):
+        """Plain numbers still load, ints as floats."""
+        payload = {"type": "adjacency_graph", "edges": [["a", "b", 2], ["b", "c", 0.5]]}
+        g = AdjacencyGraph.from_dict(payload)
+        assert g.get_edge_weight("a", "b") == 2.0
+        assert g.get_edge_weight("b", "c") == 0.5
+
+
+class TestStrictDirectedFlag:
+    @pytest.mark.parametrize("bad", ["false", "true", 0, 1, None, []])
+    def test_from_dict_refuses_a_non_boolean_directed(self, bad):
+        """``bool("false")`` is True: the flag is read, never coerced."""
+        payload = {"type": "adjacency_graph", "directed": bad, "edges": []}
+        with pytest.raises(TypeError, match="'directed' must be a boolean"):
+            AdjacencyGraph.from_dict(payload)
+
+    @pytest.mark.parametrize("directed", [True, False])
+    def test_from_dict_reads_a_boolean_and_defaults_to_undirected(self, directed):
+        """A real boolean is kept; an absent flag means undirected."""
+        payload = {"type": "adjacency_graph", "directed": directed, "edges": []}
+        assert AdjacencyGraph.from_dict(payload).is_directed is directed
+        assert (
+            AdjacencyGraph.from_dict({"type": "adjacency_graph"}).is_directed is False
+        )
+
+
+def _payload_with_node_metadata(meta):
+    return {"type": "adjacency_graph", "nodes": {"a": meta}, "edges": []}
+
+
+def test_from_dict_refuses_node_metadata_that_contains_itself():
+    """A self-referencing metadata is a ValueError, not a RecursionError."""
+    meta = {}
+    meta["self"] = meta
+    with pytest.raises(ValueError, match="metadata of node 'a'"):
+        AdjacencyGraph.from_dict(_payload_with_node_metadata(meta))
+
+
+def test_from_dict_refuses_node_metadata_nested_too_deeply():
+    """Metadata nested 5000 levels deep is a ValueError, not a RecursionError."""
+    meta = {}
+    for _ in range(5000):
+        meta = {"k": meta}
+    with pytest.raises(ValueError, match="nested deeper than"):
+        AdjacencyGraph.from_dict(_payload_with_node_metadata(meta))
+
+
+@pytest.mark.parametrize("meta", [[], 0, False, "", "x", [1]])
+def test_from_dict_refuses_node_metadata_that_is_not_a_mapping(meta):
+    """Only null means 'no metadata': a falsy non-mapping is refused too."""
+    with pytest.raises(TypeError, match="must be a mapping"):
+        AdjacencyGraph.from_dict(_payload_with_node_metadata(meta))
+
+
+@pytest.mark.parametrize("meta", [None, {}])
+def test_from_dict_reads_null_or_empty_metadata_as_none(meta):
+    """Null and an empty mapping both mean a node without metadata."""
+    graph = AdjacencyGraph.from_dict(_payload_with_node_metadata(meta))
+    assert graph.has_node("a")

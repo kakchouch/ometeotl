@@ -25,7 +25,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable, Generic, Mapping, TypeVar
 
-from ometeotl_core.model.base import JsonMap, ObjectId, _canonical_json_map
+from ometeotl_core.model.base import (
+    JsonMap,
+    ObjectId,
+    _canonical_json_map,
+    _dict_from_data,
+    _require_mapping_payload,
+    _required_field,
+)
 from ometeotl_core.model.spaces import Space
 
 from .graph_kind import UNDIRECTED_SIMPLE, GraphSpec
@@ -108,21 +115,18 @@ class NetworkSpace(Generic[G]):
                 or an adapter-specific deserialiser otherwise.
 
         Raises:
+            TypeError: If *data* or a nested payload is not a mapping.
             ValueError: If required keys are absent or sub-objects
                 cannot be reconstructed.
         """
-        try:
-            space_data = data["space"]
-            graph_data = data["graph"]
-            graph_spec_data = data["graph_spec"]
-        except KeyError as exc:
-            raise ValueError(
-                f"NetworkSpace.from_dict: missing required key {exc}"
-            ) from exc
-        raw_metadata = data.get("metadata") or {}
+        owner = "NetworkSpace.from_dict"
+        payload = _require_mapping_payload(data)
+        space_data = _required_field(payload, "space", owner)
+        graph_data = _required_field(payload, "graph", owner)
+        graph_spec_data = _required_field(payload, "graph_spec", owner)
         return cls(
             space=Space.from_dict(space_data),
             graph=graph_deserializer(graph_data),
             graph_spec=GraphSpec.from_dict(graph_spec_data),
-            metadata=dict(raw_metadata),
+            metadata=_dict_from_data(payload, "metadata"),
         )

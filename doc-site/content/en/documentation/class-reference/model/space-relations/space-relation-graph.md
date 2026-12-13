@@ -31,7 +31,7 @@ Notes:
 - `relations` stays a public list. If it is edited directly, the index notices (list object or length changed), restores canonical order and rebuilds itself on the next query.
 - Inside a [World](/ometeotl/documentation/class-reference/model/world/world/) the graph is guarded: in authority mode `add_relation` / `remove_relation` need the authority token, checked before anything else, and `relations` refuses direct edits. A standalone graph has no guard.
 - A deep copy of the graph alone is detached from its world (no guard).
-- Known gap: `SpaceRelationGraph(relations=[...])` skips the checks `add_relation` enforces (unknown type, self-relation, antisymmetry).
+- `SpaceRelationGraph(relations=[...])` enforces the same rules as `add_relation` (unknown type, self-relation on a non-reflexive type, antisymmetry), through one shared check, and raises the same `ValueError`. A duplicate keeps its first occurrence in both paths, so building a graph from a list or relation by relation gives the same `to_dict()`.
 
 Example:
 

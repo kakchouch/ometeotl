@@ -43,6 +43,7 @@ Notes:
 - `add_object_to_space` registers and places the object as one step: an unknown sub-space is refused before anything is registered.
 - `unregister_object` releases the object's mutation guard, so a removed object no longer references the world and can be edited again. An object that is also one of the world's sub-spaces stays guarded.
 - A deep copy of a world-owned object, of the registry or of one graph does not carry the world with it: the copy is detached and editable. A deep copy of the whole world keeps its graphs guarded by the copied world.
+- `==` compares content: fields, sub-spaces, placements, space relations and registered objects. The authority state (`_authority_mode_enabled`, `_authority_token`) is runtime access control, not exported and left out of equality, so a world read back with `world_from_json` / `world_from_yaml` equals the original, in authority mode or not.
 
 Example:
 

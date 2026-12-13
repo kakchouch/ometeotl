@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Mapping, Protocol
+from typing import TYPE_CHECKING, Any, Mapping, Protocol
 
 from ometeotl_core.model.base import (
     _dict_from_data,
     _str_from_data,
 )
+
+if TYPE_CHECKING:
+    from ometeotl_core.model.world import World
 
 SEVERITY_ERROR = "error"
 SEVERITY_WARNING = "warning"
@@ -51,6 +54,42 @@ class ValidationContext:
     actor_id: str = ""
     world_id: str = ""
     metadata: dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def for_world(
+        cls,
+        world: "World",
+        *,
+        stage: str = "",
+        policy_mode: str = "lenient",
+        actor_id: str = "",
+        **metadata: Any,
+    ) -> "ValidationContext":
+        """Build the context the world-aware validators read.
+
+        The one convention for checking an object against a world: the world
+        under ``metadata["world"]`` and its id as ``world_id``. Every caller
+        that validates against a world (generation pipeline, authority
+        handler) builds its context here, so the two cannot drift apart.
+
+        Further *metadata* keys are copied as given; one set to None is left
+        out, as if absent. What each validator needs beyond the world:
+
+        - ``SpatialValidator``: nothing (``target_actor_id`` is optional);
+        - ``TemporalValidator``: ``interaction_time``, without which it checks
+          nothing;
+        - ``CompletenessValidator``: ``completeness_level`` (default minimal);
+        - ``AdmissibilityValidator``: ``goal``, ``actor`` or ``perception``;
+          it does not read the world.
+        """
+        extra = {key: value for key, value in metadata.items() if value is not None}
+        return cls(
+            stage=stage,
+            policy_mode=policy_mode,
+            actor_id=actor_id,
+            world_id=world.id,
+            metadata={**extra, "world": world},
+        )
 
 
 @dataclass(frozen=True)

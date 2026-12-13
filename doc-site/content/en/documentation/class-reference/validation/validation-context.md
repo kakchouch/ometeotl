@@ -21,6 +21,15 @@ Parameters and fields:
 - `world_id: str`
 - `metadata: JsonMap`
 
+Methods:
+- `ValidationContext.for_world(world, *, stage="", policy_mode="lenient", actor_id="", **metadata) -> ValidationContext` — the one builder of a context that checks an object against a world: the world goes under `metadata["world"]` and its id into `world_id`. Further keyword arguments are copied into `metadata`; one set to `None` is left out, as if absent, and `world` itself cannot be overridden. The generation pipeline and the authority handler both build their world-aware contexts here.
+
+What each world-aware validator reads:
+- `SpatialValidator`: the world; `target_actor_id` is optional
+- `TemporalValidator`: `interaction_time`, without which it checks nothing
+- `CompletenessValidator`: `completeness_level` (default minimal)
+- `AdmissibilityValidator`: `goal`, `actor` or `perception`; it does not read the world
+
 Example:
 
 ```python
@@ -34,4 +43,7 @@ ctx = ValidationContext(
     metadata={"source": "import", "schema_version": "1.0"},
 )
 # Passed as-is to each validator stage in the pipeline
+
+world_ctx = ValidationContext.for_world(world, interaction_time=12)
+# world_ctx.world_id == world.id; world_ctx.metadata["world"] is world
 ```

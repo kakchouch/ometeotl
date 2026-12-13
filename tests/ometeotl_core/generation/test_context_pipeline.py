@@ -20,6 +20,7 @@ from ometeotl_core.model.strategies import Strategy
 from ometeotl_core.model.world import World
 from ometeotl_core.validation import (
     SEVERITY_ERROR,
+    SpatialValidator,
     ValidationContext,
     ValidationIssue,
     ValidationPipeline,
@@ -1002,3 +1003,231 @@ def test_generation_context_reads_a_bare_string_relation_as_one_target():
             "validate": False,
         }
     ).relations["goal"] == ["goal-1"]
+
+
+def test_pipeline_hands_the_world_to_every_validation_stage():
+    """World-aware validators (spatial, temporal...) read the world from the context."""
+    seen: list[tuple[str, Any]] = []
+
+    class _ContextRecorder:
+        @property
+        def name(self) -> str:
+            return "context_recorder"
+
+        def validate(self, obj, context: ValidationContext) -> ValidationResult:
+            seen.append((context.world_id, context.metadata.get("world")))
+            return ValidationResult(
+                stage=context.stage, policy_mode=context.policy_mode
+            )
+
+    pipeline = ContextualGenerationPipeline(
+        validation_pipeline=ValidationPipeline(validators=[_ContextRecorder()])
+    )
+    world = World(id="world-validation-context")
+    world.register_object(Actor(id="actor-update-context"))
+
+    # Create and update both run their validation against the target world.
+    pipeline.generate(
+        GenerationContext(kind="actor", id="actor-create-context", validate=True),
+        world=world,
+    )
+    pipeline.generate(
+        GenerationContext(
+            kind="actor",
+            id="actor-update-context",
+            operation="partial_update",
+            attributes={"new": "value"},
+            validate=True,
+        ),
+        world=world,
+    )
+    assert seen == [("world-validation-context", world)] * 2
+
+    # With no world there is nothing to hand over.
+    seen.clear()
+    pipeline.generate(
+        GenerationContext(kind="actor", id="actor-alone-context", validate=True)
+    )
+    assert seen == [("", None)]
+
+
+def test_pipeline_spatial_validation_gates_an_action_in_an_unknown_space():
+    """The stock SpatialValidator, now fed the world, refuses a misplaced action."""
+    pipeline = ContextualGenerationPipeline(
+        validation_pipeline=ValidationPipeline(validators=[SpatialValidator()])
+    )
+    world = World(id="world-spatial-gate")
+    world.add_space(Space(id="zone-a"))
+    world.add_object_to_space(Actor(id="actor-1"), "zone-a")
+    action_metadata = {"actor_id": "actor-1", "world_id": world.id}
+
+    placed = pipeline.generate(
+        GenerationContext(
+            kind="action",
+            id="action-placed",
+            validate=True,
+            registration_policy="require",
+            metadata={**action_metadata, "space_id": "zone-a"},
+        ),
+        world=world,
+    )
+    misplaced = pipeline.generate(
+        GenerationContext(
+            kind="action",
+            id="action-misplaced",
+            validate=True,
+            registration_policy="require",
+            metadata={**action_metadata, "space_id": "zone-nowhere"},
+        ),
+        world=world,
+    )
+
+    assert placed.validation is not None and placed.validation.valid
+    assert placed.validation.warnings == []
+    assert world.model_registry.get("action-placed") is placed.generated
+    assert misplaced.validation is not None and not misplaced.validation.valid
+    assert [issue.code for issue in misplaced.validation.errors] == [
+        "SPATIAL-UNKNOWN-SPACE"
+    ]
+    assert not world.model_registry.exists("action-misplaced")
+
+
+class _WorldFlagGate:
+    """Refuses when the world it is handed carries ``attributes['flag'] == 'bad'``.
+
+    Records, per call, whether that world is the object under validation and
+    what the registry of that world holds for the object's id.
+    """
+
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    @property
+    def name(self) -> str:
+        return "world_flag_gate"
+
+    def validate(self, obj, context: ValidationContext) -> ValidationResult:
+        world = context.metadata["world"]
+        self.calls.append(
+            {
+                "world_is_obj": world is obj,
+                "registered": world.model_registry.get(obj.id),
+            }
+        )
+        issues = []
+        if world.attributes.get("flag") == "bad":
+            issues.append(
+                ValidationIssue(
+                    code="TEST-BAD-FLAG",
+                    severity=SEVERITY_ERROR,
+                    message="world flag is bad",
+                )
+            )
+        return ValidationResult(
+            issues=issues, stage=context.stage, policy_mode=context.policy_mode
+        )
+
+
+@pytest.mark.parametrize("operation", ["partial_update", "corrective_update"])
+def test_a_world_update_is_validated_against_the_updated_copy(operation):
+    """Updating the world: validators see the updated copy, not the old world."""
+    gate = _WorldFlagGate()
+    pipeline = ContextualGenerationPipeline(
+        validation_pipeline=ValidationPipeline(validators=[gate])
+    )
+    world = World(id="world-self-update")
+
+    refused = pipeline.generate(
+        GenerationContext(
+            kind="world",
+            id=world.id,
+            operation=operation,
+            attributes={"flag": "bad"},
+            validate=True,
+        ),
+        world=world,
+    )
+    assert refused.validation is not None and not refused.validation.valid
+    assert "flag" not in world.attributes
+    assert gate.calls[-1]["world_is_obj"] is True
+
+    accepted = pipeline.generate(
+        GenerationContext(
+            kind="world",
+            id=world.id,
+            operation=operation,
+            attributes={"flag": "good"},
+            validate=True,
+        ),
+        world=world,
+    )
+    assert accepted.validation is not None and accepted.validation.valid
+    assert world.attributes["flag"] == "good"
+
+
+def test_an_object_update_is_validated_against_the_world_before_it():
+    """Updating a registered object: the world handed over still holds the old one.
+
+    Documented behaviour: the candidate is the updated copy, while looking its
+    id up in the world finds the version before the update.
+    """
+    gate = _WorldFlagGate()
+    pipeline = ContextualGenerationPipeline(
+        validation_pipeline=ValidationPipeline(validators=[gate])
+    )
+    world = World(id="world-object-update")
+    actor = Actor(id="actor-before-update")
+    world.register_object(actor)
+
+    result = pipeline.generate(
+        GenerationContext(
+            kind="actor",
+            id=actor.id,
+            operation="partial_update",
+            attributes={"rank": "high"},
+            validate=True,
+        ),
+        world=world,
+    )
+    assert result.validation is not None and result.validation.valid
+    call = gate.calls[-1]
+    assert call["world_is_obj"] is False
+    assert call["registered"] is actor
+    assert actor.attributes["rank"] == "high"
+
+
+@pytest.mark.parametrize("kind", ["space", "world", "perception"])
+def test_require_on_an_unregistrable_created_kind_is_refused_upfront(kind):
+    """Nothing is built and the world is unchanged when 'require' cannot hold."""
+    pipeline = ContextualGenerationPipeline()
+    world = World(id="world-require")
+    before = world.to_dict()
+
+    with pytest.raises(ValueError, match="'require' cannot be honoured"):
+        pipeline.generate(
+            GenerationContext(
+                kind=kind, id=f"{kind}-required", registration_policy="require"
+            ),
+            world=world,
+        )
+    assert world.to_dict() == before
+
+
+def test_require_on_an_update_of_the_world_is_honoured_by_the_target():
+    """An update target already lives in the world: 'require' does not refuse it."""
+    pipeline = ContextualGenerationPipeline()
+    world = World(id="world-require-update")
+
+    result = pipeline.generate(
+        GenerationContext(
+            kind="world",
+            id=world.id,
+            operation="partial_update",
+            attributes={"note": "kept"},
+            registration_policy="require",
+        ),
+        world=world,
+    )
+    assert result.generated is world
+    assert world.attributes["note"] == "kept"
+    assert not any("Skipped registration" in line for line in result.diagnostics)

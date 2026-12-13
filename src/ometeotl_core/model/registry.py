@@ -17,6 +17,7 @@ from .base import (
     TokenGuardedStore,
     _nested_mapping_from_data,
     _require_mapping_payload,
+    _require_matching_id,
     _str_from_data,
 )
 
@@ -83,6 +84,18 @@ class WorldModelRegistry(TokenGuardedStore):
     def __init__(self) -> None:
         self._instances: Dict[ObjectId, ModelObject] = {}
 
+    def __eq__(self, other: object) -> bool:
+        """Equal when both registries hold equal objects under the same ids.
+
+        Without it, ``World.__eq__`` compared registries by identity and two
+        worlds with identical content were never equal.
+        """
+        if not isinstance(other, WorldModelRegistry):
+            return NotImplemented
+        return self._instances == other._instances
+
+    __hash__ = None  # type: ignore[assignment]  # mutable, compared by content
+
     def register(
         self,
         obj: ModelObject,
@@ -138,11 +151,7 @@ class WorldModelRegistry(TokenGuardedStore):
             _nested_mapping_from_data(data, "objects").items()
         ):
             obj = reconstruct_model_object(raw_object)
-            if obj.id != str(object_id):
-                raise ValueError(
-                    "Registry object key does not match serialized object id: "
-                    f"{object_id}"
-                )
+            _require_matching_id(object_id, obj.id, "Registry object")
             registry.register(obj)
         return registry
 

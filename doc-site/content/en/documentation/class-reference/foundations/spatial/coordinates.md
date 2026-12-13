@@ -6,7 +6,7 @@ Source:
 - [src/ometeotl_foundations/spatial/coordinates.py](https://github.com/kakchouch/ometeotl/blob/main/src/ometeotl_foundations/spatial/coordinates.py)
 
 Local role:
-Pure immutable value types for expressing positions. No geometry logic — arithmetic, distance, and projection belong to `Geometry` implementations.
+Pure immutable value types for expressing positions. Every numeric field must be finite: `NaN` and the infinities raise `ValueError` at construction. No geometry logic — arithmetic, distance, and projection belong to `Geometry` implementations.
 
 ## Coordinate2D
 

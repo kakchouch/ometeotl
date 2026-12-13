@@ -93,6 +93,9 @@
 - **F-34. Implementation priority** V1 must prove the full chain representation → validation → export → generation → game.
 - **F-35. Minimal core** V1 must first deliver the abstract core, canonical JSON, YAML, basic validation, minimal contextual generation, and a minimal game-theory interface.
 - **F-36. Reference examples** V1 must include at least two examples: a simple world and a hierarchical multi-actor case.
+- F-37 to F-40 are reserved for the objective transition (`PLAN.md`, Roadmap 2).
+- **F-41. Ordinal solution concepts** on a complete normal-form game, the game layer must compute, for any number of players, the strictly and the weakly dominated strategies and their iterated elimination, the pure-strategy Nash equilibria, the maxmin (security) strategies and the Pareto-optimal profiles. It must use only each player's preference order between two utility frames (better, worse or as good) and never add, scale or average utilities, so that scalar and lexicographic multi-criteria utilities are analysed alike. A matrix with a missing or duplicated profile, a missing payoff, or utilities a player cannot compare must be rejected with an explicit diagnosis. Concepts that need cardinal utilities (mixed strategies and mixed equilibria) stay outside the core and belong in an adapter.
+- **F-42. Deterministic game analysis** an analysis result must be serializable and deterministic: the same game gives the same result whatever the order of its strategies, listed in a canonical order. A procedure whose outcome depends on an order fixes that order in its definition: weak-dominance elimination removes, in each round, every dominated strategy of every player at once, and repeats until a round removes nothing. A profile stops being an equilibrium only when some player has a strictly preferred unilateral deviation; indifference does not break it.
 
 ## V1 priority
 
@@ -190,22 +193,24 @@ The repository now contains a broader functional V1-incremental core spanning mo
 	- `derive_space_relations_from_network()`: bridge from `NetworkSpace[G]` back to `SpaceRelationGraph`; pure `Graph` Protocol usage, no `isinstance` checks; mirrors `derive_space_relations()` in the spatial layer.
 	- `spatial_bridge.build_proximity_network()`: optional spatial-network coupling (not exported from `__init__.py`); builds an `AdjacencyNetworkSpace` from geometric proximity.
 14. Quality gate:
-	- Automated tests across `tests/ometeotl_core/`, `tests/ometeotl_foundations/spatial/`, and `tests/ometeotl_foundations/networks/`.
-	- Current baseline: `757` collected tests.
+	- Automated tests across `tests/ometeotl_core/`, `tests/ometeotl_foundations/spatial/`, `tests/ometeotl_foundations/networks/`, `tests/ometeotl_adapters/spatial_shapely/` and `tests/ometeotl_adapters/networks_networkx/`.
+	- Full generation roundtrip in `tests/ometeotl_core/integration/test_generation_roundtrip.py`: context → pipeline (validated, registered) → JSON / YAML → `world_from_*` → `to_llm_view()` → `parse_serialized_payload`, the language-model path with a fake text generator, and hostile responses and tampered exports.
+	- Current baseline: `3133` collected tests.
+15. **Adapters** (optional extras, each library imported only in its own subpackage):
+	- [`spatial_shapely`](/ometeotl/documentation/class-reference/adapters/spatial_shapely/) (extra `spatial`): Shapely-backed `Geometry`, `SpatialBackend` and `SpatialIndex`, in agreement with `BoundingBox` on rectangles.
+	- [`networks_networkx`](/ometeotl/documentation/class-reference/adapters/networks_networkx/) (extra `networks`): NetworkX-backed `Graph` and `GraphBackend`, in agreement with `AdjacencyGraph`, plus deterministic shortest paths and connected components.
 
 ### Still incomplete or planned
 
 - `src/ometeotl_core/game/` for deeper solver-facing abstractions beyond current utility and ranking primitives.
-- Generation integration testing: a full roundtrip test of the complete chain (context → pipeline → generated objects → IO export → `to_llm_view()` → parse → validate), and a concrete 2-actor game scenario exercising goal-strategy linkage with utility ranking.
 - `examples/` further extended with additional end-to-end demo worlds (labs 2–10 and the strategy game demo are present; more are planned).
-- **Shapely adapter** (`src/ometeotl_adapters/spatial_shapely/`): library-backed implementation of `SpatialBackend` and `SpatialIndex` using Shapely — stub only.
-- **NetworkX adapter** (`src/ometeotl_adapters/networks_networkx/`): library-backed graph implementation — stub only.
+- `src/ometeotl_adapters/io_pydantic/`, `stochastic_numpy/`, `temporal_simpy/` — stub only.
 - `src/ometeotl_foundations/agents/`, `inference/`, `perception/`, `rules/`, `stochastic/`, `temporal/` — scaffolded stub directories; not yet implemented.
 
 ### Current TODO priorities
 
-1. Implement `ometeotl_adapters/spatial_shapely/` (Shapely-backed `SpatialBackend` + `SpatialIndex`).
-2. Implement `ometeotl_adapters/networks_networkx/` (NetworkX-backed `Graph` + `GraphBackend`).
-3. Add a full generation roundtrip integration test covering the complete chain: context → pipeline → generated objects → IO export → `to_llm_view()` → parse → validate. Add a concrete 2-actor game scenario wiring goals, strategies, and utility ranking end to end.
-4. Extend the game layer beyond the current utility/ranking primitives with solver-facing structures.
+1. Done: `ometeotl_adapters/spatial_shapely/` (Shapely-backed `SpatialBackend` + `SpatialIndex`).
+2. Done: `ometeotl_adapters/networks_networkx/` (NetworkX-backed `Graph` + `GraphBackend`).
+3. Done: full generation roundtrip integration test covering the complete chain (context → pipeline → generated objects → IO export → `to_llm_view()` → parse → validate), next to the 2-actor game scenario wiring goals, strategies and utility ranking end to end (`tests/ometeotl_core/integration/`).
+4. Extend the game layer beyond the current utility/ranking primitives with the ordinal solution concepts of F-41 and F-42 (dominance, pure Nash equilibria, maxmin, Pareto optimality). Mixed strategies are left to an adapter. *Done: all four concepts are implemented in `NormalFormAnalyzer`, and every `to_dict()` of the game layer is an audit-artifact surface.*
 5. Extend `examples/` with additional end-to-end demo worlds beyond the existing lab series.

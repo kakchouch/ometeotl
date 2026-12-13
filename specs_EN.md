@@ -93,6 +93,9 @@
 - **F-34. Implementation priority** V1 must prove the full chain representation → validation → export → generation → game.
 - **F-35. Minimal core** V1 must first deliver the abstract core, canonical JSON, YAML, basic validation, minimal contextual generation, and a minimal game-theory interface.
 - **F-36. Reference examples** V1 must include at least two examples: a simple world and a hierarchical multi-actor case.
+- F-37 to F-40 are reserved for the objective transition (`PLAN.md`, Roadmap 2).
+- **F-41. Ordinal solution concepts** on a complete normal-form game, the game layer must compute, for any number of players, the strictly and the weakly dominated strategies and their iterated elimination, the pure-strategy Nash equilibria, the maxmin (security) strategies and the Pareto-optimal profiles. It must use only each player's preference order between two utility frames (better, worse or as good) and never add, scale or average utilities, so that scalar and lexicographic multi-criteria utilities are analysed alike. A matrix with a missing or duplicated profile, a missing payoff, or utilities a player cannot compare must be rejected with an explicit diagnosis. Concepts that need cardinal utilities (mixed strategies and mixed equilibria) stay outside the core and belong in an adapter.
+- **F-42. Deterministic game analysis** an analysis result must be serializable and deterministic: the same game gives the same result whatever the order of its strategies, listed in a canonical order. A procedure whose outcome depends on an order fixes that order in its definition: weak-dominance elimination removes, in each round, every dominated strategy of every player at once, and repeats until a round removes nothing. A profile stops being an equilibrium only when some player has a strictly preferred unilateral deviation; indifference does not break it.
 
 ## V1 priority
 
@@ -158,10 +161,11 @@ The project delivers a broad functional V1 core. All layers from model through v
     - `GoalAdmissibilityResult`, `GoalAdmissibilityChecker`.
     - `UtilityFunction`, `UtilityFrame`.
 9. Game layer in `src/ometeotl_core/game/`:
-    - `WeightedSumUtility`, `LexicographicUtility`, `RankedStrategy`, `StrategyRanker`.
+    - `WeightedSumUtility`, `LexicographicUtility`, `RankedStrategy`, `StrategyRanker`; `compare_frames`, the single comparison between two utility frames of a player (F-41).
     - `PlayerProfile`, `GameState` — multi-actor game snapshot (G-1, G-2, G-3).
-    - `PayoffFunction` (abstract), `IndependentPayoffFunction`, `PayoffVector`, `NormalFormGame` — payoff matrix over strategy profiles (G-7, G-8, G-9).
-    - `BestResponseResult`, `BestResponseCalculator` — best-response computation over a prebuilt `NormalFormGame`.
+    - `PayoffFunction` (abstract, with the batch hook `evaluate_all`), `IndependentPayoffFunction` (each player-strategy pair evaluated once), `PayoffVector`, `NormalFormGame` — payoff matrix over strategy profiles (G-7, G-8, G-9); `from_game_state` takes an optional `max_profiles` bound.
+    - `BestResponseResult`, `BestResponseCalculator` — best-response computation over a prebuilt `NormalFormGame`; refuses responses it cannot rank (a repeated profile, incomparable frames).
+    - `NormalFormAnalyzer` — checks once that a payoff matrix can be analysed (complete, no duplicated profile, every payoff present, each player's utilities mutually comparable) and indexes it; best response and payoff lookup on the index; strictly and weakly dominated strategies and their iterated elimination by the simultaneous procedure of F-42 (`dominance.py`: `DominatedStrategy`, `DominatedStrategiesResult`, `IteratedEliminationResult`); pure Nash equilibria, maxmin strategies and Pareto-optimal profiles (`solutions.py`: `PureNashResult`, `MaxminResult`, `StrategySecurity`, `ParetoResult`) (F-41).
 10. Core runtime infrastructure in `src/ometeotl_core/generic/`:
     - `AuthorityCommandHandler`, `CommandEnvelope`, `CommandResult`, `AuditEntry`.
     - `RuntimeContext` and `build_runtime(...)`.
@@ -176,7 +180,7 @@ The project delivers a broad functional V1 core. All layers from model through v
 13. IO layer in `src/ometeotl_core/io/`:
     - Canonical JSON and YAML world export (`world_to_json`, `world_to_yaml`, `write_world_json`, `write_world_yaml`).
     - Validated world import (`world_from_json`, `world_from_yaml`, `WorldImportResult`). Third-party text goes through one safe parser (`parse_serialized_payload`) that refuses self-referencing structures, excessive nesting, alias expansion and non-finite numbers (`NaN`, `Infinity`, which the exports refuse as well); a payload that cannot be rebuilt is reported as a `ValidationException`.
-    - LLM/SLM view exporter (`llm_export.py`) implementing F-5: `world_to_llm_view`, `actor_to_llm_view`, `perception_to_llm_view`, and `ModelObject.to_llm_view()` with explicit reality/perception/belief/hypothesis/projection separation.
+    - LLM/SLM view exporter (`llm_export.py`) implementing F-5: `world_to_llm_view`, `actor_to_llm_view`, `perception_to_llm_view`, and `ModelObject.to_llm_view()` with explicit reality/perception/belief/hypothesis/projection separation. The world view lists the registered actors, spaces and resources plus the sub-spaces of the space graph, and carries the space hierarchy (`placements`, `space_relations`).
 14. Generation layer in `src/ometeotl_core/generation/`:
     - `GenerationContext` declarative input dataclass with nested child contexts, placement instructions, constraint declarations, and `copy_with` for rule-safe mutation.
     - `GenerationPlacement` for explicit object-to-space placement in world generation.
@@ -185,7 +189,7 @@ The project delivers a broad functional V1 core. All layers from model through v
     - Built-in constraint propagation rules: `temporal_constraint_rules`, `spatial_constraint_rules`, `admissibility_constraint_rules`, and `combined_generation_rules`.
     - `default_rule_registry()` pre-populated with `"default"`, `"temporal"`, `"spatial"`, `"admissibility"`, `"combined"`.
     - `LLMGenerationAdapter` for optional provider-agnostic LLM-assisted context refinement with fallback. A model response may only override content fields by default; pipeline-control fields (`operation`, `target_id`, `validate`, …) require an explicit `allowed_override_keys`.
-    - `ContextualGenerationPipeline` orchestrating rules → build → optional validation → registration or update only when validation passed → `GenerationResult`.
+    - `ContextualGenerationPipeline` orchestrating rules → build → optional validation → registration or update only when validation passed → `GenerationResult`. Given a world, every validation stage receives it through `ValidationContext.for_world` (the builder the authority handler uses too). `registration_policy="require"` on a kind no registry holds (perception, space, world) is refused before anything is built.
     - `from_context()` classmethods on `World`, `Actor`, `Strategy`, and `Goal`.
     - Four runnable demo scenarios in `generation/examples.py`.
 15. **Spatial foundations layer** in `src/ometeotl_foundations/spatial/`:
@@ -209,17 +213,26 @@ The project delivers a broad functional V1 core. All layers from model through v
     - `NetworkMap`: mutable container `ObjectId → NetworkExtent` (CRUD + O(n) positional queries `objects_at_node`, `objects_in_network`).
     - `derive_space_relations_from_network()`: bridge from `NetworkSpace[G]` back to `SpaceRelationGraph`; pure `Graph` Protocol usage, no `isinstance` checks; mirrors `derive_space_relations()` in the spatial layer.
     - `spatial_bridge.build_proximity_network()`: optional spatial-network coupling (not exported from `__init__.py`); builds an `AdjacencyNetworkSpace` from geometric proximity.
-17. Quality gate:
-    - Automated tests in `tests/ometeotl_core/model/`, `tests/ometeotl_core/generic/`, `tests/ometeotl_core/game/`, `tests/ometeotl_core/io/`, `tests/ometeotl_core/validation/`, `tests/ometeotl_core/generation/`, `tests/ometeotl_foundations/spatial/`, and `tests/ometeotl_foundations/networks/`.
-    - Current baseline: `1553` collected tests.
+17. **Spatial adapter** in `src/ometeotl_adapters/spatial_shapely/` (optional extra `spatial`: `pip install -e ".[spatial]"`; Shapely ≥ 2.0 is imported nowhere else):
+    - `ShapelyGeometry`: immutable `Geometry` wrapping a Shapely `Point`, `LineString`, `Polygon` or `MultiPolygon` (non-empty, GEOS-valid). On rectangles every predicate equals `BoundingBox`'s, degenerate boxes included (a zero-extent box is a `LineString` or a `Point`, never a flat polygon). `contains` is closed-set containment (DE-9IM `covers`), as in `BoundingBox`. Predicates are 2-D; a Z coordinate is kept and serialised. A `BoundingBox` operand is converted exactly; any other geometry is compared by its bounds. `to_dict` writes GeoJSON-style coordinate lists (`"type": "shapely_geometry"`), exact on round trip; `from_dict` is the `geometry_deserializer` for `GeometricSpace` / `SpatialExtent` and raises only `TypeError` / `ValueError`.
+    - `ShapelySpatialBackend`: `SpatialBackend` factory (`make_point`, `make_point_3d`, `make_polygon`, `make_buffer`, `make_bounding_box`, `make_index`). A buffer that leaves nothing is refused; `buffer_quad_segs` is bounded to 1–1024.
+    - `ShapelySpatialIndex`: mutable `SpatialIndex` over an STRtree snapshot rebuilt lazily once more than `max(32, √n)` entries changed; closed intersection, sorted results, re-insertion replaces. Not thread-safe.
+    - Every ordinate entering the adapter is finite and within `MAX_ABS_ORDINATE = 1e75` (GEOS centroids overflow from about 1e103); `area`, `centroid` and `distance` never return a non-finite value. GEOS errors surface as `ValueError`.
+18. **Networks adapter** in `src/ometeotl_adapters/networks_networkx/` (optional extra `networks`: `pip install -e ".[networks]"`; NetworkX ≥ 3.0 is imported nowhere else):
+    - `NetworkXGraph`: mutable `Graph` over a private `networkx.Graph` / `DiGraph`, with exactly `AdjacencyGraph`'s answers (an undirected self-loop counts once in `degree`; an unknown node has no neighbours and degree 0) and its mutation API. `to_dict` is `AdjacencyGraph`'s format with `"type": "networkx_graph"`; `from_dict` accepts both types and is the `graph_deserializer` for `NetworkSpace`. Ids are `str`, weights finite real numbers, metadata passes `check_payload_shape`; nothing is aliased; `to_networkx()` returns an independent copy for any other algorithm.
+    - Algorithms: `shortest_path`, `shortest_path_length` (Dijkstra, or Bellman-Ford with negative weights; a reachable negative cycle or an overflowing length is a `ValueError`; no path is `None`) and `connected_components` (weak when directed). They run on a cached copy built in sorted order, so equal graphs give equal answers, ties included (F-1). Not thread-safe.
+    - `NetworkXGraphBackend`: `GraphBackend` factory (`make_graph`, `make_from_edges`, `make_from_adjacency`).
+19. Quality gate:
+    - Automated tests in `tests/ometeotl_core/model/`, `tests/ometeotl_core/generic/`, `tests/ometeotl_core/game/`, `tests/ometeotl_core/io/`, `tests/ometeotl_core/validation/`, `tests/ometeotl_core/generation/`, `tests/ometeotl_foundations/spatial/`, `tests/ometeotl_foundations/networks/`, `tests/ometeotl_adapters/spatial_shapely/` and `tests/ometeotl_adapters/networks_networkx/` (each skipped when its library is absent; `tools/check.sh` then fails).
+    - Full generation roundtrip in `tests/ometeotl_core/integration/test_generation_roundtrip.py`: context → pipeline (validated, registered) → JSON / YAML → `world_from_*` → `to_llm_view()` → `parse_serialized_payload`, the language-model path with a fake text generator, and hostile responses and tampered exports.
+    - Current baseline: `3133` collected tests.
 
 ### Present but still incomplete or scaffolded
 
 The following layers remain incomplete relative to the target architecture and roadmap:
 
 - `src/ometeotl_foundations/agents/`, `inference/`, `perception/`, `rules/`, `stochastic/`, `temporal/` — scaffolded stub directories (`__init__.py` only); not yet implemented.
-- `ometeotl_adapters/spatial_shapely/` — library-backed implementation of `SpatialBackend` and `SpatialIndex` using Shapely; stub only.
-- `ometeotl_adapters/networks_networkx/` — library-backed graph implementation using NetworkX; stub only.
+- `ometeotl_adapters/io_pydantic/`, `stochastic_numpy/`, `temporal_simpy/` — stub only.
 - `examples/` further extended with additional end-to-end demo worlds (labs 2–15 and the strategy game demo are present; more are planned).
 
 ### Current source layout
@@ -248,7 +261,11 @@ ometeotl/
 │   │   │   ├── utility.py
 │   │   │   ├── game_state.py
 │   │   │   ├── normal_form.py
-│   │   │   └── best_response.py
+│   │   │   ├── best_response.py
+│   │   │   ├── analysis.py
+│   │   │   ├── dominance.py
+│   │   │   ├── solutions.py
+│   │   │   └── _profiles.py    # profile keys, shared by the analyses
 │   │   ├── validation/
 │   │   │   ├── base.py
 │   │   │   ├── pipeline.py
@@ -279,41 +296,50 @@ ometeotl/
 │   │       ├── strategies.py
 │   │       ├── utility.py
 │   │       └── world.py
-│   └── ometeotl_foundations/
-│       ├── spatial/
-│       │   ├── bounding_box.py
-│       │   ├── coordinate_system.py
-│       │   ├── coordinates.py
-│       │   ├── geometric_space.py
-│       │   ├── geometry.py
-│       │   ├── relation_derivation.py
-│       │   ├── spatial_backend.py
-│       │   ├── spatial_extent.py
-│       │   ├── spatial_index.py
-│       │   └── spatial_map.py
-│       └── networks/
-│           ├── adjacency_graph.py
-│           ├── adjacency_network_space.py
-│           ├── graph.py
-│           ├── graph_backend.py
-│           ├── graph_kind.py
-│           ├── network_extent.py
-│           ├── network_map.py
-│           ├── network_space.py
-│           ├── relation_derivation.py
-│           ├── relation_graph_adapter.py
-│           └── spatial_bridge.py
+│   ├── ometeotl_foundations/
+│   │   ├── spatial/
+│   │   │   ├── bounding_box.py
+│   │   │   ├── coordinate_system.py
+│   │   │   ├── coordinates.py
+│   │   │   ├── geometric_space.py
+│   │   │   ├── geometry.py
+│   │   │   ├── relation_derivation.py
+│   │   │   ├── spatial_backend.py
+│   │   │   ├── spatial_extent.py
+│   │   │   ├── spatial_index.py
+│   │   │   └── spatial_map.py
+│   │   └── networks/
+│   │       ├── adjacency_graph.py
+│   │       ├── adjacency_network_space.py
+│   │       ├── graph.py
+│   │       ├── graph_backend.py
+│   │       ├── graph_kind.py
+│   │       ├── network_extent.py
+│   │       ├── network_map.py
+│   │       ├── network_space.py
+│   │       ├── relation_derivation.py
+│   │       ├── relation_graph_adapter.py
+│   │       └── spatial_bridge.py
+│   └── ometeotl_adapters/
+│       ├── spatial_shapely/
+│       │   ├── _support.py
+│       │   ├── shapely_backend.py
+│       │   ├── shapely_geometry.py
+│       │   └── shapely_index.py
+│       ├── networks_networkx/
+│       │   ├── _support.py
+│       │   ├── networkx_backend.py
+│       │   └── networkx_graph.py
+│       ├── io_pydantic/           # stub
+│       ├── stochastic_numpy/      # stub
+│       └── temporal_simpy/        # stub
 ├── examples/
-│   ├── multi_agent_sim/
-│   ├── lab3_perception_sim/
-│   ├── lab4_logistics_sim/
-│   ├── lab5_behavior_sim/
-│   ├── lab6_vassal_sim/
-│   ├── lab7_centralization_sim/
-│   ├── lab8_relations_sim/
-│   ├── lab9_globalization_sim/
-│   ├── lab10_complex_behavior_sim/
-│   └── strategy_game/
+│   ├── core_only_labs/
+│   │   ├── abstract_geopolitical_sim/   # multi_agent_sim, lab3 … lab15
+│   │   └── strategy_game/
+│   └── foundations_labs/
+│       ├── lab_spatial_geopolitics/
+│       └── spatial_map_lab/
 └── tests/
     ├── ometeotl_core/
     │   ├── generic/
@@ -322,21 +348,25 @@ ometeotl/
     │   ├── io/
     │   ├── model/
     │   └── validation/
-    └── ometeotl_foundations/
-        ├── spatial/
-        └── networks/
+    ├── ometeotl_foundations/
+    │   ├── spatial/
+    │   └── networks/
+    ├── ometeotl_adapters/
+    │   ├── spatial_shapely/
+    │   └── networks_networkx/
+    └── example_labs/
 ```
 
 ### Practical V1 interpretation
 
-V1 is validated on the full chain: ontology, perception, projection, strategy, teleology/utility, game ranking, multi-actor game structures (normal-form payoff matrix, best-response), authority/runtime, validation, IO (JSON/YAML + LLM export), contextual generation with pluggable rule engine and LLM adapter, spatial foundations (coordinates, geometry, DE-9IM relations, spatial map), and networks foundations (graph protocols, adjacency graph, space-relation graph adapter, network space, relation derivation).
+V1 is validated on the full chain: ontology, perception, projection, strategy, teleology/utility, game ranking, multi-actor game structures (normal-form payoff matrix, best-response), authority/runtime, validation, IO (JSON/YAML + LLM export), contextual generation with pluggable rule engine and LLM adapter, spatial foundations (coordinates, geometry, DE-9IM relations, spatial map) with a Shapely adapter, and networks foundations (graph protocols, adjacency graph, space-relation graph adapter, network space, relation derivation) with a NetworkX adapter.
 
 ### Current TODO priorities
 
-1. Implement `ometeotl_adapters/spatial_shapely/` (Shapely-backed `SpatialBackend` + `SpatialIndex`).
-2. Implement `ometeotl_adapters/networks_networkx/` (NetworkX-backed `Graph` + `GraphBackend`).
-3. Add a full generation roundtrip integration test covering the complete chain: context → pipeline → generated objects → IO export → `to_llm_view()` → parse → validate.
-4. Extend the game layer beyond the current utility/ranking primitives with solver-facing structures.
+1. Done: `ometeotl_adapters/spatial_shapely/` (Shapely-backed `SpatialBackend` + `SpatialIndex`, see item 17 above).
+2. Done: `ometeotl_adapters/networks_networkx/` (NetworkX-backed `Graph` + `GraphBackend`, see item 18 above).
+3. Done: full generation roundtrip integration test (context → pipeline → generated objects → IO export → `to_llm_view()` → parse → validate, see item 19 above).
+4. Extend the game layer beyond the current utility/ranking primitives with the ordinal solution concepts of F-41 and F-42 (dominance, pure Nash equilibria, maxmin, Pareto optimality; `PLAN.md` 1.4). Mixed strategies are left to an adapter. *Done (`PLAN.md` 1.4): all four concepts are implemented in `NormalFormAnalyzer`, and every `to_dict()` of the game layer is an audit-artifact surface (`exports/game/to_dict/`).*
 5. Extend `examples/` with additional end-to-end demo worlds beyond the existing lab series.
 
 

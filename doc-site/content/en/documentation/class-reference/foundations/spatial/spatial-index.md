@@ -9,7 +9,7 @@ Local role:
 `runtime_checkable` Protocol for spatially indexed object lookup. Defines the contract that adapter-backed index implementations (e.g. rtree) must satisfy.
 
 Big-picture role:
-The foundations layer does not ship a concrete `SpatialIndex` implementation. `SpatialMap` uses a linear O(n) scan that is correct for all inputs. Adapter subclasses of `SpatialMap` override `ids_containing_point` and `ids_intersecting` with a `SpatialIndex`-backed implementation.
+The foundations layer does not ship a concrete `SpatialIndex` implementation; [`ShapelySpatialIndex`](/ometeotl/documentation/class-reference/adapters/spatial_shapely/shapely-spatial-index/) is the adapter one (re-insertion replaces, results are sorted). `SpatialMap` uses a linear O(n) scan that is correct for all inputs. Adapter subclasses of `SpatialMap` override `ids_containing_point` and `ids_intersecting` with a `SpatialIndex`-backed implementation.
 
 ## Protocol members
 

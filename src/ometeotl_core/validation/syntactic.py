@@ -15,6 +15,8 @@ from typing import Any
 
 import yaml  # type: ignore[import-untyped]
 
+from ometeotl_core.model.base import MAX_PAYLOAD_DEPTH as _MODEL_MAX_PAYLOAD_DEPTH
+
 from .base import (
     SEVERITY_ERROR,
     SEVERITY_INFO,
@@ -25,10 +27,9 @@ from .base import (
 
 SUPPORTED_PAYLOAD_FORMATS: frozenset[str] = frozenset({"json", "yaml", "auto"})
 
-# Deepest container nesting accepted in a payload. Canonical exports stay far
-# below it; the limit keeps every recursive consumer (copy, canonicalization,
-# reconstruction, export) well inside the interpreter's recursion limit.
-MAX_PAYLOAD_DEPTH = 100
+# Deepest container nesting accepted in a payload: one bound, defined where the
+# copies of ``model.base`` can read it (re-exported here for compatibility).
+MAX_PAYLOAD_DEPTH = _MODEL_MAX_PAYLOAD_DEPTH
 
 # Largest number of nodes that expanding shared containers (YAML aliases) may
 # add to a payload. A payload without shared containers is never limited by

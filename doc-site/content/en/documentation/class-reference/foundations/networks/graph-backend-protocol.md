@@ -20,7 +20,7 @@ Big-picture role:
 ## Design notes
 
 - `@runtime_checkable` — `isinstance(obj, GraphBackend)` works at runtime.
-- No `GraphBackend` implementation exists at the foundations layer; this is intentionally left for adapters.
+- No `GraphBackend` implementation exists at the foundations layer; this is intentionally left for adapters. [`NetworkXGraphBackend`](/ometeotl/documentation/class-reference/adapters/networks_networkx/networkx-graph-backend/) is the first.
 - Analogous to `SpatialBackend` in the spatial layer.
 
 See also:

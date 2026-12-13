@@ -60,7 +60,7 @@ Design principle: **composition over inheritance** — `AdjacencyNetworkSpace` w
 ## Serialisation
 
 - `to_dict() -> JsonMap` — saves `space`, `graph_spec`, `node_ids`, `relations`, `metadata`
-- `@classmethod from_dict(data) -> AdjacencyNetworkSpace` — raises `ValueError` on missing required keys
+- `@classmethod from_dict(data) -> AdjacencyNetworkSpace` — raises `ValueError` on missing required keys or null node ids, `TypeError` on a wrongly typed payload
 
 Example:
 

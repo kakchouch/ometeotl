@@ -28,7 +28,7 @@ Frozen — mutations create a new `NetworkExtent`.
 ## Serialisation
 
 - `to_dict() -> JsonMap`
-- `@classmethod from_dict(data) -> NetworkExtent` — raises `KeyError` on missing required fields
+- `@classmethod from_dict(data) -> NetworkExtent` — raises `ValueError` on a missing or null `network_id` / `node_id`, `TypeError` if the payload is not a mapping
 
 Example:
 

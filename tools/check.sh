@@ -17,7 +17,7 @@ cd "$(dirname "$0")/.." || exit 2
 # --- Ratchet ceilings -------------------------------------------------------
 # Findings may only go DOWN. After a cleanup, lower these numbers in the same
 # change. Raising them requires an explicit decision from the developer.
-RUFF_MAX_FINDINGS=79 # 2026-11-14: all of them E501 (line too long)
+RUFF_MAX_FINDINGS=76 # 2026-11-14: all of them E501 (line too long); 79 -> 78 -> 77 on 2026-12-06 -> 76 on 2026-12-13
 RUFF_MAX_OTHER=0     # 2026-11-14: every enabled rule except E501 is at zero
 BLACK_MAX_FILES=0    # 2026-11-14: src and tests are fully Black-formatted
 PYLINT_FAIL_UNDER=8.5 # must match .github/workflows/pylint.yml
@@ -89,7 +89,25 @@ elif [ "$pylint_rc" -ne 0 ]; then
   failed+=("pylint: score below $PYLINT_FAIL_UNDER")
 fi
 
-# --- 4. Pytest --------------------------------------------------------------
+# --- 4. Optional extras -------------------------------------------------------
+# tests/ometeotl_adapters/*/conftest.py leaves an adapter's tests uncollected
+# when its library is missing, so a plain pytest run reports OK without having
+# run them. The control command must not: it fails here instead, loudly.
+step "optional extras"
+if "$PY" -c "import shapely" >/dev/null 2>&1; then
+  echo "shapely importable: the spatial_shapely adapter tests run"
+else
+  echo "Shapely is not importable: the spatial_shapely adapter tests would be skipped."
+  failed+=("shapely missing, adapter tests not run — install: $PY -m pip install -e \".[dev,spatial,networks]\"")
+fi
+if "$PY" -c "import networkx" >/dev/null 2>&1; then
+  echo "networkx importable: the networks_networkx adapter tests run"
+else
+  echo "NetworkX is not importable: the networks_networkx adapter tests would be skipped."
+  failed+=("networkx missing, adapter tests not run — install: $PY -m pip install -e \".[dev,spatial,networks]\"")
+fi
+
+# --- 5. Pytest --------------------------------------------------------------
 step "pytest"
 pytest_out=$("$PY" -m pytest -o addopts="-ra --import-mode=importlib" 2>&1)
 pytest_rc=$?
@@ -99,7 +117,7 @@ if [ "$pytest_rc" -ne 0 ]; then
   failed+=("pytest")
 fi
 
-# --- 5. Layer boundaries (see CLAUDE.md "Boundary checks") -------------------
+# --- 6. Layer boundaries (see CLAUDE.md "Boundary checks") -------------------
 step "boundaries"
 boundary_failed=0
 chk() {
@@ -119,10 +137,16 @@ chk "src imports examples/local_lab/tests" \
   'grep -rnE "^\s*(from|import) (examples|local_lab|tests)\b" src'
 chk "third-party lib outside adapters" \
   'grep -rnE "^\s*(from|import) (shapely|networkx|numpy|pydantic|simpy)\b" src/ometeotl_core src/ometeotl_foundations'
+chk "third-party lib outside its own adapter subpackage" \
+  'for pair in shapely:spatial_shapely networkx:networks_networkx \
+      numpy:stochastic_numpy pydantic:io_pydantic simpy:temporal_simpy; do
+     grep -rnE "^\s*(from|import) ${pair%%:*}\b" src/ometeotl_adapters |
+       grep -vE "src/ometeotl_adapters[/\\\\]${pair#*:}[/\\\\]"
+   done'
 chk "yaml outside io.exporters/validation.syntactic" \
   'grep -rlE "^\s*(import|from) yaml" src | grep -vE "ometeotl_core[/\\\\](io[/\\\\]exporters|validation[/\\\\]syntactic)\.py"'
 chk "third-party text parsed outside the safe parser" \
-  'grep -rnE "yaml\.(safe_load|load|load_all|unsafe_load|full_load)\(|json\.loads?\(" src | grep -vE "ometeotl_core[/\\\\](validation[/\\\\]syntactic|generation[/\\\\]llm_integration)\.py"'
+  'grep -rnE "yaml\.(safe_load|load|load_all|unsafe_load|full_load)\(|json\.loads?\(" src | grep -vE "ometeotl_core[/\\\\]validation[/\\\\]syntactic\.py"'
 chk "module-level outward import in model" \
   'grep -rnE "^(from|import) ometeotl_core\.(generation|io|validation|game|generic)|^from \.\.(generation|io|validation|game|generic)" src/ometeotl_core/model'
 chk "LLM provider named in src" \

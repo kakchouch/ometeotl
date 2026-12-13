@@ -31,7 +31,7 @@ Fields:
 
 Methods:
 - `to_dict() -> JsonMap` — serialise to a plain dict
-- `@classmethod from_dict(data) -> GraphSpec` — reconstruct from dict; raises `ValueError` on missing or invalid `kind`
+- `@classmethod from_dict(data) -> GraphSpec` — reconstruct from dict; raises `ValueError` on missing or invalid `kind`, `TypeError` if `allows_self_loops` is present and not a boolean (absent means `False`)
 
 ## Predefined singletons
 

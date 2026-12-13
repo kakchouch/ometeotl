@@ -18,21 +18,21 @@ ometeotl is an abstract, teleologically neutral Python library for representing,
 
 - **Source of truth: [`specs_EN.md`](specs_EN.md)** for architecture, file organization, business rules, constraints and expected behaviour. If local code and the spec conflict, the spec wins unless the developer says otherwise. If the spec is visibly outdated on a point, say so explicitly instead of enforcing it blindly.
 - **Read before writing:** sections P (principles), A (axioms), "Current repository state" and "Current TODO priorities" of the spec.
-- **State (Nov 2026):** V1 core is complete and tested (1553 tests). `ometeotl_foundations/spatial` and `networks` are implemented; other foundations subpackages and all of `ometeotl_adapters` are stubs. Branch `example/new_lab` is replacing vestigial graph logic with spatial logic in `examples/foundations_labs/spatial_map_lab/` (WIP).
-- **The spec's "Current repository state", "Current source layout" and "TODO priorities" sections must be updated when the implementation diverges.** Otherwise they become false, then ignored. Known drift: the spec's layout shows `examples/` flat and omits `ometeotl_adapters/`; actual labs live under `examples/core_only_labs/` and `examples/foundations_labs/`.
+- **State (Dec 2026):** V1 core is complete and tested (3133 tests, generation roundtrip included: PLAN 1.3). `ometeotl_foundations/spatial` and `networks` are implemented, and so are their adapters, `ometeotl_adapters/spatial_shapely` (PLAN 1.1) and `networks_networkx` (PLAN 1.2); other foundations subpackages and the other adapters are stubs. Branch `example/new_lab` is replacing vestigial graph logic with spatial logic in `examples/foundations_labs/spatial_map_lab/` (WIP).
+- **The spec's "Current repository state", "Current source layout" and "TODO priorities" sections must be updated when the implementation diverges.** Otherwise they become false, then ignored.
 
 ## Commands
 
 ```bash
 PY=venv/Scripts/python.exe                 # Windows venv (venv/bin/python elsewhere)
-$PY -m pip install -e ".[dev]"             # editable install + pytest, ruff, mypy, black, pylint
+$PY -m pip install -e ".[dev,spatial,networks]"  # editable install + dev tools + Shapely + NetworkX (adapter tests)
 $PY -m black src tests                     # format (mandatory after each addition)
 $PY -m pytest                              # full suite; addopts already set -q and --import-mode=importlib
 python tools/run_pytest.py -x              # same, with a timestamped log in logs/pytest/
 bash tools/check.sh                        # THE control command (~15 s)
 ```
 
-**`bash tools/check.sh` runs at the end of every increment**, not at the end of the work. It runs Black, ruff, pylint (same scope and threshold as CI), pytest and the layer-boundary checks, keeps going after a failure, and exits non-zero if any step fails. An increment ends with this command passing, not with a general impression.
+**`bash tools/check.sh` runs at the end of every increment**, not at the end of the work. It runs Black, ruff, pylint (same scope and threshold as CI), a check that the optional extras are installed (otherwise the adapter tests would be skipped silently), pytest and the layer-boundary checks, keeps going after a failure, and exits non-zero if any step fails. An increment ends with this command passing, not with a general impression.
 
 ---
 
@@ -48,7 +48,7 @@ This is the constraint that drives all others: it decides what each file is allo
 ├──────────────────────────────────────────────────────────────────┤
 │ ometeotl_adapters/      one third-party library per subpackage   │ ← only layer that sees shapely,
 │   spatial_shapely, networks_networkx, io_pydantic,               │   networkx, pydantic, numpy, simpy
-│   stochastic_numpy, temporal_simpy            (all stubs today)  │
+│   stochastic_numpy, temporal_simpy   (the last three: stubs)     │
 ├──────────────────────────────────────────────────────────────────┤
 │ ometeotl_foundations/   pure-Python specializations + PROTOCOLS  │ ← the ports adapters implement
 │   spatial/, networks/  (agents, inference, perception, rules,    │
@@ -103,10 +103,10 @@ check_payload_shape(data)                                       raises ValueErro
 | Technology | The only files that know it | Stays outside |
 |---|---|---|
 | PyYAML | `core/io/exporters.py` (dump), `core/validation/syntactic.py` (load) | everything else |
-| Parsing third-party text (JSON/YAML) | `core/validation/syntactic.py` (`parse_serialized_payload`); `core/generation/llm_integration.py` for model responses | everything else, `core/io/importers.py` included |
+| Parsing third-party text (JSON/YAML) | `core/validation/syntactic.py` (`parse_serialized_payload`), model responses included | everything else, `core/io/importers.py` and `core/generation/llm_integration.py` included |
 | Filesystem | `core/io/` (`write_world_*`, `world_from_*`) | model, validation, generation, game, foundations |
 | LLM provider | **none** — injected as `text_generator` into `LLMGenerationAdapter` | all of `src/` |
-| Shapely / NetworkX / Pydantic / NumPy / SimPy | `ometeotl_adapters/<subpackage>/` | core, foundations |
+| Shapely / NetworkX / Pydantic / NumPy / SimPy | its own adapter subpackage only (`ometeotl_adapters/spatial_shapely/`, `networks_networkx/`) | core, foundations, the other adapters |
 | Web UI, HTTP server | `examples/**/web/`, `examples/**/web_server.py` | all of `src/` |
 | Audit artifact writing | `tests/conftest.py`, `tests/ometeotl_core/_artifact_utils.py` | `src/`, individual tests |
 
@@ -120,13 +120,14 @@ Implemented as grep rules in the "boundaries" step of [`tools/check.sh`](tools/c
 | foundations never import adapters | libraries are injected through backends |
 | `src/` never imports `examples/`, `local_lab/`, `tests/` | consumers stay outside the library |
 | shapely/networkx/numpy/pydantic/simpy only in adapters | one technology = one place |
+| each of them only in its own adapter subpackage | one third-party library per subpackage |
 | PyYAML only in `io/exporters`, `validation/syntactic` | serialization format stays in IO |
-| `yaml.load*` / `json.loads` only in `validation/syntactic`, `generation/llm_integration` | every text from outside goes through the guarded parser |
+| `yaml.load*` / `json.loads` only in `validation/syntactic` | every text from outside goes through the guarded parser |
 | no module-level outward import in `model/` | only the sanctioned lazy imports exist |
 | no LLM provider named in `src/` | generation stays provider-neutral |
 | `open(` / `Path(` only in `core/io/` | filesystem access stays in IO |
 
-All nine pass as of 2026-11-14. This is the cheapest check in the project and the only one that stops the layers from collapsing back into a pile.
+All ten pass as of 2026-12-06. This is the cheapest check in the project and the only one that stops the layers from collapsing back into a pile.
 
 ### What we do not abstract
 
@@ -148,7 +149,7 @@ All nine pass as of 2026-11-14. This is the cheapest check in the project and th
 
 **Data produced by a third party is hostile by default.** A file, a command payload and a model response all get the same treatment; a 421-byte YAML file was enough to occupy an import for 40 s, and a model response could switch off its own validation.
 - **One parser.** JSON/YAML text is read only by `parse_serialized_payload`, which refuses self-referencing structures, nesting beyond `MAX_PAYLOAD_DEPTH`, alias expansion and non-finite numbers (the exports refuse those too). A second parser would not inherit these guards. A content refusal raises `UnsafePayloadError` and must end an `auto` parse: falling back to YAML re-reads `NaN` or `1e400` as strings. Mappings that arrive already parsed go through `check_payload_shape`.
-- **`from_dict` raises `TypeError` or `ValueError`, nothing else, and never aliases its payload.** Read fields through the helpers of `model/base.py` (`_require_mapping_payload`, `_nested_mapping_from_data`, `_nested_list_from_data`, `_dict_from_data`), not through a bare `data.get(...)`. The boundaries (`world_from_*`, `AuthorityCommandHandler.submit`) turn such a failure into a `ValidationException` or a rejected command.
+- **`from_dict` raises `TypeError` or `ValueError`, nothing else, and never aliases its payload.** Read fields through the helpers of `model/base.py` (`_require_mapping_payload`, `_nested_mapping_from_data`, `_nested_list_from_data`, `_dict_from_data`, `_required_field`, `_required_string` for ids and names, `_require_matching_id` for id-keyed mappings, `_finite_float` for numbers, `_payload_bool` for flags; nested values are copied by `_deep_plain_copy`, which refuses a value that contains itself or nests deeper than `MAX_PAYLOAD_DEPTH` with `ValueError`), not through a bare `data.get(...)`, `float(...)` or `bool(...)`: `float("1.5")` and `bool("false")` convert what a payload must not smuggle in. A rule checked on import is also checked at construction (key = id, finite numbers via `_require_finite`): otherwise the library produces objects it refuses to re-import. The boundaries (`world_from_*`, `AuthorityCommandHandler.submit`) turn such a failure into a `ValidationException` or a rejected command.
 - **A model response refines content; it does not steer the pipeline.** `LLMGenerationAdapter` drops `operation`, `target_id`, `validate`… unless `allowed_override_keys` names them.
 - **Validation gates writes.** The generation pipeline registers an object, or writes an update to its target, only once the requested validation has passed.
 - **Authority mode needs its token to be switched off**, not only to mutate. It covers the world's registry and both graphs through `TokenGuardedStore` (`model/base.py`): their methods take `authority_token`, their public containers refuse direct edits. A new world-owned store reuses that mixin rather than a second guard. Known gap: rebinding a world attribute (`world.model_registry = …`) is not guarded (see `TICKETS.md`).
@@ -157,8 +158,9 @@ All nine pass as of 2026-11-14. This is the cheapest check in the project and th
 
 **Audit artifacts are observational only.** When a test exercises serialization, export, export/import roundtrip, LLM view generation, or generation output meant for inspection, it produces artifacts under `local_lab/artifacts/`:
 - Never inside tracked folders (`src/`, `tests/`, `doc-site/`). `local_lab/` is git-ignored.
-- Thematic subfolders per layer or export surface, e.g. `exports/model/to_dict/`, `exports/model/to_llm_view/`, `exports/io/world_to_json/`, `exports/io/world_to_yaml/`, `generation/`.
-- Deterministic, stable filenames, overwritten on each run. No timestamps, random or accumulating names.
+- Thematic subfolders per layer or export surface, e.g. `exports/model/to_dict/`, `exports/model/to_llm_view/`, `exports/game/to_dict/`, `exports/io/world_to_json/`, `exports/io/world_to_yaml/`, `exports/adapters/spatial_shapely/to_dict/`, `generation/`. An adapter surface is registered only if its library imports, so the capture never makes an extra mandatory.
+- Deterministic, stable filenames, overwritten on each run. No timestamps, random or accumulating names. A test-id slug longer than `SLUG_LIMIT` is cut and checksummed (`artifact_stem`), in every layer: a long parametrized id otherwise outgrows Windows' 260-character path limit.
+- Only the exports a test asks for are recorded: a wrapped call made from code under `tests/`. Calls the library makes itself (a `to_dict` nested in another, an id fingerprint) are skipped; recording them wrote one file per nested object, thousands per suite run. A failed write never reaches the test.
 - Artifact writing must never alter domain behaviour, move business logic out of its layer, or become a prerequisite for production code.
 - Extend the centralized capture in `tests/conftest.py` + `tests/ometeotl_core/_artifact_utils.py`; no ad hoc file writing in individual tests. A new export surface is registered there.
 - A change to an exported structure includes tests proving both correctness and the corresponding artifact output.
@@ -225,9 +227,9 @@ When analysing or modifying code, scan the whole codebase for these classes, not
 
 1. **An enabled lint rule is never disabled.** If it gets in the way, the code changes.
 2. **After each review, enable the rule family that would have caught the defects found**, once they are fixed. A review delivers a fix **and** a stricter config.
-3. **Findings only go down.** The ceilings live at the top of [`tools/check.sh`](tools/check.sh) (`RUFF_MAX_FINDINGS`, `RUFF_MAX_OTHER`, `BLACK_MAX_FILES`) and the script fails above them. Lower them in the same change as each cleanup. Raising one requires an explicit decision from the developer. Pylint uses CI's `--fail-under=8.5` (score 9.10 on 2026-12-05).
+3. **Findings only go down.** The ceilings live at the top of [`tools/check.sh`](tools/check.sh) (`RUFF_MAX_FINDINGS`, `RUFF_MAX_OTHER`, `BLACK_MAX_FILES`) and the script fails above them. Lower them in the same change as each cleanup. Raising one requires an explicit decision from the developer. Pylint uses CI's `--fail-under=8.5` (score 9.32 on 2026-12-13).
 
-State on 2026-11-14, after the first full review: ruff runs `E`, `F`, `I`, `B`, `PLE`; the only findings left are 79 `E501`, and `RUFF_MAX_OTHER=0` keeps every other rule at zero (an unused variable that hid a test asserting nothing had been tolerated under the old single ceiling).
+State on 2026-11-14, after the first full review: ruff runs `E`, `F`, `I`, `B`, `PLE`; the only findings left were 79 `E501` (76 since 2026-12-13), and `RUFF_MAX_OTHER=0` keeps every other rule at zero (an unused variable that hid a test asserting nothing had been tolerated under the old single ceiling).
 
 **No automatic mass fix on a security finding.** Style rules, yes (`ruff --fix` on I001/F401); security rules, each case is read.
 
@@ -247,7 +249,10 @@ State on 2026-11-14, after the first full review: ruff runs `E`, `F`, `I`, `B`, 
 - **Ruff and Black must share one line length (88).** With ruff at 80 and Black at 88 there were 671 E501 that Black could never fix. Both are now pinned at 88 in `pyproject.toml`; change them together or not at all.
 - **Pylint crashes silently on a Windows console** (exit 1, no score line, no traceback) unless `PYTHONIOENCODING=utf-8` is set. `tools/check.sh` sets it; set it yourself when running pylint by hand.
 - **`pytest -q` hides the summary line.** `addopts` already contains `-q`; passing it again prints no pass/fail count.
-- **`tests/adapters/` and `tests/foundations/` are empty, untracked directories.** Real foundations tests live in `tests/ometeotl_foundations/`; put adapter tests in a matching `tests/ometeotl_adapters/`.
+- **`tests/adapters/` and `tests/foundations/` are empty, untracked directories.** Real tests live in `tests/ometeotl_foundations/` and `tests/ometeotl_adapters/<subpackage>/`; an adapter's `conftest.py` skips collection when its library is missing.
+- **Shapely's `contains` is not `BoundingBox.contains`.** `BoundingBox.contains` is closed-set (a segment or point on the edge is contained), which is DE-9IM `covers`; `ShapelyGeometry.contains` uses `covers`. A zero-extent box must be a `LineString` / `Point`: `shapely.box(0, 0, 4, 0)` is an invalid flat polygon and gets `touches` / `covers` wrong. The parity matrix in `tests/ometeotl_adapters/spatial_shapely/test_parity.py` pins both.
+- **NetworkX's `degree` is not `AdjacencyGraph.degree`.** NetworkX counts an undirected self-loop twice and raises on an unknown node; the protocol counts distinct neighbours and answers `0`. `NetworkXGraph` uses `len(G.adj[n])`. Likewise `single_source_bellman_ford(G, s, t)` answers `s == t` with `0` before looking for a negative cycle, so the adapter runs it without a target. `tests/ometeotl_adapters/networks_networkx/test_parity.py` and `test_algorithms.py` pin both.
+- **GEOS overflows long before `float` does.** A polygon centroid is `nan` from about 1e103 and predicates go wrong near 1e110, so the adapter refuses any ordinate beyond `MAX_ABS_ORDINATE = 1e75` (`spatial_shapely/_support.py`). New adapter entry points must go through `ordinate_float`, not `float()`.
 - **Hoisting the lazy imports in `model/`** (`from_context`, `to_llm_view`) to module level causes a circular import. Leave them function-local.
 - **A deep copy must not follow the mutation guard.** The guard is a bound method of the owning `World`, and `copy.deepcopy` copies a bound method's owner. `Sensor.sense()` therefore copied the whole world once per space (7 s for 400 spaces) and left a hidden copy of reality inside every perceived space. `ModelObject.__deepcopy__` detaches the copy; a subclass that overrides `__deepcopy__` must call `super().__deepcopy__(memo)`. `TokenGuardedStore.__deepcopy__` applies the same rule to the registry and the two graphs.
 - **A guarded store writes its own containers through `dict` / `list` methods** (`dict.__setitem__(self.spaces, …)`, `list.insert(self.relations, …)`) once its token check has passed. Calling `self.relations.insert(...)` there goes through the container guard, which carries no token, and raises in authority mode. Do not replace this with an "unlocked" flag: another thread could write during the window.

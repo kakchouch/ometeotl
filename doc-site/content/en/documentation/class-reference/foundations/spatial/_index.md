@@ -8,7 +8,7 @@ Source:
 
 ## Purpose
 
-`ometeotl_foundations/spatial/` is the first-order spatial specialization of `ometeotl_core`. It provides concrete geometry types, coordinate value types, structural protocols, and generic containers — all in pure Python with no library dependency. A Shapely-backed adapter (`ometeotl_adapters/spatial_shapely/`) will implement the same protocols for production use.
+`ometeotl_foundations/spatial/` is the first-order spatial specialization of `ometeotl_core`. It provides concrete geometry types, coordinate value types, structural protocols, and generic containers — all in pure Python with no library dependency. The [Shapely adapter](/ometeotl/documentation/class-reference/adapters/spatial_shapely/) (`ometeotl_adapters/spatial_shapely/`, extra `spatial`) implements the same protocols with exact geometry.
 
 ## Layer role in the three-tier architecture
 
@@ -32,6 +32,14 @@ ometeotl_adapters      — library-backed implementations (Shapely, NetworkX, �
 | `spatial_extent.py` | `SpatialExtent[G]` |
 | `spatial_map.py` | `SpatialMap[G]` |
 | `relation_derivation.py` | `derive_space_relations()` |
+
+## Payload and number rules
+
+Shared by every value type and `from_dict` of this layer:
+
+- `from_dict` raises only `TypeError` (wrong payload or container type) or `ValueError` (missing key, bad value) and never keeps references to the payload's containers. An identifier or name that is `null` is refused, never turned into the string `"None"`.
+- Numbers are finite: coordinates, bounding boxes, grid cells and edge weights refuse `NaN` and the infinities at construction, as the core does on import and export.
+- A payload field is read, never coerced: a number must be a real number (the string `"1.5"` and `true` are refused with `TypeError`, not converted), a flag a real boolean (`"false"` would otherwise read as `True`), and `CoordinateSystem.srid` an integer.
 
 ## Pages in this section
 

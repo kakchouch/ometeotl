@@ -9,6 +9,9 @@ Files:
 - `game_state.py`
 - `normal_form.py`
 - `best_response.py`
+- `analysis.py`
+- `dominance.py`
+- `solutions.py`
 
 Classes:
 - [WeightedSumUtility](/ometeotl/documentation/class-reference/game/utility/weighted-sum-utility/)
@@ -24,3 +27,4 @@ Classes:
 - [NormalFormGame](/ometeotl/documentation/class-reference/game/normal-form/normal-form-game/)
 - [BestResponseResult](/ometeotl/documentation/class-reference/game/best-response/best-response-result/)
 - [BestResponseCalculator](/ometeotl/documentation/class-reference/game/best-response/best-response-calculator/)
+- [NormalFormAnalyzer](/ometeotl/documentation/class-reference/game/analysis/normal-form-analyzer/)

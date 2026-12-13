@@ -20,7 +20,10 @@ This export path implements the dedicated LLM/SLM view requirement (F-5) while p
 Exports a world-focused LLM payload with:
 - base object shape (`id`, `type`, optional sections)
 - `reality` block
-- member summaries and deterministic member lists
+- `members`: sorted id lists of `actors`, `spaces` and `resources`. The spaces are the registered ones and the sub-spaces of the world's space graph, each listed once
+- `placements`: one `{space_id, object_id, role}` entry per object placed in a space, sorted by space, object and role
+- `space_relations`: one `{source_space_id, target_space_id, relation_type}` entry per space-to-space relation, sorted the same way
+- `members_summary`: `total_actors`, `total_spaces`, `total_resources`, `total_placements`, `total_space_relations`
 
 ### `actor_to_llm_view(actor, perception=None, include_provenance=False)`
 Exports an actor with:
@@ -40,7 +43,7 @@ Shared model-level entrypoint dispatching to `LLMViewBuilder` by object type. Un
 
 - Perception payload collections are sorted with canonical keys.
 - Epistemic status groups are produced deterministically.
-- World member IDs (`actors`, `spaces`, `resources`) are sorted.
+- World member IDs (`actors`, `spaces`, `resources`), placements and space relations are sorted.
 - Output explicitly exposes distinctions: `reality`, `perception`, `belief`, `hypothesis`, `projection`.
 
 ## Validation and scope
@@ -58,9 +61,9 @@ from ometeotl_core.io.llm_export import (
     perception_to_llm_view,
 )
 
-# World view: reality block + sorted member id lists
+# World view: reality block, sorted member id lists, space hierarchy
 world_view = world_to_llm_view(world)
-print(world_view["reality"]["actors"])
+print(world_view["members"]["spaces"], world_view["placements"])
 
 # Actor view with attached perception
 actor_view = actor_to_llm_view(actor, perception=perception)

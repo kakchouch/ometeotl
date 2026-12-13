@@ -24,7 +24,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable, Generic, Mapping, TypeVar
 
-from ometeotl_core.model.base import JsonMap, ObjectId, _canonical_json_map
+from ometeotl_core.model.base import (
+    JsonMap,
+    ObjectId,
+    _canonical_json_map,
+    _dict_from_data,
+    _require_mapping_payload,
+    _required_field,
+)
 from ometeotl_core.model.spaces import Space
 
 from .coordinate_system import CARTESIAN_2D, CoordinateSystem
@@ -116,14 +123,17 @@ class GeometricSpace(Generic[G]):
                 layer, or an adapter-specific deserialiser otherwise.
 
         Raises:
+            TypeError: If *data* or a nested payload is not a mapping.
             ValueError: If required keys are absent or the space / CRS
                 cannot be reconstructed.
-            KeyError: If expected keys are missing from *data*.
         """
-        raw_metadata = data.get("metadata") or {}
+        owner = "GeometricSpace.from_dict"
+        payload = _require_mapping_payload(data)
         return cls(
-            space=Space.from_dict(data["space"]),
-            geometry=geometry_deserializer(data["geometry"]),
-            coordinate_system=CoordinateSystem.from_dict(data["coordinate_system"]),
-            metadata=dict(raw_metadata),
+            space=Space.from_dict(_required_field(payload, "space", owner)),
+            geometry=geometry_deserializer(_required_field(payload, "geometry", owner)),
+            coordinate_system=CoordinateSystem.from_dict(
+                _required_field(payload, "coordinate_system", owner)
+            ),
+            metadata=_dict_from_data(payload, "metadata"),
         )

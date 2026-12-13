@@ -71,7 +71,7 @@ Every tick the API adds three audit fields per faction:
 
 - `config.py` — 18 new technology parameters (α weights, rubberbanding, costs, effects).
 - `engine.py` — 7-step pipeline, signal extraction, rubberbanding, effect application.
-- `web_server.py` — HTTP API server on port `8774`.
+- `web_server.py` — HTTP API server on port `8779`.
 - `web/` — UI with per-faction technology panel (levels, investment, α bias).
 - `test_sim_local.py` — 5 invariant tests + 3 effect tests + seed / config tests.
 
@@ -118,7 +118,7 @@ cd /path/to/ometeotl
 python -m examples.lab11_technology.web_server
 ```
 
-Server URL: `http://127.0.0.1:8774/`
+Server URL: `http://127.0.0.1:8779/`
 
 ## Running Tests
 

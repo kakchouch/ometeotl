@@ -8,14 +8,16 @@ perceptions already produced by the model/projection layers.
 
 from __future__ import annotations
 
+from collections.abc import Mapping as AbcMapping
 from dataclasses import dataclass, field
-from typing import Mapping, Optional, Sequence
+from typing import Any, Callable, Mapping, Optional, Sequence
 
 from ometeotl_core.model.actors import Actor
 from ometeotl_core.model.base import (
     JsonMap,
     ObjectId,
     _canonical_json_map,
+    _finite_float,
 )
 from ometeotl_core.model.perception import Perception
 from ometeotl_core.model.strategies import Strategy, StrategyNode, StrategyOutcomeBranch
@@ -41,17 +43,27 @@ def _normalize_metric_directions(
     return normalized
 
 
+def _raw_comparison_values(frame: UtilityFrame) -> list[Any]:
+    """Return the values a frame is compared on, not yet read as numbers.
+
+    The one place that decides which values count: ``comparison_values`` in
+    the metadata (a list, or a single value) wins over ``value`` (a list, or a
+    scalar).
+    """
+    raw_values = frame.metadata.get("comparison_values")
+    if isinstance(raw_values, list):
+        return list(raw_values)
+    if raw_values is not None:
+        return [raw_values]
+    if isinstance(frame.value, list):
+        return list(frame.value)
+    return [frame.scalar_value]
+
+
 def _extract_comparison_vector(
     frame: UtilityFrame,
 ) -> list[float]:
-    raw_values = frame.metadata.get("comparison_values")
-    if isinstance(raw_values, list):
-        return [float(value) for value in raw_values]
-    if raw_values is not None:
-        return [float(raw_values)]
-    if isinstance(frame.value, list):
-        return [float(value) for value in frame.value]
-    return [float(frame.scalar_value)]
+    return [float(value) for value in _raw_comparison_values(frame)]
 
 
 def preference_sort_key(
@@ -65,6 +77,150 @@ def preference_sort_key(
     tools can never disagree on which of two tied strategies is "best".
     """
     return tuple(-float(value) for value in comparison_values), strategy_id
+
+
+def _finite_comparison_vector(frame: UtilityFrame, side: str) -> tuple[float, ...]:
+    """Read a frame's comparison values strictly, as ``ValueError`` only.
+
+    Same values as ``_extract_comparison_vector``, but a value that is not a
+    finite real number is refused instead of converted: ``float("1.5")`` and
+    ``float(True)`` would let a string or a flag rank as a number. The one
+    extraction behind ``compare_frames``, and behind the vectors the analyzer
+    keeps so that it does not read every frame again for every comparison.
+    """
+    vector: list[float] = []
+    for index, value in enumerate(_raw_comparison_values(frame)):
+        try:
+            vector.append(_finite_float(value, f"comparison value {index} of {side}"))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Cannot compare utility frames: {exc}") from exc
+    return tuple(vector)
+
+
+def _compare_vectors(a: Sequence[float], b: Sequence[float]) -> int:
+    """Compare two comparison vectors of one player: ``1``, ``0`` or ``-1``.
+
+    Lexicographic, higher being better; ``-0.0`` and ``0.0`` are equal. The one
+    place that orders two vectors, so ``compare_frames`` and the analyses that
+    compare cached vectors can never disagree.
+
+    Raises:
+        ValueError: the vectors do not have the same length.
+    """
+    if len(a) != len(b):
+        raise ValueError(
+            "Compared utility frames must expose comparison vectors of the same "
+            f"length (got {len(a)} and {len(b)})"
+        )
+    if a == b:
+        return 0
+    return 1 if a > b else -1
+
+
+def _require_frame_shape(frame: Any, side: str) -> None:
+    """Refuse an object ``compare_frames`` could only crash on.
+
+    ``UtilityFrame.__post_init__`` checks neither ``metadata`` nor
+    ``criteria_labels``: a frame built with ``metadata=None`` would raise
+    ``AttributeError`` deep inside the comparison instead of ``ValueError``.
+    """
+    if not isinstance(frame, UtilityFrame):
+        raise ValueError(
+            f"Cannot compare utility frames: {side} is a "
+            f"{type(frame).__name__}, not a UtilityFrame"
+        )
+    if not isinstance(frame.metadata, AbcMapping):
+        raise ValueError(
+            f"Cannot compare utility frames: the metadata of {side} is a "
+            f"{type(frame.metadata).__name__}, not a mapping"
+        )
+    if not isinstance(frame.criteria_labels, (list, tuple)):
+        raise ValueError(
+            f"Cannot compare utility frames: the criteria labels of {side} are a "
+            f"{type(frame.criteria_labels).__name__}, not a list"
+        )
+
+
+def compare_frames(a: UtilityFrame, b: UtilityFrame) -> int:
+    """Compare two utility frames of one player: the game layer's only comparison.
+
+    Returns ``1`` if ``a`` is preferred to ``b``, ``-1`` if ``b`` is preferred
+    and ``0`` if they are equally good (F-41). The answer is "better", "worse"
+    or "as good": utilities are never added, scaled or averaged, so scalar and
+    lexicographic multi-criteria frames are compared alike.
+
+    Both frames are reduced to their comparison vector (the one every ranking
+    uses, see ``preference_sort_key``) and the vectors are compared
+    lexicographically, higher being better. On frames it accepts, the result
+    always agrees with ``preference_sort_key``: ``1`` exactly when the key of
+    ``a`` sorts before the key of ``b``.
+
+    Two frames are comparable only when they come from the same interpretive
+    framework (G-6): same ``framework_id``, the same ``criteria_labels`` when
+    both name their criteria, and comparison vectors of the same length.
+    Comparing ``profit`` with ``risk`` would otherwise rank silently.
+
+    Raises:
+        ValueError: if the frames are not comparable as above, or if a
+            comparison value is not a finite real number (a string, a bool,
+            ``None``, NaN, an infinity or a number too large for a float).
+    """
+    _require_frame_shape(a, "the first frame")
+    _require_frame_shape(b, "the second frame")
+    if a.framework_id != b.framework_id:
+        raise ValueError(
+            "Cannot compare utility frames of different frameworks "
+            f"({a.framework_id!r} and {b.framework_id!r})"
+        )
+    if a.criteria_labels and b.criteria_labels:
+        if list(a.criteria_labels) != list(b.criteria_labels):
+            raise ValueError(
+                "Cannot compare utility frames with different criteria "
+                f"({list(a.criteria_labels)} and {list(b.criteria_labels)})"
+            )
+    vector_a = _finite_comparison_vector(a, "the first frame")
+    vector_b = _finite_comparison_vector(b, "the second frame")
+    return _compare_vectors(vector_a, vector_b)
+
+
+def _require_mutually_comparable(
+    frames: Sequence[UtilityFrame],
+    describe: Callable[[int], str],
+) -> None:
+    """Refuse a set of one player's frames that are not all comparable.
+
+    Comparing every frame with the first one is not enough: a frame without
+    criteria labels is compatible with any labelling, so two labelled frames
+    that disagree could both pass. The reference is therefore the first frame
+    that has labels (otherwise the first frame), and every frame is compared
+    with it; the other conditions (same framework, same vector length) are
+    equalities, hence transitive. The reference is compared with itself first,
+    so a defect of its own (NaN, malformed frame) is reported as its own.
+
+    Args:
+        frames: the frames of one player, non-empty.
+        describe: position -> how to name that frame in a diagnosis.
+
+    Raises:
+        ValueError: naming the frame at fault.
+    """
+    reference = next(
+        (
+            i
+            for i, frame in enumerate(frames)
+            if getattr(frame, "criteria_labels", None)
+        ),
+        0,
+    )
+    for position in [reference, *range(len(frames))]:
+        try:
+            compare_frames(frames[reference], frames[position])
+        except ValueError as exc:
+            if position == reference:
+                what = "is not a usable utility"
+            else:
+                what = f"cannot be compared with {describe(reference)}"
+            raise ValueError(f"{describe(position)} {what}: {exc}") from exc
 
 
 def _normalize_weights(weights: Sequence[float]) -> list[float]:

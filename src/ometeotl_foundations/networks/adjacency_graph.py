@@ -21,8 +21,13 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from ometeotl_core.model.base import (
+    _deep_plain_copy,
+    _finite_float,
     _nested_list_from_data,
     _nested_mapping_from_data,
+    _non_null_str,
+    _payload_bool,
+    _require_finite,
     _require_mapping_payload,
 )
 
@@ -146,7 +151,11 @@ class AdjacencyGraph:
 
         Adding an existing edge replaces its weight. An undirected edge is
         recorded under both endpoints.
+
+        Raises:
+            ValueError: If *weight* is NaN or an infinity.
         """
+        _require_finite(weight, "edge weight")
         self.add_node(source)
         self.add_node(target)
         self._adj[source][target] = weight
@@ -202,27 +211,48 @@ class AdjacencyGraph:
 
         Raises:
             ValueError: If the ``"type"`` discriminator is wrong, required
-                keys are missing, or an edge entry is malformed.
-            TypeError: If the payload or one of its containers has the
+                keys are missing, an edge entry is malformed, or a weight is
+                NaN, infinite or too large for a float.
+            TypeError: If ``directed`` is not a boolean, a weight is not a
+                real number (a string or a boolean is refused, not converted),
+                or the payload or one of its containers has the
                 wrong type.
         """
-        if _require_mapping_payload(data).get("type") != "adjacency_graph":
+        payload = _require_mapping_payload(data)
+        if payload.get("type") != "adjacency_graph":
             raise ValueError(
                 f"AdjacencyGraph.from_dict: expected type 'adjacency_graph',"
-                f" got {data.get('type')!r}"
+                f" got {payload.get('type')!r}"
             )
-        g = cls(_directed=bool(data.get("directed", False)))
-        for node_id, meta in _nested_mapping_from_data(data, "nodes").items():
-            g.add_node(str(node_id), metadata=dict(meta) if meta else None)
-        for entry in _nested_list_from_data(data, "edges"):
-            try:
-                u, v, w = str(entry[0]), str(entry[1]), float(entry[2])
-            except (IndexError, KeyError, TypeError) as exc:
+        g = cls(
+            _directed=_payload_bool(payload, "directed", "AdjacencyGraph.from_dict")
+        )
+        for node_id, meta in _nested_mapping_from_data(payload, "nodes").items():
+            if meta is not None and not isinstance(meta, Mapping):
+                raise TypeError(
+                    f"AdjacencyGraph.from_dict: metadata of node {node_id!r} "
+                    f"must be a mapping, got {type(meta).__name__}"
+                )
+            g.add_node(
+                _non_null_str(node_id, "AdjacencyGraph.from_dict: node id"),
+                metadata=(
+                    _deep_plain_copy(dict(meta), f"metadata of node {node_id!r}")
+                    if meta
+                    else None
+                ),
+            )
+        for entry in _nested_list_from_data(payload, "edges"):
+            if not isinstance(entry, (list, tuple)) or len(entry) != 3:
                 raise ValueError(
                     "AdjacencyGraph.from_dict: each edge must be "
                     "[source, target, weight]"
-                ) from exc
-            g.add_edge(u, v, weight=w)
+                )
+            weight = _finite_float(entry[2], "AdjacencyGraph.from_dict: edge weight")
+            g.add_edge(
+                _non_null_str(entry[0], "AdjacencyGraph.from_dict: edge source"),
+                _non_null_str(entry[1], "AdjacencyGraph.from_dict: edge target"),
+                weight=weight,
+            )
         return g
 
 

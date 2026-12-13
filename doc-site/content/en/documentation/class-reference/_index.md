@@ -4,7 +4,7 @@ description: "One class per page reference for Ometeotl/ometeotl_core and ometeo
 ---
 
 This section contains one page per implemented class.
-The filetree mirrors the repository architecture in `src/ometeotl_core/` and `src/ometeotl_foundations/`.
+The filetree mirrors the repository architecture in `src/ometeotl_core/`, `src/ometeotl_foundations/` and `src/ometeotl_adapters/`.
 
 Repository source:
 - [GitHub repository](https://github.com/kakchouch/ometeotl)
@@ -159,3 +159,12 @@ Repository source:
 - [NetworkExtent](/ometeotl/documentation/class-reference/foundations/networks/network-extent/)
 - [NetworkMap](/ometeotl/documentation/class-reference/foundations/networks/network-map/)
 - [derive_space_relations_from_network](/ometeotl/documentation/class-reference/foundations/networks/relation-derivation/)
+
+## Ometeotl Adapters
+- [Adapters overview and installation](/ometeotl/documentation/class-reference/adapters/)
+
+### Adapters/Spatial (Shapely) — `ometeotl_adapters/spatial_shapely/`
+- [Spatial adapter overview](/ometeotl/documentation/class-reference/adapters/spatial_shapely/)
+- [ShapelyGeometry](/ometeotl/documentation/class-reference/adapters/spatial_shapely/shapely-geometry/)
+- [ShapelySpatialBackend](/ometeotl/documentation/class-reference/adapters/spatial_shapely/shapely-spatial-backend/)
+- [ShapelySpatialIndex](/ometeotl/documentation/class-reference/adapters/spatial_shapely/shapely-spatial-index/)

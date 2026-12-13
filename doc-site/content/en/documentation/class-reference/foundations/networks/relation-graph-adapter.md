@@ -60,7 +60,7 @@ adapter = SpaceRelationGraphAdapter(rg, _relation_type="contains_space")
 ## Serialisation
 
 - `to_dict() -> JsonMap` — includes `"type": "relation_graph_adapter"`, `"relation_type"`, `"is_directed"`, `"node_ids"`, `"edges"`
-- `@classmethod from_dict(data) -> SpaceRelationGraphAdapter` — reconstructs a fresh `SpaceRelationGraph` from the saved edges; raises `ValueError` on wrong type discriminator or missing `"relation_type"` (a payload that is not a mapping still raises `AttributeError`; see `TICKETS.md`)
+- `@classmethod from_dict(data) -> SpaceRelationGraphAdapter` — reconstructs a fresh `SpaceRelationGraph` from the saved edges; raises `ValueError` on a wrong type discriminator, a missing or unknown `"relation_type"` (even with no edges), or an edge that is not a two-item list; `TypeError` if the payload is not a mapping
 
 Example:
 

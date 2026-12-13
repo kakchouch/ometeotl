@@ -75,7 +75,7 @@ From the repository root:
 python -m examples.<lab_folder>.web_server
 ```
 
-Then open the URL shown in the terminal. Each lab has its own port, except Lab 10 and Lab 11, which both use `8774` and cannot run at the same time.
+Then open the URL shown in the terminal. Each lab has its own port (Lab 10 uses `8774`, Lab 11 `8779`), so several labs can run at the same time.
 
 The lab servers are for local use only. They listen on `127.0.0.1`, the page calls the API on its own origin (so `http://localhost:<port>` works too), and requests sent by another site open in the browser are refused with `403`: no wildcard CORS header, a foreign `Origin` or a non-loopback `Host` (DNS rebinding) is rejected.
 

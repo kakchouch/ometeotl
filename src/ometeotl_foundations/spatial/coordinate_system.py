@@ -6,6 +6,12 @@ import enum
 from dataclasses import dataclass
 from typing import Any, Dict, Mapping, Optional
 
+from ometeotl_core.model.base import (
+    _require_mapping_payload,
+    _required_field,
+    _required_string,
+)
+
 JsonMap = Dict[str, Any]
 
 
@@ -39,6 +45,16 @@ class CoordinateSystem:
     unit: str
     srid: Optional[int] = None
 
+    def __post_init__(self) -> None:
+        srid = self.srid
+        if srid is not None and (isinstance(srid, bool) or not isinstance(srid, int)):
+            # An EPSG code is an integer or nothing: from_dict must not read
+            # 4326.9, "4326" or True as one, so construction does not either.
+            raise TypeError(
+                "CoordinateSystem: 'srid' must be an integer, "
+                f"got {type(srid).__name__}"
+            )
+
     def to_dict(self) -> JsonMap:
         """Serialise to a plain dict suitable for JSON storage."""
         result: JsonMap = {
@@ -55,24 +71,21 @@ class CoordinateSystem:
         """Reconstruct from a dict produced by :meth:`to_dict`.
 
         Raises:
+            TypeError: If *data* is not a mapping, or ``srid`` is present and
+                not an integer (a float, a string or a boolean is refused).
             ValueError: If required keys are missing or ``kind`` is invalid.
         """
+        owner = "CoordinateSystem.from_dict"
+        payload = _require_mapping_payload(data)
+        name = _required_string(payload, "name", owner)
+        raw_kind = _required_field(payload, "kind", owner)
+        unit = _required_string(payload, "unit", owner)
         try:
-            name = str(data["name"])
-            kind = CoordinateKind(data["kind"])
-            unit = str(data["unit"])
-        except KeyError as exc:
-            raise ValueError(
-                f"CoordinateSystem.from_dict: missing required key {exc}"
-            ) from exc
+            kind = CoordinateKind(raw_kind)
         except ValueError as exc:
-            raise ValueError(
-                f"CoordinateSystem.from_dict: invalid 'kind' value: {data.get('kind')!r}"
-            ) from exc
+            raise ValueError(f"{owner}: invalid 'kind' value: {raw_kind!r}") from exc
 
-        srid_raw = data.get("srid")
-        srid = int(srid_raw) if srid_raw is not None else None
-        return cls(name=name, kind=kind, unit=unit, srid=srid)
+        return cls(name=name, kind=kind, unit=unit, srid=payload.get("srid"))
 
 
 # ---------------------------------------------------------------------------

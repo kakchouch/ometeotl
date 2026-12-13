@@ -54,8 +54,14 @@ class World(Space):
     space_object_graph: SpaceObjectGraph = field(default_factory=SpaceObjectGraph)
     space_relation_graph: SpaceRelationGraph = field(default_factory=SpaceRelationGraph)
     model_registry: WorldModelRegistry = field(default_factory=WorldModelRegistry)
-    _authority_mode_enabled: bool = field(default=False, init=False, repr=False)
-    _authority_token: Optional[str] = field(default=None, init=False, repr=False)
+    # Runtime access control, not content: neither is exported, so neither
+    # takes part in equality (two copies of one world differ by token only).
+    _authority_mode_enabled: bool = field(
+        default=False, init=False, repr=False, compare=False
+    )
+    _authority_token: Optional[str] = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         super().__post_init__()

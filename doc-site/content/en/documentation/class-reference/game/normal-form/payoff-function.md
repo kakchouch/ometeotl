@@ -21,6 +21,11 @@ Abstract methods:
   - `context: JsonMap` — forwarded from `GameState.context`
   - returns a `UtilityFrame` per player
 
+Methods:
+- `evaluate_all(profiles, players, context) -> list[dict[str, UtilityFrame]]` — batch hook called by `NormalFormGame.from_game_state` with every profile of the game
+  - default: calls `evaluate` once per profile, in order, so a subclass that only implements `evaluate` works unchanged
+  - override it when work can be shared between profiles. It must return one mapping per profile, in the order of `profiles`, each holding a frame for exactly the players of that profile, and two mappings must not share a mutable frame. `from_game_state` checks the count and the players of each result and raises `ValueError` naming the profile; the order cannot be checked and is part of the contract.
+
 Example:
 
 ```python

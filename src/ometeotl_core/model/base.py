@@ -5,6 +5,8 @@ from __future__ import annotations
 import bisect
 import copy
 import json
+import math
+import numbers
 import types
 
 # collections.abc.Mapping, not typing.Mapping: isinstance() against the typing
@@ -61,6 +63,12 @@ _ModelT = TypeVar("_ModelT")
 # Immutable JSON scalars: safe to share between a model and its copies/exports.
 _ATOMIC_JSON_TYPES = frozenset({str, int, float, bool, type(None)})
 
+# Deepest container nesting accepted in a payload. Canonical exports stay far
+# below it; the limit keeps every recursive consumer (copy, canonicalization,
+# reconstruction, export) well inside the interpreter's recursion limit. The
+# parser (``validation.syntactic``) and the copies below share it.
+MAX_PAYLOAD_DEPTH = 100
+
 
 def _no_mutation_guard() -> None:
     """Default guard: every direct mutation is allowed."""
@@ -110,15 +118,39 @@ def _wrap_mutable_value(value: Any, mutation_guard: MutationGuard) -> Any:
     return value
 
 
-def _deep_plain_copy(value: Any) -> Any:
-    """Return an independent copy made of plain dicts and lists."""
+def _deep_plain_copy(value: Any, where: str = "value", _depth: int = 1) -> Any:
+    """Return an independent copy made of plain dicts and lists.
+
+    Dicts and lists nested deeper than ``MAX_PAYLOAD_DEPTH`` (counting *value*
+    as level 1, as the parser does) are refused, and so is a structure that
+    contains itself, which nests without end: ``ValueError`` instead of a
+    ``RecursionError``. Anything ``parse_serialized_payload`` accepts is copied.
+
+    Args:
+        value: the value to copy.
+        where: names the value in the error message.
+
+    Raises:
+        ValueError: the value nests too deeply or contains itself.
+    """
     if type(value) in _ATOMIC_JSON_TYPES:
         return value
+    if isinstance(value, (dict, list)) and _depth > MAX_PAYLOAD_DEPTH:
+        raise ValueError(
+            f"{where} is nested deeper than {MAX_PAYLOAD_DEPTH} levels "
+            "or contains itself"
+        )
     if isinstance(value, dict):
-        return {key: _deep_plain_copy(item) for key, item in value.items()}
+        return {
+            key: _deep_plain_copy(item, where, _depth + 1)
+            for key, item in value.items()
+        }
     if isinstance(value, list):
-        return [_deep_plain_copy(item) for item in value]
-    return copy.deepcopy(value)
+        return [_deep_plain_copy(item, where, _depth + 1) for item in value]
+    try:
+        return copy.deepcopy(value)
+    except RecursionError as exc:
+        raise ValueError(f"{where} is nested too deeply to copy") from exc
 
 
 def _canonical_json_value(value: Any) -> Any:
@@ -165,9 +197,19 @@ def _canonical_json_map(
 
 
 def _canonical_json(value: Any) -> str:
-    """Return deterministic JSON string for a value (for sorting and hashing)."""
+    """Return deterministic JSON string for a value (for sorting and hashing).
+
+    Raises:
+        ValueError: If *value* is not JSON-serializable, or nested too deeply
+            for ``json.dumps`` to walk (a bare ``RecursionError`` would escape
+            every caller that falls back on ``ValueError``).
+    """
     try:
         return json.dumps(value, sort_keys=True, separators=(",", ":"))
+    except RecursionError as exc:
+        raise ValueError(
+            "Value is nested too deeply for deterministic serialization"
+        ) from exc
     except (TypeError, ValueError) as exc:
         raise ValueError(
             "Value must be JSON-serializable for deterministic serialization"
@@ -432,6 +474,168 @@ def _require_mapping_payload(data: Any) -> Mapping[str, Any]:
     raise TypeError(f"Expected a mapping payload, got {type(data).__name__}")
 
 
+def _require_finite(value: Any, name: str) -> None:
+    """Reject NaN, the infinities and ints beyond float range.
+
+    The project refuses non-finite numbers everywhere (``NaN`` has no JSON
+    form and breaks equality), so a value type checks its numbers when it is
+    built, not only when it is imported. A value that is no number at all is
+    not this check's concern (the type annotation and the consumers' own
+    checks are), so it passes.
+
+    Raises:
+        ValueError: If *value* is NaN, an infinity or an int beyond float range.
+    """
+    try:
+        finite = math.isfinite(value)
+    except OverflowError:
+        finite = False
+    except TypeError:
+        return
+    if not finite:
+        raise ValueError(f"{name} must be a finite number, got {value!r}")
+
+
+def _finite_float(value: Any, name: str) -> float:
+    """Return *value* as a float after checking it is a finite real number.
+
+    The strict reader for numbers that arrive in a payload or cross an adapter
+    boundary: unlike ``float()``, it refuses the string ``"1.5"`` and ``True``
+    instead of converting them, so a hostile payload cannot smuggle a number
+    in under another type.
+
+    Raises:
+        TypeError: If *value* is a ``bool`` or not a real number.
+        ValueError: If *value* is NaN, an infinity or too large for a float.
+    """
+    value_type = type(value)
+    if value_type is not float and value_type is not int:
+        # Slow path: numpy scalars, Fraction... and everything that is no number.
+        if isinstance(value, bool) or not isinstance(value, numbers.Real):
+            raise TypeError(f"{name} must be a real number, got {value_type.__name__}")
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{name} is too large for a float") from exc
+    if not math.isfinite(number):
+        raise ValueError(f"{name} must be finite (no NaN or Infinity), got {number}")
+    return number
+
+
+def _payload_bool(data: Any, key: str, owner: str, default: bool = False) -> bool:
+    """Read an optional boolean field, refusing anything that is not a ``bool``.
+
+    ``bool("false")`` is ``True``: coercing would turn a string, a number or a
+    null into the opposite of what the payload says.
+
+    Raises:
+        TypeError: If *data* is not a mapping, or the field is present and is
+            not a ``bool``.
+    """
+    payload = _require_mapping_payload(data)
+    if key not in payload:
+        return default
+    value = payload[key]
+    if not isinstance(value, bool):
+        raise TypeError(
+            f"{owner}: '{key}' must be a boolean, got {type(value).__name__}"
+        )
+    return value
+
+
+def _require_matching_id(key: Any, object_id: ObjectId, label: str) -> None:
+    """Reject an id-keyed payload entry whose key differs from its object's id.
+
+    ``to_dict`` writes ``{id: object}`` mappings; a payload whose key and
+    embedded id disagree is corrupt or hostile, and rebuilding it would
+    register the object under an id the payload never claimed.
+
+    Raises:
+        ValueError: If ``str(key)`` is not *object_id*.
+    """
+    if object_id != str(key):
+        raise ValueError(
+            f"{label} key does not match serialized object id: {key} != {object_id}"
+        )
+
+
+def _require_id_keyed(
+    entries: Any,
+    value_type: type,
+    label: str,
+    id_of: Callable[[Any], ObjectId] = lambda value: value.id,
+) -> None:
+    """Check, at construction, an id-keyed mapping of model objects.
+
+    The rule ``from_dict`` enforces through ``_require_matching_id``, preceded
+    by the type checks that make reading an id safe: a constructor given a
+    malformed container refuses it with ``TypeError`` instead of failing with
+    an ``AttributeError`` on the first missing ``.id``.
+
+    Args:
+        entries: the mapping to check (``key -> object``).
+        value_type: the type every value must have.
+        label: names the entries in the error messages.
+        id_of: reads the id a value must be filed under (``value.id``).
+
+    Raises:
+        TypeError: ``entries`` is not a mapping, or a value is not a
+            ``value_type``.
+        ValueError: a key differs from the id of its value.
+    """
+    if not isinstance(entries, Mapping):
+        raise TypeError(
+            f"{label} entries must be a mapping, got {type(entries).__name__}"
+        )
+    for key, value in entries.items():
+        if not isinstance(value, value_type):
+            raise TypeError(
+                f"{label} '{key}' must be a {value_type.__name__}, "
+                f"got {type(value).__name__}"
+            )
+        _require_matching_id(key, id_of(value), label)
+
+
+def _required_field(data: Any, key: str, owner: str) -> Any:
+    """Read a field a payload must carry, whatever its value.
+
+    Unlike ``_require_non_null_value`` it does not refuse an explicit null:
+    the caller's own validation decides what a null means. *owner* names the
+    ``from_dict`` for the error message.
+
+    Raises:
+        TypeError: If *data* is not a mapping.
+        ValueError: If *key* is absent.
+    """
+    payload = _require_mapping_payload(data)
+    if key not in payload:
+        raise ValueError(f"{owner}: missing required key {key!r}")
+    return payload[key]
+
+
+def _non_null_str(value: Any, name: str) -> str:
+    """Return ``str(value)`` for an identifier or name, refusing null.
+
+    ``str(None)`` is ``"None"``: an explicit null must not become an id.
+
+    Raises:
+        ValueError: If *value* is None.
+    """
+    if value is None:
+        raise ValueError(f"{name} cannot be null")
+    return str(value)
+
+
+def _required_string(data: Any, key: str, owner: str) -> str:
+    """Read an identifier or name field a payload must carry, null refused.
+
+    Raises:
+        TypeError: If *data* is not a mapping.
+        ValueError: If *key* is absent or null.
+    """
+    return _non_null_str(_required_field(data, key, owner), f"{owner}: '{key}'")
+
+
 def _require_non_null_value(data: Mapping[str, Any], key: str) -> Any:
     """Read a required field and reject explicit null values."""
     value = _require_mapping_payload(data).get(key)
@@ -553,7 +757,10 @@ def _dict_from_data(data: Mapping[str, Any], key: str, default: Any = None) -> J
     if value is None or not isinstance(value, Mapping):
         return dict(default) if isinstance(default, Mapping) else {}
 
-    return {item_key: _deep_plain_copy(item) for item_key, item in value.items()}
+    # Level 1 is the mapping itself, so its items start at level 2.
+    return {
+        item_key: _deep_plain_copy(item, key, 2) for item_key, item in value.items()
+    }
 
 
 def _str_from_data(data: Mapping[str, Any], key: str, default: str = "") -> str:
@@ -730,8 +937,11 @@ class ModelObject:
     state: JsonMap = field(default_factory=dict)
     context: JsonMap = field(default_factory=dict)
     provenance: JsonMap = field(default_factory=dict)
+    # The guard is ownership, not content: it is bound to the owning world (or
+    # to nothing), so letting it into __eq__ made two objects with identical
+    # data unequal, and an object unequal to its own round trip.
     _mutation_guard: MutationGuard = field(
-        default=_no_mutation_guard, init=False, repr=False
+        default=_no_mutation_guard, init=False, repr=False, compare=False
     )
 
     def __post_init__(self) -> None:

@@ -440,17 +440,14 @@ class AuthorityCommandHandler:
                 policy_mode=MODE_WARN_ONLY,
             )
 
-        validation_context = ValidationContext(
+        validation_context = ValidationContext.for_world(
+            self.world,
             stage="authority.soft_gate",
             policy_mode=MODE_WARN_ONLY,
             actor_id=command.actor_id,
-            world_id=self.world.id,
-            metadata={
-                "world": self.world,
-                "interaction_time": command.issued_at,
-                "format": "auto",
-                "completeness_level": self._validation_completeness_level,
-            },
+            interaction_time=command.issued_at,
+            format="auto",
+            completeness_level=self._validation_completeness_level,
         )
         return self._validation_pipeline.validate(
             payload,

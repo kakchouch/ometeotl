@@ -9,7 +9,7 @@ Local role:
 Structural `Protocol` (PEP 544) that all graph implementations must satisfy. Decorated with `@runtime_checkable` so `isinstance(obj, Graph)` guards work at runtime.
 
 Big-picture role:
-The primary adapter extension point between the networks foundations layer and adapter backends. `AdjacencyGraph` satisfies it at the foundations layer; the NetworkX adapter will wrap `networkx.Graph` in a thin class that also satisfies it.
+The primary adapter extension point between the networks foundations layer and adapter backends. `AdjacencyGraph` satisfies it at the foundations layer; the NetworkX adapter's [`NetworkXGraph`](/ometeotl/documentation/class-reference/adapters/networks_networkx/networkx-graph/) wraps `networkx.Graph` and satisfies it too.
 
 ## Type alias
 

@@ -19,7 +19,7 @@ Properties:
 - `bounds -> BoundingBox` — axis-aligned bounding box of the geometry
 
 Methods:
-- `contains(other: Geometry) -> bool` — True if this geometry fully contains `other`
+- `contains(other: Geometry) -> bool` — True if this geometry fully contains `other`. Every implementation means closed-set containment (DE-9IM `covers`): a geometry lying on the boundary is contained. `ShapelyGeometry` uses Shapely's `covers`, since Shapely's `contains` says False there.
 - `intersects(other: Geometry) -> bool` — True if they have at least one point in common (DE-9IM: boundary contact counts, so geometries that only touch also intersect)
 - `touches(other: Geometry) -> bool` — True if they share a boundary but their interiors are disjoint (DE-9IM semantics); `derive_space_relations` reports such pairs as `adjacent_to`
 - `distance(other: Geometry) -> float` — minimum distance; 0.0 if they overlap

@@ -60,7 +60,8 @@ Example:
 - [x] `world_to_json` wrote `NaN` / `Infinity` for non-finite floats: invalid JSON for strict parsers, and `NaN` broke round-trip equality. Decision: refuse them. Both exports raise `ValueError`; every entry point refuses them as values or mapping keys (JSON `NaN` / `Infinity` / `1e400`, YAML `.nan` / `.inf`, native mappings, float subclasses) with `NonFiniteNumberError` (`tests/ometeotl_core/io/test_non_finite_numbers.py`).
 - [x] In `auto` mode, a JSON document whose content was refused fell back to YAML, which re-read `NaN` or `1e400` as strings. Content refusals now raise `UnsafePayloadError` (a `ValueError`) at once, in `parse_serialized_payload` and in the importer's own loop.
 - [ ] Explicit YAML tags (`!!set`, `!!binary`, `!!timestamp`) still yield values JSON cannot represent; only implicit date-like scalars are kept as strings (`src/ometeotl_core/validation/syntactic.py`).
-- [ ] `SpaceObjectGraph.from_dict`, `GoalDecompositionTree.from_dict` and `Perception.from_dict` do not check that a mapping key matches the `id` of the object stored under it (`WorldModelRegistry.from_dict` does).
+- [x] `SpaceObjectGraph.from_dict`, `GoalDecompositionTree.from_dict` and `Perception.from_dict` did not check that a mapping key matches the `id` of the object stored under it. One helper, `_require_matching_id` (`model/base.py`), now checks it on import and at construction (and in `Sensor` after the noise rule), so the library cannot produce an object it would refuse to re-import (`tests/ometeotl_core/model/test_id_keyed_payloads.py`).
+- [ ] An entry assigned after construction (`perception.perceived_spaces[k] = …`) is not checked against its key until the next `to_dict` / `from_dict`.
 - [ ] Sub-spaces are always rebuilt as plain `Space`: a `Space` subclass loses its type on a world round trip (`src/ometeotl_core/model/spaces.py`, `SpaceObjectGraph.from_dict`).
 
 ## Validation
@@ -70,13 +71,17 @@ Example:
 - [x] `TemporalValidator` read naive datetimes in the host's local time: the verdict depended on the machine's timezone and a date before 1970 raised `OSError` on Windows. Naive values are read as UTC.
 - [x] A `NaN` interaction time passed every validity interval.
 - [x] `StructuralValidator` let `AttributeError` escape when a strategy or goal-tree payload held a wrongly typed entry (fixed through the `from_dict` helpers).
+- [x] The generation pipeline and `AuthorityCommandHandler` each built their own world-aware `ValidationContext`, with different keys. Both go through `ValidationContext.for_world` (PLAN 1.3 review).
+- [ ] One `ValidationPipeline` cannot validate both perceptions and model objects: `EpistemicValidator` refuses a goal (`EPI-UNSUPPORTED-TYPE`) and `StructuralValidator` a perception (`STR-UNSUPPORTED-TYPE`), so each kind needs its own pipeline. A validator could skip a type it does not handle instead of failing it.
 
 ## LLM views (P-6)
 
 - [x] `space_view` reported `is_abstract: false` for an abstract space: it read the flag at the top level of the serialized space instead of in its attributes.
 - [x] `_build_base_view` and `_build_reality_block` implemented the same `include_*` rules twice; the fallback view of `ModelObject.to_llm_view` duplicated the epistemic block inside `model/`. One implementation each, in `io/llm_export.py`.
 - [x] The top-level fields of a view and its `reality` block shared their nested containers.
-- [ ] `goal_view` and `strategy_view` fill a `structure` block from relations the builders never set (always empty); the goal view omits `actor_id`, `kind`, `priority`, `status`, `target_condition` and the parent/child links (`src/ometeotl_core/io/llm_export.py`).
+- [x] `world_view` listed registry members only: a world with two sub-spaces reported `total_spaces: 0`, and no placement or space relation reached the view. It now lists graph sub-spaces once, `placements` and `space_relations` (PLAN 1.3).
+- [ ] `goal_view` and `strategy_view` fill a `structure` block from relations the builders never set (always empty); the goal view omits `actor_id`, `kind`, `priority`, `status`, `target_condition` and the parent/child links, the strategy view `actor_id` and `goal_id`, and the generic view of an action `actor_id`, `space_id` and `action_type` (`src/ometeotl_core/io/llm_export.py`). Pinned by the strict xfail `test_view_carries_typed_fields` (`tests/ometeotl_core/integration/test_generation_roundtrip.py`). Schema decision.
+- [ ] `world_view` does not list the registered goals, strategies and actions in `members`.
 - [ ] `LLMViewContext.seen_ids` and `reference_style` are written but never read: the cycle handling its docstring announces does not exist (`llm_export.py`).
 
 ## Generation
@@ -89,6 +94,12 @@ Example:
 - [x] The builders repeated "metadata first, then context" twenty times (`_generation_value`).
 - [x] `build_world` silently dropped the `goals`, `strategies` and `actions` of a world `GenerationContext`; they are now built and registered after actors and resources, and an invalid one raises instead of vanishing (`src/ometeotl_core/generation/builders.py`).
 - [x] `GenerationContext.copy_with` listed every field by hand; it now iterates `dataclasses.fields`, so a new field cannot be lost by copies (`src/ometeotl_core/generation/context.py`).
+- [x] The pipeline never handed the world to its validators: `SpatialValidator` only warned `SPATIAL-NO-WORLD`, so an action in an unknown space was registered (PLAN 1.3).
+- [x] An update of the world itself was validated against the world before the update: a world made invalid by the update passed and was written. The updated copy is now the world the validators receive (PLAN 1.3 review).
+- [x] `registration_policy="require"` was silently ignored for a perception, a space or a world. It now raises before anything is built (PLAN 1.3).
+- [x] A model response nested past the interpreter's stack let a bare `RecursionError` out of the default parser when the fallback was off; it now parses through `parse_serialized_payload` (PLAN 1.3), and its output is no longer walked a second time.
+- [ ] The pipeline cannot pass `interaction_time` to its validators, so `TemporalValidator` checks nothing during generation.
+- [ ] A model response's `metadata` override replaces the whole mapping instead of merging into it. Decide which is intended.
 - [ ] `generation/examples.py` ships demo code with `print` calls and domain-flavoured data inside the core package (P-1).
 
 ## Model
@@ -100,11 +111,15 @@ Example:
 - [x] A `NaN` metric made strategy ranking order-dependent; `resolve_numeric_metrics` treats it as an invalid value.
 - [x] The canonical relation key was computed in three places, two of them reaching into `SpaceRelationGraph._relation_keys` from foundations; `has_relation` is the public entry.
 - [x] Dead code: `_default_goal_id`, and 31 unused imports across `src/` and `tests/`.
+- [x] `ModelObject` equality included the mutation guard (bound to its own instance), so `Actor(id="a") == Actor(id="a")` was False; `World` equality also compared the authority token and the registry by identity. The guard and the authority state are `compare=False`, `WorldModelRegistry` compares its objects: a world read back from JSON or YAML equals the original (PLAN 1.3).
+- [x] `_deep_plain_copy` recursed without a bound: a `from_dict` given a self-referencing or deeply nested field (`attributes`, a prerequisite's `required_value`, a graph node's metadata) raised `RecursionError`. It now refuses more than `MAX_PAYLOAD_DEPTH` levels with `ValueError`; the parser and the copy share that one constant, defined in `model/base.py` (PLAN 1.4.5 review).
+- [ ] An object accepts metadata of any depth at construction, but `to_dict()` recurses once per level (`_canonical_json_map`) and raises `RecursionError` beyond the recursion limit. Construction should refuse what the export cannot write.
 - [ ] `MinimalModelRegistry` is process-global mutable state without locking, used by tests only: deprecate or remove (`src/ometeotl_core/model/registry.py`).
 - [ ] `resolve_component_tree` and `get_real_world_base` recurse once per level: a component chain deeper than the recursion limit raises `RecursionError` (`src/ometeotl_core/model/actors.py`).
-- [ ] `SpaceRelationGraph(relations=[...])` skips the checks `add_relation` enforces: unknown type, self-relation, antisymmetry (`src/ometeotl_core/model/space_relations.py`, `__post_init__`).
+- [x] `SpaceRelationGraph(relations=[...])` skipped the checks `add_relation` enforces. Both now go through `_checked_relation`, and both keep the first of two duplicates.
 - [ ] `SpaceObjectGraph` membership queries scan every membership; unlike the relation graph they have no index (`src/ometeotl_core/model/spaces.py`).
 - [ ] The string-attribute property pattern (`kind`, `rivalry`, `composition_mode`…) is written out a dozen times across `Actor`, `Resource` and `Space`.
+- [ ] Core `from_dict` still read numbers with a bare `float(...)`, which converts the string `"1.5"` and `true` instead of refusing them: `Action` `quantity` (`model/actions.py`), `Goal` priority (`model/goals.py`), `model/utility.py`, and the frame values of `game/utility.py` (rankings still read comparison values with `float()` through `_extract_comparison_vector`; `compare_frames` reads the same values strictly since PLAN 1.4.1). Move them to `_finite_float` (foundations did, 2026-12-06), deciding case by case where a string number is legitimate input (an LLM response, a CLI value).
 
 ## Foundations
 
@@ -112,15 +127,48 @@ Example:
 - [x] `AdjacencyGraph.from_dict` raised `IndexError` / `AttributeError` on a malformed payload.
 - [x] `derive_space_relations` reported spaces that only touch as `intersects_with`, so `adjacent_to` was never derived at tolerance 0. Decision: DE-9IM `touches` gives `adjacent_to`, interior overlap gives `intersects_with` (even with a shared edge), a gap within `adjacency_tolerance` gives `adjacent_to`. Each flag now suppresses only its own relation: an overlapping pair was reported as adjacent when `derive_intersection=False`.
 - [x] `BoundingBox.touches` treated two overlapping collinear segments (zero-height boxes) as touching; interiors are now compared per axis, a zero-extent axis having the coordinate itself as interior.
-- [ ] `GeometricSpace`, `SpatialExtent`, `NetworkSpace`, `NetworkExtent`, `BoundingBox` and `SpaceRelationGraphAdapter.from_dict` still raise `AttributeError` / `KeyError` on a payload that is not a mapping.
-- [ ] `derive_space_relations` and `build_proximity_network` compare every pair of spaces; no `SpatialIndex` pruning before the adapters exist.
+- [x] Ten foundations `from_dict` raised `AttributeError` / `KeyError` / `IndexError` / `OverflowError` on a hostile payload, aliased nested metadata, and turned a null id into `"None"`. They now raise only `TypeError` / `ValueError` (`_required_field`, `_required_string` in `model/base.py`); `tests/ometeotl_foundations/test_hostile_payloads.py` walks every entry at every depth.
+- [ ] `derive_space_relations` and `build_proximity_network` compare every pair of spaces. A `SpatialIndex` now exists (`ShapelySpatialIndex`), but neither function uses one for pruning: 262 ms for 300 Shapely-backed spaces.
+- [x] `BoundingBox`, the coordinate types, `GridCell` and `AdjacencyGraph` weights accepted NaN and infinities. They refuse them at construction (`_require_finite`). `BoundingBox.area` / `distance` raise `ValueError` instead of returning `inf`, `distance` uses `math.hypot`, and `centroid` neither overflows nor loses subnormals.
+- [ ] `derive_space_relations` `_safe_*` helpers compare by bounds whenever `type(a) is not type(b)`: a `ShapelyGeometry` beside a `BoundingBox` is approximated although the adapter answers exactly. Ask the left operand first, or let a geometry declare it handles the other type.
+- [x] `Geometry.contains` said "fully contains"; the protocol docstring now says closed-set containment (DE-9IM `covers`).
+- [ ] `SpaceRelationGraphAdapter` treats an unknown relation type as directed in its constructor, a branch no longer reachable from a `SpaceRelationGraph` (which refuses unknown types): simplify it.
+- [x] `AdjacencyGraph.from_dict` read `"directed": "false"` as directed (`bool(...)`) and converted string and boolean weights; `GraphSpec.from_dict` coerced `allows_self_loops` the same way, `BoundingBox.from_dict` its bounds, and `CoordinateSystem.from_dict` truncated `srid` 4326.9 to 4326. Payload numbers and flags are now read with `_finite_float` / `_payload_bool` (`model/base.py`), and `srid` must be an integer at construction too.
+- [ ] `AdjacencyGraph.add_node` stores metadata without a shape check: NaN metadata exports a payload `from_dict` then refuses, and a self-referencing dict recurses. `NetworkXGraph` runs `check_payload_shape`, which lives in `core/validation`, outside what foundations may import (core `model` only). Decide: move the shape check into `model/`, or allow foundations to use it.
+- [ ] `SpatialIndex` and `SpatialBackend` protocols are silent on re-inserting an id, non-finite input, result order, zero/negative buffers, empty results and 3-D semantics; `ShapelySpatialIndex` / `ShapelySpatialBackend` decided each (see their docstrings). Lift those decisions into the protocols.
+
+## Adapters
+
+<!-- PLAN 1.1, 2026-12-06: ometeotl_adapters/spatial_shapely, plus one code-review round. -->
+
+- [x] Shapely's `contains` is False for a segment or point on a polygon edge, where `BoundingBox.contains` is True (2,400 of 50,625 grid pairs). `ShapelyGeometry.contains` uses DE-9IM `covers`; parity with `BoundingBox` is pinned for every predicate (`tests/ometeotl_adapters/spatial_shapely/test_parity.py`).
+- [x] A zero-extent box as a Shapely polygon is invalid and answers `touches` / `covers` wrongly; the adapter builds a `LineString` or a `Point` instead.
+- [x] GEOS overflows from about 1e103 (centroid `nan`) while every input was only checked for finiteness. Every ordinate entering the adapter is bounded by `MAX_ABS_ORDINATE = 1e75`, and `area` / `centroid` / `distance` refuse a non-finite result (`tests/ometeotl_adapters/spatial_shapely/test_limits.py`).
+- [x] `ShapelySpatialIndex` stored un-normalised bounds: entries waiting for a rebuild were compared in exact integer arithmetic, the STRtree in float64, so one query gave two answers. Bounds are stored as floats.
+- [x] `buffer_quad_segs` had no upper bound (10**7 built 4e7-vertex buffers); it is bounded to 1–1024.
+- [x] Without Shapely the adapter tests were skipped silently and `tools/check.sh` still said OK; check.sh now fails with the install command.
+- [x] `ShapelyGeometry.to_dict` was not captured as an audit artifact; it is registered (`exports/adapters/spatial_shapely/to_dict/`) only when Shapely imports.
+- [ ] Shapely is planar: with `WGS84` coordinates, distances and buffers are in degrees. A geodesic backend, or a refusal of geographic frames, is needed before geographic use.
+- [ ] `make_buffer` vertices can differ between GEOS versions: round trips stay exact (coordinates are stored), but a buffer is not bit-stable across installs.
+
+<!-- PLAN 1.2, 2026-12-06: ometeotl_adapters/networks_networkx, plus one code-review round. -->
+
+- [x] NetworkX counts an undirected self-loop twice in `degree` and raises on an unknown node; `NetworkXGraph` answers as `AdjacencyGraph` (distinct neighbours, `[]` / `0`), pinned by `tests/ometeotl_adapters/networks_networkx/test_parity.py`.
+- [x] Shortest paths depended on insertion order when paths tie; the algorithms run on a copy built in sorted order (F-1).
+- [x] Node metadata was only checked to be a mapping: NaN metadata exported a payload `from_dict` refused, and a self-referencing dict raised `RecursionError`. Metadata passes `check_payload_shape` at every entry point.
+- [x] `AdjacencyGraph.from_dict` read falsy node metadata (`[]`, `0`, `""`, `False`) as "no metadata"; only `null` means that now, the rest is a `TypeError` (PLAN 1.4.5 review).
+- [x] `shortest_path(a, a)` returned `[a]` with a reachable negative cycle while `shortest_path(a, b)` raised: Bellman-Ford now runs without a target, so any reachable negative cycle raises.
+- [x] Every shortest-path query re-sorted the whole graph; the sorted copy and its negative-weight flag are cached and dropped by every mutation.
+- [x] Without NetworkX the adapter tests were skipped silently; `tools/check.sh` fails with the install command, CI installs `.[dev,spatial,networks]`, and `NetworkXGraph.to_dict` is captured (`exports/adapters/networks_networkx/to_dict/`).
+- [ ] `NetworkXGraph.from_dict` reads ids with `str()` like every `from_dict` (`1` becomes `"1"`), while its constructors refuse non-`str` ids. Harmless for JSON, but the two entry points disagree.
 
 ## Game
 
 - [x] `StrategyRanker.rank_strategies` broke ties by descending strategy id while `BestResponseCalculator` used ascending id: the two named a different "best" strategy. Both use `preference_sort_key`.
 - [x] `BestResponseCalculator` re-implemented the comparison-vector extraction of the ranker.
-- [ ] `IndependentPayoffFunction` re-evaluates each (player, strategy) once per profile: n·kⁿ evaluations where n·k would do (87 ms for 4 players × 6 strategies). Needs a batch hook on `PayoffFunction`.
-- [ ] `NormalFormGame.from_game_state` uses a random UUID when `game_id` is omitted, so `to_dict()` is not reproducible (`src/ometeotl_core/game/normal_form.py`).
+- [x] `IndependentPayoffFunction` re-evaluated each (player, strategy) once per profile: n·kⁿ evaluations where n·k would do (87 ms for 4 players × 6 strategies). `PayoffFunction.evaluate_all` is the batch hook; `IndependentPayoffFunction` evaluates each pair once and deep-copies the frame per profile, falling back to per-profile evaluation when a frame cannot be copied or `evaluate` is overridden (PLAN 1.4.1).
+- [x] `NormalFormGame.from_game_state` used a random UUID when `game_id` was omitted. The default id is now a SHA-256 of the game state's id, its world id and the canonical game content (the origin was added in the PLAN 1.4.5 review: two game states with equal payoffs shared an id); it falls back to a UUID only when a payoff frame is not JSON-serializable.
+- [x] A payoff frame nested too deeply made `from_game_state` raise `RecursionError` instead of falling back to a UUID; `_canonical_json` also turns that error into `ValueError` (PLAN 1.3 review).
 
 ## Tests and tooling
 
@@ -128,9 +176,10 @@ Example:
 - [x] Three tests asserted `pytest.raises(Exception)` where `FrozenInstanceError` was meant.
 - [x] Ratchet: ruff now also runs `B` and `PLE`; findings went from 155 to 79 (all `E501`), Black from 6 files to 0, and `RUFF_MAX_OTHER=0` keeps every rule but `E501` at zero (`tools/check.sh`, `pyproject.toml`).
 - [x] `tools/check.sh` scored 0.00 as soon as a tracked `.py` file was deleted without being staged, and did not lint new untracked files.
-- [x] New boundary check: `yaml.load*` / `json.loads` only in `validation/syntactic.py` and `generation/llm_integration.py`.
+- [x] New boundary check: `yaml.load*` / `json.loads` only in `validation/syntactic.py` and `generation/llm_integration.py`. Tightened on 2026-12-06 (PLAN 1.3): `validation/syntactic.py` only, the LLM adapter now parses through `parse_serialized_payload`.
 - [x] An empty `src/examples/` package shadowed the real `examples/` everywhere except at the repository root; removed.
 - [x] `.gitattributes` keeps `*.sh` in LF so `tools/check.sh` survives a Windows checkout.
+- [x] Audit capture (PLAN 1.4.5): every `to_dict` of the game layer is captured (`exports/game/to_dict/`); one slug limit for every layer; only exports asked for by test code are recorded (nested and internal calls wrote thousands of files); the fallback of a failed write is guarded and short, so an audit write never fails a test.
 
 ## CI and workflows
 
@@ -148,7 +197,7 @@ Example:
 - [x] The same servers crashed their handler on a non-numeric or negative `Content-Length` and on a JSON body that was not an object; `_read_json_body` returns `{}` and refuses bodies over 1 MB.
 - [x] The lab servers sent `Access-Control-Allow-Origin: *`, so any page open in the browser could drive or reset a running lab. Removing the header was not enough (a `text/plain` POST still runs, only its response is hidden): the 15 servers drop the header and `do_OPTIONS`, and refuse with 403 any request whose `Origin` is foreign or whose `Host` is not loopback (DNS rebinding). Their `app.js` called `http://127.0.0.1:<port>` in absolute form, which is why the wildcard existed; it now uses relative paths, so a lab opened on `localhost` works too.
 - [x] `strategy_game/web_server.py` mutated `GAME_STATE` from request threads without a lock; reads, actions and resets now hold `_state_lock`. It also gets the origin check, and a malformed `Content-Length` or body answers 400 instead of raising.
-- [ ] `lab10_complex_behavior_sim` and `lab11_technology` both listen on port 8774: the two labs cannot run at the same time.
+- [x] `lab10_complex_behavior_sim` and `lab11_technology` both listened on port 8774; lab11 now uses 8779.
 
 ## Documentation
 

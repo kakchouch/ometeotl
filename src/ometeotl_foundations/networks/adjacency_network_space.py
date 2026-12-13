@@ -34,9 +34,19 @@ Usage:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, List, Mapping, Optional, Set
 
-from ometeotl_core.model.base import JsonMap, ObjectId, _canonical_json_map
+from ometeotl_core.model.base import (
+    JsonMap,
+    ObjectId,
+    _canonical_json_map,
+    _dict_from_data,
+    _nested_list_from_data,
+    _nested_mapping_from_data,
+    _non_null_str,
+    _require_mapping_payload,
+    _required_field,
+)
 from ometeotl_core.model.space_relations import (
     SpaceRelation,
     SpaceRelationGraph,
@@ -275,27 +285,26 @@ class AdjacencyNetworkSpace:
         }
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "AdjacencyNetworkSpace":
+    def from_dict(cls, data: Mapping[str, Any]) -> "AdjacencyNetworkSpace":
         """Reconstruct from a dict produced by :meth:`to_dict`.
 
         Raises:
+            TypeError: If *data* or a nested payload has the wrong type.
             ValueError: If required keys are absent or sub-objects
                 cannot be reconstructed.
         """
-        try:
-            space_data = data["space"]
-            graph_spec_data = data["graph_spec"]
-        except KeyError as exc:
-            raise ValueError(
-                f"AdjacencyNetworkSpace.from_dict: missing required key {exc}"
-            ) from exc
+        owner = "AdjacencyNetworkSpace.from_dict"
+        payload = _require_mapping_payload(data)
         ns = cls(
-            space=Space.from_dict(space_data),
-            graph_spec=GraphSpec.from_dict(graph_spec_data),
-            metadata=dict(data.get("metadata") or {}),
+            space=Space.from_dict(_required_field(payload, "space", owner)),
+            graph_spec=GraphSpec.from_dict(
+                _required_field(payload, "graph_spec", owner)
+            ),
+            metadata=_dict_from_data(payload, "metadata"),
         )
-        for nid in data.get("node_ids") or []:
-            ns.add_node(str(nid))
-        for rel_data in (data.get("relations") or {}).get("relations", []):
+        for nid in _nested_list_from_data(payload, "node_ids"):
+            ns.add_node(_non_null_str(nid, f"{owner}: node id"))
+        relations = _nested_mapping_from_data(payload, "relations")
+        for rel_data in _nested_list_from_data(relations, "relations"):
             ns._relations.add_relation(SpaceRelation.from_dict(rel_data))
         return ns

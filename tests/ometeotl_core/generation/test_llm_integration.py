@@ -10,11 +10,13 @@ from ometeotl_core.generation import (
     ContextualGenerationPipeline,
     GenerationContext,
     LLMGenerationAdapter,
+    llm_integration,
 )
 from ometeotl_core.model.actors import Actor
 from ometeotl_core.model.world import World
 from ometeotl_core.validation import (
     SEVERITY_ERROR,
+    UnsafePayloadError,
     ValidationContext,
     ValidationIssue,
     ValidationPipeline,
@@ -339,3 +341,76 @@ def test_llm_adapter_falls_back_on_unsafe_response_structure():
     assert refinement.refined_context is base_context
     with pytest.raises(ValueError, match="self-referencing"):
         adapter.refine_context(base_context, fallback_to_base=False)
+
+
+@pytest.mark.parametrize("depth", [1_000, 100_000], ids=["deep", "huge"])
+def test_llm_adapter_refuses_extreme_nesting_in_a_response(depth):
+    """Nesting past the depth limit, even past the stack, is one well-defined refusal.
+
+    The default parser used to let a bare RecursionError out when the fallback
+    was off; it now goes through the guarded parser like every other payload.
+    """
+    raw_response = '{"attributes": ' + '{"a": ' * depth + "1" + "}" * depth + "}"
+    adapter = LLMGenerationAdapter(text_generator=lambda prompt: raw_response)
+    base_context = GenerationContext(kind="actor", id="actor-deep-1", label="Base")
+
+    refinement = adapter.refine_context(base_context)
+
+    assert refinement.used_fallback is True
+    assert refinement.refined_context is base_context
+    with pytest.raises(UnsafePayloadError):
+        adapter.refine_context(base_context, fallback_to_base=False)
+
+
+def _count_shape_walks(monkeypatch) -> list[int]:
+    """Count the calls to the full shape walk made by the LLM adapter module."""
+    calls: list[int] = []
+    original = llm_integration.check_payload_shape
+
+    def _counting(payload, **kwargs):
+        calls.append(1)
+        return original(payload, **kwargs)
+
+    monkeypatch.setattr(llm_integration, "check_payload_shape", _counting)
+    return calls
+
+
+def test_default_parser_does_not_walk_the_response_twice(monkeypatch):
+    """The guarded JSON parser already checked it: no second full walk."""
+    calls = _count_shape_walks(monkeypatch)
+    adapter = LLMGenerationAdapter(text_generator=lambda prompt: '{"label": "New"}')
+
+    refinement = adapter.refine_context(GenerationContext(kind="actor", id="a-1"))
+
+    assert refinement.used_fallback is False
+    assert calls == []
+
+
+def test_a_custom_parser_output_is_still_shape_checked(monkeypatch):
+    """An injected parser has no guard of its own: its output is walked, and refused."""
+    calls = _count_shape_walks(monkeypatch)
+    loop: dict = {"label": "x"}
+    loop["self"] = loop
+    adapter = LLMGenerationAdapter(
+        text_generator=lambda prompt: "ignored", response_parser=lambda text: loop
+    )
+
+    with pytest.raises(UnsafePayloadError):
+        adapter.refine_context(
+            GenerationContext(kind="actor", id="a-2"), fallback_to_base=False
+        )
+    assert calls == [1]
+
+
+def test_a_subclass_parser_output_is_still_shape_checked():
+    """Overriding the default parser in a subclass keeps the full walk."""
+
+    class _NaNParser(LLMGenerationAdapter):
+        def _parse_json_mapping(self, raw_response):
+            return {"attributes": {"score": float("nan")}}
+
+    adapter = _NaNParser(text_generator=lambda prompt: "ignored")
+    with pytest.raises(ValueError):
+        adapter.refine_context(
+            GenerationContext(kind="actor", id="a-3"), fallback_to_base=False
+        )

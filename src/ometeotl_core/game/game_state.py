@@ -18,6 +18,19 @@ from ometeotl_core.model.strategies import Strategy
 from ometeotl_core.model.utility import UtilityFunction
 
 
+def _require_players(actor_ids: list[str], owner: str) -> None:
+    """The one player check of the game layer: at least one, distinct ids.
+
+    ``GameState``, ``NormalFormGame`` and ``NormalFormAnalyzer`` all hold a
+    list of players; the analyzer checks it again because the list is mutable
+    after construction.
+    """
+    if not actor_ids:
+        raise ValueError(f"{owner} requires at least one player")
+    if len(actor_ids) != len(set(actor_ids)):
+        raise ValueError(f"{owner} players must have distinct actor ids")
+
+
 @dataclass
 class PlayerProfile:
     """Binds an actor to their available strategies and utility function for a game.
@@ -59,11 +72,7 @@ class GameState:
             raise ValueError("GameState id cannot be empty")
         if not self.world_id:
             raise ValueError("GameState world_id cannot be empty")
-        if not self.players:
-            raise ValueError("GameState requires at least one player")
-        actor_ids = [p.actor.id for p in self.players]
-        if len(actor_ids) != len(set(actor_ids)):
-            raise ValueError("GameState players must have distinct actor ids")
+        _require_players([p.actor.id for p in self.players], "GameState")
 
     def player_for(self, actor_id: str) -> PlayerProfile | None:
         """Return the PlayerProfile for the given actor id, or None."""

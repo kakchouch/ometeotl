@@ -92,3 +92,45 @@ class TestGridCell:
         c = GridCell(0, 0)
         with pytest.raises((AttributeError, TypeError)):
             c.col = 1  # type: ignore[misc]
+
+
+_NON_FINITE = [float("nan"), float("inf"), float("-inf"), 10**400]
+
+
+class TestNonFinite:
+    @pytest.mark.parametrize("bad", _NON_FINITE, ids=["nan", "inf", "-inf", "huge"])
+    def test_coordinate_2d_refuses(self, bad):
+        """Coordinate2D refuses a non-finite x or y."""
+        with pytest.raises(ValueError, match="finite"):
+            Coordinate2D(bad, 0.0)
+        with pytest.raises(ValueError, match="finite"):
+            Coordinate2D(0.0, bad)
+
+    @pytest.mark.parametrize("bad", _NON_FINITE, ids=["nan", "inf", "-inf", "huge"])
+    def test_coordinate_3d_refuses(self, bad):
+        """Coordinate3D refuses a non-finite component."""
+        for fields in ((bad, 0, 0), (0, bad, 0), (0, 0, bad)):
+            with pytest.raises(ValueError, match="finite"):
+                Coordinate3D(*fields)
+
+    @pytest.mark.parametrize("bad", _NON_FINITE, ids=["nan", "inf", "-inf", "huge"])
+    def test_geo_coordinate_refuses(self, bad):
+        """GeoCoordinate refuses a non-finite longitude, latitude or altitude."""
+        with pytest.raises(ValueError):
+            GeoCoordinate(bad, 0.0)
+        with pytest.raises(ValueError):
+            GeoCoordinate(0.0, bad)
+        with pytest.raises(ValueError, match="altitude"):
+            GeoCoordinate(0.0, 0.0, bad)
+
+    @pytest.mark.parametrize("bad", _NON_FINITE[:3], ids=["nan", "inf", "-inf"])
+    def test_grid_cell_refuses(self, bad):
+        """GridCell refuses a non-finite col, row or layer."""
+        for fields in ((bad, 0, 0), (0, bad, 0), (0, 0, bad)):
+            with pytest.raises(ValueError, match="finite"):
+                GridCell(*fields)
+
+    def test_finite_values_are_kept_as_given(self):
+        """Valid ints and floats pass through unchanged."""
+        assert Coordinate2D(1, 2.5) == Coordinate2D(1.0, 2.5)
+        assert GeoCoordinate(1.0, 2.0, 3.0).altitude == 3.0
