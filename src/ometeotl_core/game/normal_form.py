@@ -26,7 +26,7 @@ from ometeotl_core.model.base import JsonMap, _canonical_json
 from ometeotl_core.model.strategies import Strategy
 from ometeotl_core.model.utility import UtilityFrame
 
-from .game_state import GameState, PlayerProfile
+from .game_state import GameState, PlayerProfile, _require_players
 from .utility import RankedStrategy, StrategyRanker
 
 # actor_id → Strategy chosen for that actor in a single profile
@@ -298,11 +298,7 @@ class NormalFormGame:
     def __post_init__(self) -> None:
         if not self.id:
             raise ValueError("NormalFormGame id cannot be empty")
-        if not self.players:
-            raise ValueError("NormalFormGame requires at least one player")
-        actor_ids = [p.actor.id for p in self.players]
-        if len(actor_ids) != len(set(actor_ids)):
-            raise ValueError("NormalFormGame players must have distinct actor ids")
+        _require_players([p.actor.id for p in self.players], "NormalFormGame")
 
     @classmethod
     def from_game_state(

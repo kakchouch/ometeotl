@@ -8,8 +8,9 @@ perceptions already produced by the model/projection layers.
 
 from __future__ import annotations
 
+from collections.abc import Mapping as AbcMapping
 from dataclasses import dataclass, field
-from typing import Any, Mapping, Optional, Sequence
+from typing import Any, Callable, Mapping, Optional, Sequence
 
 from ometeotl_core.model.actors import Actor
 from ometeotl_core.model.base import (
@@ -94,6 +95,30 @@ def _finite_comparison_vector(frame: UtilityFrame, side: str) -> list[float]:
     return vector
 
 
+def _require_frame_shape(frame: Any, side: str) -> None:
+    """Refuse an object ``compare_frames`` could only crash on.
+
+    ``UtilityFrame.__post_init__`` checks neither ``metadata`` nor
+    ``criteria_labels``: a frame built with ``metadata=None`` would raise
+    ``AttributeError`` deep inside the comparison instead of ``ValueError``.
+    """
+    if not isinstance(frame, UtilityFrame):
+        raise ValueError(
+            f"Cannot compare utility frames: {side} is a "
+            f"{type(frame).__name__}, not a UtilityFrame"
+        )
+    if not isinstance(frame.metadata, AbcMapping):
+        raise ValueError(
+            f"Cannot compare utility frames: the metadata of {side} is a "
+            f"{type(frame.metadata).__name__}, not a mapping"
+        )
+    if not isinstance(frame.criteria_labels, (list, tuple)):
+        raise ValueError(
+            f"Cannot compare utility frames: the criteria labels of {side} are a "
+            f"{type(frame.criteria_labels).__name__}, not a list"
+        )
+
+
 def compare_frames(a: UtilityFrame, b: UtilityFrame) -> int:
     """Compare two utility frames of one player: the game layer's only comparison.
 
@@ -118,6 +143,8 @@ def compare_frames(a: UtilityFrame, b: UtilityFrame) -> int:
             comparison value is not a finite real number (a string, a bool,
             ``None``, NaN, an infinity or a number too large for a float).
     """
+    _require_frame_shape(a, "the first frame")
+    _require_frame_shape(b, "the second frame")
     if a.framework_id != b.framework_id:
         raise ValueError(
             "Cannot compare utility frames of different frameworks "
@@ -139,6 +166,46 @@ def compare_frames(a: UtilityFrame, b: UtilityFrame) -> int:
     if vector_a == vector_b:
         return 0
     return 1 if vector_a > vector_b else -1
+
+
+def _require_mutually_comparable(
+    frames: Sequence[UtilityFrame],
+    describe: Callable[[int], str],
+) -> None:
+    """Refuse a set of one player's frames that are not all comparable.
+
+    Comparing every frame with the first one is not enough: a frame without
+    criteria labels is compatible with any labelling, so two labelled frames
+    that disagree could both pass. The reference is therefore the first frame
+    that has labels (otherwise the first frame), and every frame is compared
+    with it; the other conditions (same framework, same vector length) are
+    equalities, hence transitive. The reference is compared with itself first,
+    so a defect of its own (NaN, malformed frame) is reported as its own.
+
+    Args:
+        frames: the frames of one player, non-empty.
+        describe: position -> how to name that frame in a diagnosis.
+
+    Raises:
+        ValueError: naming the frame at fault.
+    """
+    reference = next(
+        (
+            i
+            for i, frame in enumerate(frames)
+            if getattr(frame, "criteria_labels", None)
+        ),
+        0,
+    )
+    for position in [reference, *range(len(frames))]:
+        try:
+            compare_frames(frames[reference], frames[position])
+        except ValueError as exc:
+            if position == reference:
+                what = "is not a usable utility"
+            else:
+                what = f"cannot be compared with {describe(reference)}"
+            raise ValueError(f"{describe(position)} {what}: {exc}") from exc
 
 
 def _normalize_weights(weights: Sequence[float]) -> list[float]:

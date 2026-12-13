@@ -1,0 +1,328 @@
+"""Analysis of a complete normal-form game (F-41, F-42).
+
+``NormalFormAnalyzer`` is the entry point of the ordinal solution concepts. It
+checks ONCE that the payoff matrix of a ``NormalFormGame`` can be analysed, then
+indexes it by the tuple of strategy ids in player order, so that every later
+query is a lookup and never a scan of the matrix.
+
+A game built by ``NormalFormGame.from_game_state`` is complete by construction,
+but ``NormalFormGame(id=..., players=..., payoff_vectors=...)`` accepts any
+list. An analysis of a matrix with a hole, a repeated profile or utilities that
+cannot be compared would silently answer for another game, so the analyzer
+refuses such a matrix with ``ValueError`` and a diagnosis naming the player or
+the profile concerned. ``ValueError`` is the only exception it raises for a
+malformed game.
+
+The analyzer only reads each player's preference between two utility frames
+(``compare_frames``, ``preference_sort_key``); it never adds, scales or
+averages utilities, so scalar and lexicographic multi-criteria utilities are
+analysed alike.
+"""
+
+from __future__ import annotations
+
+import itertools
+import math
+from collections import Counter
+from collections.abc import Mapping
+from typing import Any, Sequence
+
+from ometeotl_core.model.strategies import Strategy
+from ometeotl_core.model.utility import UtilityFrame
+
+from .best_response import (
+    BestResponseResult,
+    _opponent_strategy_ids,
+    _result_from_responses,
+)
+from .game_state import PlayerProfile, _require_players
+from .normal_form import NormalFormGame, PayoffVector, StrategyProfile
+from .utility import _require_mutually_comparable
+
+# The strategy ids of a profile, in player order: the key of the index.
+ProfileKey = tuple[str, ...]
+
+
+def _strategy_ids_of(player: PlayerProfile) -> list[str]:
+    """Return the strategy ids of a player, refusing none, a non-strategy or a repeat.
+
+    Strategy ids are strings (``ObjectId``): the index and every lookup apply
+    that one rule, so a profile that is indexed can always be looked up.
+    """
+    actor_id = player.actor.id
+    strategy_ids: list[str] = []
+    for position, strategy in enumerate(player.strategies):
+        if not isinstance(strategy, Strategy) or not isinstance(strategy.id, str):
+            raise ValueError(
+                f"Player '{actor_id}': strategies[{position}] is not a Strategy "
+                "with a string id"
+            )
+        strategy_ids.append(strategy.id)
+    if not strategy_ids:
+        raise ValueError(f"Player '{actor_id}' has no strategy")
+    repeated = [sid for sid, count in Counter(strategy_ids).items() if count > 1]
+    if repeated:
+        raise ValueError(
+            f"Player '{actor_id}' lists the strategy id(s) {repeated} more than once: "
+            "a profile could not be told from another"
+        )
+    return strategy_ids
+
+
+class NormalFormAnalyzer:
+    """A checked, indexed payoff matrix: the base of the ordinal analyses.
+
+    Building the analyzer checks the matrix once (``ValueError`` otherwise):
+
+    * the players are at least one, with distinct actor ids;
+    * within each player, strategies are ``Strategy`` objects with distinct
+      string ids;
+    * the profile of every payoff vector names exactly the players of the game,
+      each with one of its own strategies (matched by strategy id);
+    * every profile of the Cartesian product of the players' strategy ids
+      appears exactly once (no missing profile, no duplicated profile);
+    * every payoff vector holds a utility frame for exactly the players;
+    * all the frames of ONE player are mutually comparable under
+      ``compare_frames`` (same framework, consistent criteria labels, same
+      vector length, finite real values). Frames of different players are never
+      compared and may come from different frameworks.
+
+    The analyzer is a snapshot: the payoff vectors, the players and their
+    strategy ids are read once, at construction. Appending to or replacing
+    ``game.payoff_vectors`` (or ``game.players``) afterwards does not affect it.
+    The snapshot is shallow: the frames and strategies are the game's own, so
+    editing one in place after construction is neither detected nor safe.
+    ``payoff_vector`` returns copies of the vector's mappings for that reason.
+
+    Memory is one dictionary entry per profile, O(product of the players'
+    strategy counts), the size of the matrix itself.
+    """
+
+    def __init__(self, game: NormalFormGame) -> None:
+        self._player_ids: list[str] = [p.actor.id for p in game.players]
+        _require_players(self._player_ids, "NormalFormAnalyzer")
+        self._strategy_ids: dict[str, list[str]] = {
+            p.actor.id: _strategy_ids_of(p) for p in game.players
+        }
+        self._strategy_sets: dict[str, frozenset[str]] = {
+            actor_id: frozenset(ids) for actor_id, ids in self._strategy_ids.items()
+        }
+        self._index: dict[ProfileKey, PayoffVector] = self._index_vectors(
+            list(game.payoff_vectors)
+        )
+        self._check_complete()
+        self._check_comparable()
+
+    # ------------------------------------------------------------------
+    # Accessors
+    # ------------------------------------------------------------------
+
+    @property
+    def player_ids(self) -> list[str]:
+        """The players' actor ids, in the order of the game."""
+        return list(self._player_ids)
+
+    def strategy_ids(self, actor_id: str) -> list[str]:
+        """Return a player's strategy ids, in that player's order.
+
+        Raises:
+            ValueError: ``actor_id`` is not a player of the game.
+        """
+        if actor_id not in self._strategy_ids:
+            raise ValueError(f"Actor '{actor_id}' is not a player in this game")
+        return list(self._strategy_ids[actor_id])
+
+    def payoff_vector(self, choice: Mapping[str, str]) -> PayoffVector:
+        """Return the payoff vector of a profile: one lookup, no scan.
+
+        The vector returned has its own ``profile`` and ``payoffs`` mappings,
+        so replacing an entry in them does not reach the analyzer; the
+        strategies and frames inside are the matrix's own and must not be
+        edited in place.
+
+        Args:
+            choice: actor id -> strategy id, covering exactly the players.
+
+        Raises:
+            ValueError: ``choice`` names an actor that is not a player, lacks a
+                player, or gives a player a strategy id that is not its own.
+        """
+        if not isinstance(choice, Mapping):
+            raise ValueError(
+                "choice must map actor ids to strategy ids, "
+                f"got {type(choice).__name__}"
+            )
+        vector = self._index[self._key_of(dict(choice), "choice")]
+        return PayoffVector(profile=dict(vector.profile), payoffs=dict(vector.payoffs))
+
+    # ------------------------------------------------------------------
+    # Best response on the index
+    # ------------------------------------------------------------------
+
+    def best_response(
+        self, actor_id: str, opponent_profile: StrategyProfile
+    ) -> BestResponseResult:
+        """Return the best response of ``actor_id`` to fixed opponents.
+
+        Same answer as ``BestResponseCalculator().compute(actor_id,
+        opponent_profile, game)`` on a complete game (same best strategy, same
+        ``all_responses`` order, ties broken by ascending strategy id), but the
+        k profiles of the focal player are looked up in the index instead of
+        scanning the matrix.
+
+        Args:
+            actor_id: the focal player.
+            opponent_profile: actor id -> Strategy for every other player;
+                strategies are matched by id.
+
+        Raises:
+            ValueError: ``actor_id`` is not a player, ``opponent_profile``
+                holds the focal actor or an actor that is not a player, lacks a
+                player, or gives an opponent a strategy that is not its own.
+        """
+        opponent_ids = _opponent_strategy_ids(
+            actor_id, opponent_profile, self._strategy_sets
+        )
+        # The focal slot is filled with each of the focal player's strategies.
+        cells = [opponent_ids.get(pid, "") for pid in self._player_ids]
+        focal = self._player_ids.index(actor_id)
+        responses: list[tuple[Strategy, UtilityFrame]] = []
+        for strategy_id in self._strategy_ids[actor_id]:
+            cells[focal] = strategy_id
+            vector = self._index[tuple(cells)]
+            responses.append((vector.profile[actor_id], vector.payoffs[actor_id]))
+        return _result_from_responses(actor_id, opponent_profile, responses)
+
+    # ------------------------------------------------------------------
+    # Checks made once, at construction
+    # ------------------------------------------------------------------
+
+    def _describe(self, key: Sequence[str]) -> str:
+        """Return a profile as ``{actor id: strategy id}``, for a diagnosis."""
+        return str(dict(zip(self._player_ids, key, strict=True)))
+
+    def _key_of(self, ids: dict[str, Any], where: str) -> ProfileKey:
+        """Return the index key of ``actor id -> strategy id``, or refuse it.
+
+        The one validation of a profile, used for the matrix (at construction)
+        and for a caller's choice (``payoff_vector``).
+        """
+        extra = [actor_id for actor_id in ids if actor_id not in self._strategy_sets]
+        if extra:
+            raise ValueError(
+                f"{where}: the profile {ids} names {extra}, which are not "
+                "players of this game"
+            )
+        missing = [actor_id for actor_id in self._player_ids if actor_id not in ids]
+        if missing:
+            raise ValueError(
+                f"{where}: the profile {ids} has no strategy for the players {missing}"
+            )
+        for actor_id in self._player_ids:
+            strategy_id = ids[actor_id]
+            if (
+                not isinstance(strategy_id, str)
+                or strategy_id not in self._strategy_sets[actor_id]
+            ):
+                raise ValueError(
+                    f"{where}: the profile {ids} gives player '{actor_id}' the "
+                    f"strategy {strategy_id!r}, which is not one of its strategies"
+                )
+        return tuple(ids[actor_id] for actor_id in self._player_ids)
+
+    def _index_vectors(
+        self, vectors: Sequence[PayoffVector]
+    ) -> dict[ProfileKey, PayoffVector]:
+        """Index the vectors by profile; refuse a malformed or repeated one."""
+        index: dict[ProfileKey, PayoffVector] = {}
+        for position, vector in enumerate(vectors):
+            where = f"payoff_vectors[{position}]"
+            key = self._profile_key(where, vector)
+            if key in index:
+                raise ValueError(
+                    f"Duplicated profile: {where} repeats the profile "
+                    f"{self._describe(key)}, which is already in the matrix"
+                )
+            self._check_payoffs(where, vector, key)
+            index[key] = vector
+        return index
+
+    def _profile_key(self, where: str, vector: PayoffVector) -> ProfileKey:
+        """Return the key of a vector's profile, refusing an unusable profile."""
+        if not isinstance(vector, PayoffVector):
+            raise ValueError(
+                f"{where} is a {type(vector).__name__}, not a PayoffVector"
+            )
+        if not isinstance(vector.profile, Mapping):
+            raise ValueError(f"{where} has no profile mapping actors to strategies")
+        ids: dict[str, Any] = {}
+        for actor_id, strategy in vector.profile.items():
+            if not isinstance(strategy, Strategy):
+                raise ValueError(
+                    f"{where}: the profile gives '{actor_id}' a "
+                    f"{type(strategy).__name__}, not a Strategy"
+                )
+            ids[actor_id] = strategy.id
+        return self._key_of(ids, where)
+
+    def _check_payoffs(self, where: str, vector: PayoffVector, key: ProfileKey) -> None:
+        """Refuse a vector that lacks a frame for a player or holds an extra one."""
+        profile = self._describe(key)
+        if not isinstance(vector.payoffs, Mapping):
+            raise ValueError(
+                f"{where} (profile {profile}) has no payoffs mapping actors to frames"
+            )
+        extra = [a for a in vector.payoffs if a not in self._strategy_sets]
+        if extra:
+            raise ValueError(
+                f"{where} (profile {profile}): payoffs are given for {extra}, "
+                "which are not players of this game"
+            )
+        missing = [a for a in self._player_ids if a not in vector.payoffs]
+        if missing:
+            raise ValueError(
+                f"{where} (profile {profile}): missing payoff for the players {missing}"
+            )
+        for actor_id in self._player_ids:
+            frame = vector.payoffs[actor_id]
+            if not isinstance(frame, UtilityFrame):
+                raise ValueError(
+                    f"{where} (profile {profile}): the payoff of player "
+                    f"'{actor_id}' is a {type(frame).__name__}, not a UtilityFrame"
+                )
+
+    def _check_complete(self) -> None:
+        """Refuse a matrix that lacks a profile of the Cartesian product.
+
+        Every indexed key is a distinct profile of the product (checked while
+        indexing), so the matrix is complete exactly when it has as many
+        entries as the product has profiles.
+        """
+        expected = math.prod(len(ids) for ids in self._strategy_ids.values())
+        if len(self._index) == expected:
+            return
+        # At most len(index) + 1 keys are drawn: the first absent one is found.
+        first = next(
+            key
+            for key in itertools.product(*self._strategy_ids.values())
+            if key not in self._index
+        )
+        raise ValueError(
+            f"Missing profile: {expected - len(self._index)} of the {expected} "
+            f"profiles have no payoff vector, the first being {self._describe(first)}"
+        )
+
+    def _check_comparable(self) -> None:
+        """Refuse a player whose frames cannot all be compared with each other."""
+        keys = list(self._index)
+        for actor_id in self._player_ids:
+            frames = [self._index[key].payoffs[actor_id] for key in keys]
+            try:
+                _require_mutually_comparable(
+                    frames,
+                    lambda i: f"the payoff at profile {self._describe(keys[i])}",
+                )
+            except ValueError as exc:
+                raise ValueError(
+                    f"Player '{actor_id}' has utilities it cannot compare: {exc}"
+                ) from exc

@@ -1,5 +1,6 @@
 """ometeotl_core game layer: concrete utility combinators and ranking helpers."""
 
+from .analysis import NormalFormAnalyzer
 from .best_response import BestResponseCalculator, BestResponseResult
 from .game_state import GameState, PlayerProfile
 from .normal_form import (
@@ -30,6 +31,7 @@ __all__ = [
     "PayoffFunction",
     "IndependentPayoffFunction",
     "NormalFormGame",
+    "NormalFormAnalyzer",
     "BestResponseResult",
     "BestResponseCalculator",
 ]
