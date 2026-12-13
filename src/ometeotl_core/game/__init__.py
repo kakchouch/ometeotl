@@ -14,9 +14,11 @@ from .utility import (
     RankedStrategy,
     StrategyRanker,
     WeightedSumUtility,
+    compare_frames,
 )
 
 __all__ = [
+    "compare_frames",
     "WeightedSumUtility",
     "LexicographicUtility",
     "RankedStrategy",
