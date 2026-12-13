@@ -117,8 +117,10 @@ def _content_game_id(player_ids: list[str], payoff_vectors: list[PayoffVector]) 
     That holds only when every payoff frame is JSON-serializable. A frame
     carrying a value JSON cannot represent (a set, a datetime, a Decimal, a
     numpy scalar...) has no canonical form: the id then falls back to a random
-    UUID, as before, rather than failing the whole build. Name the game
-    (``game_id=``) to keep a reproducible id in that case.
+    UUID, as before, rather than failing the whole build. So does a frame
+    nested too deeply to canonicalize: ``to_dict`` recurses once per level and
+    raises ``RecursionError`` long before ``json.dumps`` is reached. Name the
+    game (``game_id=``) to keep a reproducible id in those cases.
     """
     try:
         content = _canonical_json(
@@ -127,7 +129,7 @@ def _content_game_id(player_ids: list[str], payoff_vectors: list[PayoffVector]) 
                 "payoff_vectors": [pv.to_dict() for pv in payoff_vectors],
             }
         )
-    except ValueError:
+    except (ValueError, RecursionError):
         return str(uuid.uuid4())
     return f"game-{hashlib.sha256(content.encode('utf-8')).hexdigest()[:16]}"
 

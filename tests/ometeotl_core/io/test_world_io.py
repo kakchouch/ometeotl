@@ -305,8 +305,8 @@ def test_world_json_and_yaml_exports_describe_same_payload():
     assert yaml_artifact.name == "world_export_payload_equivalence.yaml"
 
 
-def test_world_to_llm_view_summarizes_registry_members_without_error():
-    """LLM export should summarize registered objects using the real registry API."""
+def test_world_to_llm_view_summarizes_members_and_space_hierarchy():
+    """The world view reports registry members, sub-spaces, placements, relations."""
     world = _build_world()
 
     view = world_to_llm_view(world)
@@ -315,14 +315,26 @@ def test_world_to_llm_view_summarizes_registry_members_without_error():
     assert view["type"] == "world"
     assert view["members_summary"] == {
         "total_actors": 1,
-        "total_spaces": 0,
+        "total_spaces": 2,
         "total_resources": 1,
+        "total_placements": 1,
+        "total_space_relations": 1,
     }
     assert view["members"] == {
         "actors": ["actor-registered"],
-        "spaces": [],
+        "spaces": ["zone-a", "zone-b"],
         "resources": ["resource-registered"],
     }
+    assert view["placements"] == [
+        {"space_id": "zone-a", "object_id": "actor-1", "role": "occupies"}
+    ]
+    assert view["space_relations"] == [
+        {
+            "source_space_id": "zone-a",
+            "target_space_id": "zone-b",
+            "relation_type": "adjacent_to",
+        }
+    ]
 
     artifact_path = write_json_artifact(
         layer="io/llm_export",
@@ -864,3 +876,25 @@ def test_llm_view_flags_apply_to_top_level_and_reality_alike(flags):
     assert ("state" in view) is flags.get("include_state", True)
     assert ("provenance" in view) is flags.get("include_provenance", False)
     assert ("context" in view) is flags.get("include_context", False)
+
+
+def test_world_to_llm_view_lists_a_space_once_and_sorts_placements():
+    """A space registered and in the space graph appears once, placements sorted."""
+    world = World(id="world-io-space-once")
+    zone = Space(id="zone")
+    world.add_space(zone)
+    world.register_object(zone)
+    world.place_object("object-b", "zone")
+    world.place_object("object-a", "zone", role="owns")
+    world.place_object("object-a", "zone")
+
+    view = world_to_llm_view(world)
+
+    assert view["members"]["spaces"] == ["zone"]
+    assert view["members_summary"]["total_spaces"] == 1
+    assert [(item["object_id"], item["role"]) for item in view["placements"]] == [
+        ("object-a", "occupies"),
+        ("object-a", "owns"),
+        ("object-b", "occupies"),
+    ]
+    assert view["space_relations"] == []

@@ -167,9 +167,19 @@ def _canonical_json_map(
 
 
 def _canonical_json(value: Any) -> str:
-    """Return deterministic JSON string for a value (for sorting and hashing)."""
+    """Return deterministic JSON string for a value (for sorting and hashing).
+
+    Raises:
+        ValueError: If *value* is not JSON-serializable, or nested too deeply
+            for ``json.dumps`` to walk (a bare ``RecursionError`` would escape
+            every caller that falls back on ``ValueError``).
+    """
     try:
         return json.dumps(value, sort_keys=True, separators=(",", ":"))
+    except RecursionError as exc:
+        raise ValueError(
+            "Value is nested too deeply for deterministic serialization"
+        ) from exc
     except (TypeError, ValueError) as exc:
         raise ValueError(
             "Value must be JSON-serializable for deterministic serialization"
@@ -857,8 +867,11 @@ class ModelObject:
     state: JsonMap = field(default_factory=dict)
     context: JsonMap = field(default_factory=dict)
     provenance: JsonMap = field(default_factory=dict)
+    # The guard is ownership, not content: it is bound to the owning world (or
+    # to nothing), so letting it into __eq__ made two objects with identical
+    # data unequal, and an object unequal to its own round trip.
     _mutation_guard: MutationGuard = field(
-        default=_no_mutation_guard, init=False, repr=False
+        default=_no_mutation_guard, init=False, repr=False, compare=False
     )
 
     def __post_init__(self) -> None:

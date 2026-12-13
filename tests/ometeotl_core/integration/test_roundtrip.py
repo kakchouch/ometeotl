@@ -1,13 +1,10 @@
-"""Integration tests: full generation roundtrip and 2-actor game scenario.
+"""Integration test: a concrete 2-actor game world.
 
-Test 1 covers the complete chain:
-  context → pipeline → generated objects → IO export → to_llm_view() → parse → validate
+Goals, strategies, projected perception states, and utility ranking end to end.
 
-Test 2 covers a concrete 2-actor game world:
-  goals, strategies, projected perception states, and utility ranking end to end.
+The full generation roundtrip (context → pipeline → generated objects → IO export
+→ to_llm_view() → parse → validate) lives in ``test_generation_roundtrip.py``.
 """
-
-import json
 
 from ometeotl_core.game.utility import StrategyRanker, WeightedSumUtility
 from ometeotl_core.generation import (
@@ -15,186 +12,13 @@ from ometeotl_core.generation import (
     GenerationContext,
     GenerationPlacement,
 )
-from ometeotl_core.io import (
-    world_from_json,
-    world_to_json,
-    world_to_llm_view,
-    world_to_yaml,
-)
 from ometeotl_core.model.actors import Actor
 from ometeotl_core.model.goals import Goal
 from ometeotl_core.model.perception import Perception
 from ometeotl_core.model.projection import ProjectedPerceptionState
-from ometeotl_core.model.resources import Resource
 from ometeotl_core.model.strategies import Strategy, StrategyNode, StrategyOutcomeBranch
 from ometeotl_core.model.world import World
-from tests.ometeotl_core._artifact_utils import write_json_artifact, write_text_artifact
-
-
-def test_generation_roundtrip_full_chain():
-    """Full chain: context → pipeline → generated objects → IO export → to_llm_view() → parse → validate."""
-    pipeline = ContextualGenerationPipeline()
-
-    # 1. Context → pipeline → World
-    result = pipeline.generate(
-        GenerationContext(
-            kind="world",
-            id="world-roundtrip-1",
-            label="Roundtrip Test World",
-            spaces=[
-                GenerationContext(kind="space", id="zone-north", label="Northern Zone"),
-                GenerationContext(kind="space", id="zone-south", label="Southern Zone"),
-            ],
-            actors=[
-                GenerationContext(kind="actor", id="player-red", label="Player Red"),
-                GenerationContext(kind="actor", id="player-blue", label="Player Blue"),
-            ],
-            resources=[
-                GenerationContext(kind="resource", id="supply-depot"),
-            ],
-            placements=[
-                GenerationPlacement(object_id="player-red", space_id="zone-north"),
-                GenerationPlacement(object_id="player-blue", space_id="zone-south"),
-            ],
-        )
-    )
-    world = result.generated
-    assert isinstance(world, World)
-    assert world.get_space("zone-north") is not None
-    assert world.get_space("zone-south") is not None
-    assert isinstance(world.model_registry.get("player-red"), Actor)
-    assert isinstance(world.model_registry.get("player-blue"), Actor)
-    assert isinstance(world.model_registry.get("supply-depot"), Resource)
-    assert "player-red" in world.space_object_graph.list_objects_in_space("zone-north")
-    assert "player-blue" in world.space_object_graph.list_objects_in_space("zone-south")
-
-    # 2. Generated objects: goal, strategy, perception via pipeline
-    red_goal = pipeline.generate(
-        GenerationContext(
-            kind="goal",
-            id="goal-red-control",
-            metadata={
-                "actor_id": "player-red",
-                "kind": "final",
-                "priority": 1.0,
-                "target_condition": {"control": "zone-north"},
-            },
-        )
-    ).generated
-    assert isinstance(red_goal, Goal)
-    assert red_goal.actor_id == "player-red"
-
-    red_strategy = pipeline.generate(
-        GenerationContext(
-            kind="strategy",
-            id="strategy-red-advance",
-            metadata={
-                "actor_id": "player-red",
-                "goal_id": "goal-red-control",
-                "root_node_id": "node-red-advance",
-                "action_id": "action-red-advance",
-            },
-        )
-    ).generated
-
-    red_perception = pipeline.generate(
-        GenerationContext(
-            kind="perception",
-            id="perception-red-1",
-            metadata={
-                "actor_id": "player-red",
-                "source_id": "world-roundtrip-1",
-                "perceived_spaces": {
-                    "zone-north": {
-                        "space": {"id": "zone-north", "object_type": "space"},
-                        "epistemic_status": "certain",
-                    },
-                    "zone-south": {
-                        "space": {"id": "zone-south", "object_type": "space"},
-                        "epistemic_status": "believed",
-                    },
-                },
-                "perceived_memberships": [
-                    {
-                        "membership": {
-                            "object_id": "player-red",
-                            "space_id": "zone-north",
-                            "role": "occupies",
-                        },
-                        "epistemic_status": "certain",
-                    }
-                ],
-            },
-        )
-    ).generated
-
-    # 3. IO export: JSON, YAML, world LLM view
-    json_text = world_to_json(world)
-    yaml_text = world_to_yaml(world)
-    llm_view = world_to_llm_view(world)
-
-    assert json.loads(json_text)["id"] == "world-roundtrip-1"
-    assert llm_view["type"] == "world"
-    assert llm_view["members_summary"]["total_actors"] == 2
-    assert llm_view["members_summary"]["total_resources"] == 1
-    assert "player-red" in llm_view["members"]["actors"]
-    assert "player-blue" in llm_view["members"]["actors"]
-    assert "supply-depot" in llm_view["members"]["resources"]
-
-    # 4. to_llm_view() on each generated object type
-    actor_view = world.model_registry.get("player-red").to_llm_view()
-    assert actor_view["type"] == "actor"
-    assert actor_view["kind"] == "generic"
-
-    goal_view = red_goal.to_llm_view()
-    assert goal_view["type"] == "goal"
-    assert goal_view["epistemic"]["status"] == "certain"
-
-    strategy_view = red_strategy.to_llm_view()
-    assert strategy_view["type"] == "strategy"
-
-    perception_view = red_perception.to_llm_view()
-    assert perception_view["type"] == "perception"
-    assert perception_view["epistemic"]["has_perception"] is True
-    assert "zone-north" in perception_view["perception"]["perceived_spaces"]
-
-    # 5. Parse → validate
-    import_result = world_from_json(json_text)
-    assert import_result.parsed_format == "json"
-    assert import_result.validation.valid is True
-    restored = import_result.world
-    assert restored.id == "world-roundtrip-1"
-    assert restored.get_space("zone-north") is not None
-    assert restored.get_space("zone-south") is not None
-    assert "player-red" in restored.space_object_graph.list_objects_in_space(
-        "zone-north"
-    )
-    assert "player-blue" in restored.space_object_graph.list_objects_in_space(
-        "zone-south"
-    )
-    assert isinstance(restored.model_registry.get("player-red"), Actor)
-    assert isinstance(restored.model_registry.get("supply-depot"), Resource)
-
-    # Artifacts
-    artifact_path = write_json_artifact(
-        layer="integration",
-        name="roundtrip_full_chain",
-        payload={
-            "world": world.to_dict(),
-            "world_llm_view": llm_view,
-            "goal_llm_view": goal_view,
-            "strategy_llm_view": strategy_view,
-            "perception_llm_view": perception_view,
-            "roundtrip_validation": import_result.validation.summary,
-        },
-    )
-    assert artifact_path.name == "roundtrip_full_chain.json"
-    write_text_artifact(
-        layer="integration",
-        name="roundtrip_world_export",
-        content=yaml_text,
-        extension="yaml",
-    )
+from tests.ometeotl_core._artifact_utils import write_json_artifact
 
 
 def _make_terminal_strategy(

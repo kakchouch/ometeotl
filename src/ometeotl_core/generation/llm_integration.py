@@ -16,7 +16,10 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Mapping
 
-from ometeotl_core.validation.syntactic import check_payload_shape
+from ometeotl_core.validation.syntactic import (
+    check_payload_shape,
+    parse_serialized_payload,
+)
 
 from .context import GenerationContext, relation_targets
 
@@ -88,6 +91,15 @@ class LLMGenerationAdapter:
     ) -> None:
         self._text_generator = text_generator
         self._response_parser = response_parser or self._parse_json_mapping
+        # The default parser goes through parse_serialized_payload, which has
+        # already refused every unsafe shape JSON text can produce; only a
+        # custom parser's output (injected, or a subclass override) needs the
+        # full shape walk.
+        self._check_parsed_shape = (
+            response_parser is not None
+            or type(self)._parse_json_mapping
+            is not LLMGenerationAdapter._parse_json_mapping
+        )
         allowed = (
             CONTENT_OVERRIDE_KEYS
             if allowed_override_keys is None
@@ -180,7 +192,8 @@ class LLMGenerationAdapter:
 
         try:
             parsed = self._response_parser(raw_response)
-            check_payload_shape(parsed)
+            if self._check_parsed_shape:
+                check_payload_shape(parsed)
             overrides, ignored_keys = self._extract_overrides(parsed)
             refined = context.copy_with(**overrides)
         except Exception as exc:  # noqa: BLE001 - surface robust fallback path
@@ -246,7 +259,10 @@ class LLMGenerationAdapter:
         end_idx = cleaned.rfind("}")
         if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
             cleaned = cleaned[start_idx : end_idx + 1]
-        parsed = json.loads(cleaned)
+        # The one guarded parser: it also turns nesting deep enough to exhaust
+        # the interpreter's stack into UnsafePayloadError instead of letting a
+        # bare RecursionError out when the caller disabled the fallback.
+        parsed, _ = parse_serialized_payload(cleaned, "json")
         if not isinstance(parsed, Mapping):
             raise ValueError("LLM response must decode to a JSON object")
         return parsed

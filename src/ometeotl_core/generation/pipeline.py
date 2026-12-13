@@ -17,7 +17,7 @@ from typing import Any, Optional
 
 from ometeotl_core.model.base import ModelObject
 from ometeotl_core.model.world import World
-from ometeotl_core.validation.base import ValidationResult
+from ometeotl_core.validation.base import ValidationContext, ValidationResult
 from ometeotl_core.validation.pipeline import ValidationPipeline
 
 from .builders import build_from_context
@@ -30,6 +30,10 @@ VALID_GENERATION_OPERATIONS: frozenset[str] = frozenset(
 )
 VALID_REGISTRATION_POLICIES: frozenset[str] = frozenset(
     {"none", "if_available", "require"}
+)
+# Kinds a created object can be registered as in a world's model registry.
+REGISTRABLE_KINDS: frozenset[str] = frozenset(
+    {"goal", "strategy", "action", "actor", "resource"}
 )
 
 
@@ -91,6 +95,19 @@ class ContextualGenerationPipeline:
                 "Unsupported registration policy: "
                 f"{registration_policy}. Expected one of {sorted(VALID_REGISTRATION_POLICIES)}"
             )
+        kind = str(refined_context.kind).lower().strip()
+        if (
+            registration_policy == "require"
+            and operation == "create"
+            and kind not in REGISTRABLE_KINDS
+        ):
+            # Refused before anything is built: a 'require' that cannot be
+            # honoured fails, as it does without a world or a ModelObject.
+            raise ValueError(
+                "Registration policy 'require' cannot be honoured: a generated "
+                f"{kind} '{refined_context.id}' is not registered in a world "
+                f"registry (registrable kinds: {sorted(REGISTRABLE_KINDS)})"
+            )
 
         diagnostics: list[str] = [f"stage: instantiation ({operation})"]
         uncertainty_zones = self._extract_uncertainty_zones(refined_context)
@@ -103,7 +120,9 @@ class ContextualGenerationPipeline:
         validation_result: ValidationResult | None
         if operation == "create":
             generated = build_from_context(refined_context)
-            validation_result = self._validate(generated, refined_context, diagnostics)
+            validation_result = self._validate(
+                generated, refined_context, diagnostics, world=world
+            )
         else:
             generated, validation_result = self._validated_update(
                 refined_context,
@@ -200,10 +219,17 @@ class ContextualGenerationPipeline:
         candidate: Any,
         context: GenerationContext,
         diagnostics: list[str],
+        *,
+        world: World | None = None,
     ) -> ValidationResult | None:
         """Validate *candidate* when the context asks for it.
 
-        Returns None when validation is not requested or not configured.
+        Returns None when validation is not requested or not configured. When
+        a *world* is given, every stage receives it through
+        ``ValidationContext.for_world``. ``SpatialValidator`` then checks the
+        candidate against that world. The pipeline supplies no
+        ``interaction_time``, so ``TemporalValidator`` checks nothing here, and
+        ``AdmissibilityValidator`` does not read the world.
         """
         if not context.validate:
             return None
@@ -213,9 +239,13 @@ class ContextualGenerationPipeline:
                 "Validation requested but no validation pipeline is configured"
             )
             return None
+        validation_context = (
+            None if world is None else ValidationContext.for_world(world)
+        )
         return self._validation_pipeline.validate(
             candidate,
             mode=context.validation_mode,
+            context=validation_context,
             stage_modes=context.stage_modes,
             raise_on_error=False,
         )
@@ -262,9 +292,16 @@ class ContextualGenerationPipeline:
         policy = str(context.registration_policy or "none")
         kind = str(context.kind).lower().strip()
 
-        if kind not in {"goal", "strategy", "action", "actor", "resource"}:
-            return
         if policy == "none":
+            return
+        if kind not in REGISTRABLE_KINDS:
+            # An update target already lives in the world; a created object of
+            # this kind has nowhere to go ('require' was refused upfront).
+            if str(context.operation or "create") == "create":
+                diagnostics.append(
+                    f"Skipped registration for {kind} '{context.id}': "
+                    "no world registry holds this kind"
+                )
             return
         if world is None:
             if policy == "require":
@@ -312,6 +349,11 @@ class ContextualGenerationPipeline:
         With validation requested and configured, the update is first applied
         to a detached copy of the target; the real target is only written when
         that copy validates. Otherwise the update is applied directly.
+
+        World-aware validators check the copy against the world as it stands
+        before the update: looking the target up by id in that world finds the
+        old version. When the target is the world itself, the updated copy is
+        the world they are given.
         """
         if world is None:
             raise ValueError(
@@ -326,7 +368,12 @@ class ContextualGenerationPipeline:
 
         candidate = copy.deepcopy(target)
         self._apply_update(candidate, context)
-        validation_result = self._validate(candidate, context, diagnostics)
+        validation_result = self._validate(
+            candidate,
+            context,
+            diagnostics,
+            world=candidate if target is world else world,
+        )
         if validation_result is None or validation_result.valid:
             self._apply_update(target, context)
         return target, validation_result

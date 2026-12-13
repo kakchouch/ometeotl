@@ -269,3 +269,28 @@ class TestNonJsonFrames:
         )
 
         assert game.id == "g-set"
+
+
+class _DeepMetadataPayoff(IndependentPayoffFunction):
+    """Payoff whose frames carry metadata nested beyond the recursion limit."""
+
+    def evaluate(self, profile, players, context):
+        """Evaluate as usual, then attach a very deep mapping to every frame."""
+        frames = super().evaluate(profile, players, context)
+        for frame in frames.values():
+            deep: dict = {}
+            for _ in range(3000):
+                deep = {"k": deep}
+            frame.metadata["deep"] = deep
+        return frames
+
+
+class TestTooDeepFrames:
+    def test_falls_back_to_a_random_id(self):
+        """Frames too deep to canonicalize give a uuid id, not a RecursionError."""
+        game = NormalFormGame.from_game_state(
+            _make_two_player_game_state(), _DeepMetadataPayoff()
+        )
+
+        assert not game.id.startswith("game-")
+        assert len(game.id) == 36

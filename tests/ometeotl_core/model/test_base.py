@@ -8,6 +8,7 @@ from ometeotl_core.model.base import (
     GuardedJsonDict,
     GuardedJsonList,
     ModelObject,
+    _canonical_json,
     _canonical_json_map,
     _dict_from_data,
     _finite_float,
@@ -18,6 +19,7 @@ from ometeotl_core.model.base import (
     _str_from_data,
     _wrap_mutable_value,
 )
+from ometeotl_core.model.world import World
 
 
 def test_model_object_instantiation():
@@ -408,3 +410,23 @@ class TestStrictPayloadReaders:
         """The payload itself is checked first."""
         with pytest.raises(TypeError):
             _payload_bool(["f"], "f", "Owner")
+
+
+def test_canonical_json_turns_excessive_nesting_into_value_error():
+    """Callers fall back on ValueError: a bare RecursionError must not escape."""
+    deep: list = []
+    for _ in range(100_000):
+        deep = [deep]
+    with pytest.raises(ValueError, match="nested too deeply"):
+        _canonical_json(deep)
+
+
+def test_model_objects_compare_by_content_not_by_guard():
+    """The mutation guard is ownership, not content: it stays out of ``==``."""
+    left = ModelObject(id="same", object_type="generic", attributes={"a": 1})
+    right = ModelObject(id="same", object_type="generic", attributes={"a": 1})
+    world = World(id="guard-owner")
+    world.register_object(left)  # left now carries the world's guard
+
+    assert left == right
+    assert left != ModelObject(id="same", object_type="generic", attributes={"a": 2})
