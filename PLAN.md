@@ -27,7 +27,8 @@ Every task carries a difficulty, a model and an effort level.
 | # | Roadmap | Status | Date |
 |---|---|---|---|
 | 1 | [Spec TODO priorities](#roadmap-1--spec-todo-priorities) | in progress | 2026-12-06 |
-| 2 | [Objective transition](#roadmap-2--objective-transition) | validated (design) | 2026-11-14 |
+| 2 | [Objective transition](#roadmap-2--objective-transition) | validated (design); amendments A1–A4 proposed | 2026-12-13 |
+| 3 | [Strategy-game toolkit (`foundations/strategy_games`)](#roadmap-3--strategy-game-toolkit-foundationsstrategy_games) | validated (design, after Roadmap 2) | 2026-12-13 |
 | — | [Future roadmaps (backlog)](#future-roadmaps-backlog) | proposed | 2026-11-14 |
 
 ---
@@ -46,7 +47,7 @@ Every task carries a difficulty, a model and an effort level.
 
 ### 1.4 — Design: ordinal solution concepts on normal-form games
 
-**Status:** validated (2026-12-13) · 1.4.0 to 1.4.3 done.
+**Status:** validated (2026-12-13) · 1.4.0 to 1.4.4 done.
 
 #### What the code offers today
 
@@ -125,7 +126,7 @@ utilities, and imposes no purpose (P-1, A-23).
 | 1.4.1 | ~~`compare_frames`, batch payoff hook, `max_profiles`~~ **done 2026-12-13** (one review round) | ●●○○○ | `claude-sonnet-5-5` | `high` |
 | 1.4.2 | ~~`NormalFormAnalyzer`: completeness check, index, best response on the index~~ **done 2026-12-13** (one review round) | ●●●○○ (a silently incomplete matrix is the risk) | `claude-sonnet-5-5` | `xhigh` |
 | 1.4.3 | ~~Dominance and iterated elimination~~ **done 2026-12-13** (one review round) | ●●●○○ (weak-dominance procedure must be exactly the specified one) | `claude-sonnet-5-5` | `xhigh` |
-| 1.4.4 | Pure Nash, maxmin, Pareto | ●●○○○ | `claude-sonnet-5-5` | `high` |
+| 1.4.4 | ~~Pure Nash, maxmin, Pareto~~ **done 2026-12-13** (one review round) | ●●○○○ | `claude-sonnet-5-5` | `high` |
 | 1.4.5 | Result artifacts, doc-site, spec state | ●○○○○ | `claude-sonnet-5-5` | `medium` |
 
 *Artifacts deferred to 1.4.5 (decided 2026-12-13):* the `to_dict()` results added by 1.4.3
@@ -184,6 +185,20 @@ foundations or examples.
 3. **Clock and history inside `World`.** A monotonic clock plus an append-only history,
    serialized with the world. This makes A-2 (irreversible time) and A-8 (certain past)
    explicit, and lets sensors perceive events, not only states.
+
+### Amendments required by Roadmap 3 (proposed 2026-12-13)
+
+The strategy-game toolkit (Roadmap 3) writes nothing itself: it goes through `TransitionTool`.
+It needs four changes to the design above, to be validated **before task 2.0 starts** and
+folded into the spec amendment. Core stays neutral: no `combat`, `tech` or `control` word
+enters `ometeotl_core` (P-1, A-23).
+
+| # | Amendment | Why | Lands in |
+|---|---|---|---|
+| A1 | `membership_add` / `membership_remove` deltas carry the membership `role` | control (`"controls"`) and presence (`"occupies"`) are distinct `SpaceObjectMembership`s | 2.1 `effects.py` |
+| A2 | Conflict **detection** is injectable (`ConflictDetector`; default = resource over-consumption); a `ConflictPolicy` may reject actions **and** append resolution actions | a fight is a contested space, not an overused resource; its outcome must apply in the same atomic step | 2.4 `transition.py` |
+| A3 | The clock stays a monotonic `int`; F-39 states that the length of a tick is outside core | RTS runs as deterministic fixed-step (lockstep) ticks; the duration lives in the toolkit's `TimeModel` | 2.0 spec text |
+| A4 | `PrerequisiteEvaluator`s are registered per `prerequisite_type` through a public registry argument | the toolkit registers `"tech"` and `"unit_capacity"` evaluators without touching core | 2.2 |
 
 ### Tasks
 
@@ -270,6 +285,116 @@ Add to `specs_EN.md` (then `specs_FR.md`), and update "Current repository state"
 ### Out of scope
 
 Surprise metric, phase orchestration, domain rules, lab migration, GDL export (see backlog).
+
+---
+
+## Roadmap 3 — Strategy-game toolkit (`foundations/strategy_games`)
+
+**Status:** validated (design) · **Date:** 2026-12-13 · **Depends on:** Roadmap 2, amendments A1–A4 included
+
+### Origin
+
+Labs 3–15 (`examples/core_only_labs/abstract_geopolitical_sim/`, about 20 000 lines of
+`engine.py`) each rewrite by hand the same strategy-game mechanics: territory control, BFS and
+borders, transport, conquest, income and stock caps, tech, victory, fog of war (a custom
+`CoverageRule`) and the `step()` loop (`examples/core_only_labs/reports/ometeotl-foundations-priority.md`).
+The lab12 audit (`reports/lab12_ometeotl_custom_usage_audit.md`) names the main risk: lab state
+kept **next to** the `World` (two topologies, two registries) drifts apart silently.
+
+### Guiding principle
+
+**The `World` is the only authority. The toolkit reads typed views of it and builds `Action`s;
+only `TransitionTool` writes.** No toolkit object holds game state of its own:
+- control / presence: `SpaceObjectMembership` with a `role` (`"controls"`, `"occupies"`);
+- stocks: `Resource.quantity` (task 2.4);
+- research, queues, unit statistics: namespaced keys of `Actor.state` / `attributes`
+  (`state["strategy_games"][...]`), read and validated by typed views through the payload
+  helpers of `model/base.py`;
+- time: `World.clock` (task 2.3).
+
+Serialization, history, authority mode, perception and LLM views then come for free, and the
+drift of lab12 cannot happen.
+
+### Decisions
+
+1. **Foundation, not adapter.** Pure Python with domain vocabulary; an adapter wraps exactly
+   one third-party library. Package `src/ometeotl_foundations/strategy_games/`, named so as not
+   to clash with `model.Strategy`; the generic stubs `rules/`, `temporal/`, `agents/` stay
+   neutral.
+2. **Roadmap 2 first.** The toolkit has no mutation engine of its own (DRY with `TransitionTool`).
+3. **4X and RTS from v1.** Turn-based and fixed-step ticks share the integer clock (A3);
+   positions are node-based (`networks`) or continuous (`spatial`).
+4. **Dependencies:** `ometeotl_core.model`, `ometeotl_core.game` (`compare_frames`), and the
+   protocols of `ometeotl_foundations.networks` / `.spatial` (precedent:
+   `networks/spatial_bridge.py`). Never an adapter: backends are injected.
+5. **Every typed object** has `to_dict` / `from_dict` (only `TypeError` / `ValueError`, no
+   aliasing), canonical ordering, and `to_llm_view` where it informs a decision (P-6).
+
+### Modules
+
+| Module | Content |
+|---|---|
+| `time_model.py` | `TimeModel` (frozen): `mode` `"turn"` / `"fixed_step"`, finite `tick_duration > 0`; converts `World.clock` ↔ game time; speeds expressed per tick |
+| `namespace.py` | single reader / writer of the `state["strategy_games"]` keys: key names and payload validation in one place |
+| `territory.py` | `ControlView` (who controls which space, from memberships), `frontier`, `border_spaces`, `hop_distances(graph, sources, max_hops, passable)` (deterministic BFS over the `Graph` protocol); RTS proximity through `SpatialMap` / an injected `SpatialIndex`; `control_actions` builders |
+| `economy.py` | `ProductionRule` (yield per controlled space or per actor), `UpkeepRule`, `StockCap`, `ProductionQueue` view; `economy_actions(world, actor_id) -> list[Action]` (produce / consume) |
+| `tech_tree.py` | `TechNode`, `TechTree` (validated DAG: unknown prerequisite, cycle, duplicate → `ValueError`; deterministic topological order), `ResearchState` view, `available_techs`, `research_actions`, `TechPrerequisiteEvaluator` (`"tech"`, A4) |
+| `units.py` | units are `Actor`s; stacks / armies are core composite actors (A-7, `component` relations); `UnitProfile` view (strength, defence, hit points, speed, range, upkeep); `move_actions` for node-based (4X) and continuous (RTS, `SpatialExtent`) positions |
+| `combat.py` | `CombatResolver` ABC (injected); default `StrengthRatioResolver`, deterministic, randomness only through an injected seeded `random.Random`; `CombatOutcome` (serializable, `to_llm_view`); `ContestedSpaceDetector` + `CombatConflictPolicy` for `TransitionTool` (A2) |
+| `victory.py` | `VictoryCondition` ABC; `DominationVictory` (control share ≥ threshold), `EliminationVictory`, `TurnLimitVictory` (reads `World.clock`), `ScoreVictory` (`compare_frames`, never adds utilities); `VictoryCheck` result (serializable) |
+| `fog.py` | `CoverageRule`s for the core `Sensor`: `ControlRangeCoverageRule` (k hops from controlled / occupied spaces, 4X), `SightRadiusCoverageRule` (distance from units, RTS) |
+| `turn.py` | `TurnRunner`: orders → `TransitionTool.apply` (with the toolkit's detector, policy and evaluators) → economy → victory; one call = one tick. Generic phase scheduling stays for `foundations/temporal` (backlog) |
+
+### Tasks
+
+| # | Task | Difficulty | Model | Effort |
+|---|---|---|---|---|
+| 3.0 | Spec + text: spec state / layout / TODO, the "World is the only authority" rule, `CLAUDE.md` repository state | ●●●○○ (fixes the public contract) | `claude-opus-5-5` | `high` |
+| 3.1 | `time_model.py`, `namespace.py`, `territory.py` (views, BFS, frontier, control builders) | ●●●○○ | `claude-sonnet-5-5` | `high` |
+| 3.2 | `tech_tree.py` + `TechPrerequisiteEvaluator` | ●●○○○ | `claude-sonnet-5-5` | `high` |
+| 3.3 | `economy.py` (production, upkeep, cap, queues) | ●●●○○ | `claude-sonnet-5-5` | `high` |
+| 3.4 | `units.py` (profiles, stacks, node and continuous movement) | ●●●○○ | `claude-sonnet-5-5` | `xhigh` |
+| 3.5 | `combat.py` (resolver, detector, `CombatConflictPolicy`; atomicity with `TransitionTool`) | ●●●●○ (a partial combat outcome is the risk) | `claude-opus-5-5` | `xhigh` |
+| 3.6 | `fog.py` + `victory.py` | ●●○○○ | `claude-sonnet-5-5` | `high` |
+| 3.7 | `turn.py` `TurnRunner` + integration tests (a 4X game and an RTS skirmish played to a victory) | ●●●○○ | `claude-sonnet-5-5` | `xhigh` |
+| 3.8 | Examples `examples/foundations_labs/strategy_4x_lab/` and `rts_lab/` (self-contained, DRY-exempt) | ●○○○○ | `claude-sonnet-5-5` | `medium` |
+| 3.9 | Doc-site `class-reference/foundations/strategy_games/` (after the code is validated) | ●○○○○ | `claude-haiku-5-5` | `medium` |
+
+Each task ships with tests, then `$PY -m black src tests` and `bash tools/check.sh` green,
+then stops for validation.
+
+### Verification
+
+- Edge cases: cyclic or unknown tech prerequisites; empty map; actor without territory;
+  zero-strength combat; ties resolved deterministically; hostile `state["strategy_games"]`
+  payloads (wrong types, `NaN`, `"1.5"` strings) → `ValueError` / `TypeError`.
+- Determinism (F-6): any permutation of actions or actors gives the same result; the same seed
+  gives the same game.
+- Atomicity: a failed combat leaves the world unchanged. Authority mode: `TurnRunner` is refused
+  without the token. Fog: a perception never holds a space outside coverage (P-5).
+- Roundtrip: world after N ticks → `world_to_json` → `world_from_json` → identical toolkit views.
+  New export surface `exports/foundations/strategy_games/{to_dict,to_llm_view}/` registered in
+  `tests/conftest.py` + `tests/ometeotl_core/_artifact_utils.py`.
+- `tools/check.sh`: new `chk` line, `ometeotl_core` never mentions `strategy_games`.
+- End-to-end: both labs play a game to a `VictoryCheck` from the CLI with a fixed seed, twice,
+  same output.
+
+### Files concerned
+
+New: `src/ometeotl_foundations/strategy_games/*.py`,
+`tests/ometeotl_foundations/strategy_games/test_*.py`, the two labs. Edited: `specs_EN.md`,
+`specs_FR.md`, `CLAUDE.md`, `tests/conftest.py`, `tests/ometeotl_core/_artifact_utils.py`,
+`tools/check.sh`. Reused, not copied: `Sensor` / `CoverageRule` (`model/sensor.py`), composite
+actors (`model/actors.py`), `SpaceObjectMembership.role` (`model/spaces.py`), `Graph` +
+`AdjacencyNetworkSpace` (`foundations/networks/`), `SpatialMap` / `SpatialIndex`
+(`foundations/spatial/`), `compare_frames` (`game/`), payload helpers (`model/base.py`),
+`TransitionTool` / `ConflictPolicy` / `PrerequisiteEvaluator` (Roadmap 2).
+
+### Out of scope
+
+AI opponents beyond a greedy example policy; weighted pathfinding (inject the NetworkX
+adapter's `shortest_path`); wall-clock real time (`temporal_simpy`); migration of the existing
+labs (backlog "Lab `step()` migration").
 
 ---
 
