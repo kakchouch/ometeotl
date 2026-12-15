@@ -21,6 +21,7 @@ from .base import (
     _deep_plain_copy,
     _dict_from_data,
     _nested_list_from_data,
+    _normalize_optional_bool,
     _require_mapping_payload,
     _require_non_empty,
     _require_non_null_string,
@@ -196,14 +197,6 @@ def _validate_action_projection_status(status: str) -> None:
             f"Invalid action projection status: '{status}'. "
             f"Must be one of {sorted(VALID_ACTION_PROJECTION_STATUSES)}."
         )
-
-
-def _normalize_optional_bool(value: Any, *, field_name: str) -> Optional[bool]:
-    if value is None:
-        return None
-    if isinstance(value, bool):
-        return value
-    raise TypeError(f"{field_name} must be a bool or None")
 
 
 def _mark_perception_as_projected(

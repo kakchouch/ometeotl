@@ -62,6 +62,18 @@ from .strategies import (
     build_branching_strategy,
     build_linear_strategy,
 )
+from .transition import (
+    ActionAdmissibilityResult,
+    ActionAdmissibilityTool,
+    AdmissibilityVerdict,
+    CapabilityPrerequisiteEvaluator,
+    CoexistenceCheck,
+    DefaultActionAdmissibilityTool,
+    PrerequisiteEvaluator,
+    PrerequisiteResult,
+    ResourcePrerequisiteEvaluator,
+    default_prerequisite_evaluators,
+)
 from .utility import UtilityFrame, UtilityFunction
 from .world import World
 
@@ -112,6 +124,16 @@ __all__ = [
     "DefaultGoalFeasibilityTool",
     "GoalAdmissibilityResult",
     "GoalAdmissibilityChecker",
+    "AdmissibilityVerdict",
+    "CoexistenceCheck",
+    "PrerequisiteResult",
+    "ActionAdmissibilityResult",
+    "PrerequisiteEvaluator",
+    "ResourcePrerequisiteEvaluator",
+    "CapabilityPrerequisiteEvaluator",
+    "default_prerequisite_evaluators",
+    "ActionAdmissibilityTool",
+    "DefaultActionAdmissibilityTool",
     "UtilityFunction",
     "UtilityFrame",
     "Serializable",

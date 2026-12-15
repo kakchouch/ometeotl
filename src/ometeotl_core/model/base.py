@@ -543,6 +543,55 @@ def _payload_bool(data: Any, key: str, owner: str, default: bool = False) -> boo
     return value
 
 
+def _require_json_safe(value: Any, where: str) -> None:
+    """Check that *value* is plain JSON that every export can write.
+
+    Allowed: ``str``, ``int``, finite ``float``, ``bool``, ``None``, and lists,
+    tuples and string-keyed mappings of those. Call it on a value already
+    bounded by :func:`_deep_plain_copy` (no cycle, bounded depth).
+
+    Raises:
+        TypeError: On a value of another type (a set, a model object...) or a
+            mapping key that is not a string.
+        ValueError: On NaN or an infinity.
+    """
+    value_type = type(value)
+    if value_type is float:
+        _require_finite(value, where)
+        return
+    if value_type in _ATOMIC_JSON_TYPES:
+        return
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise TypeError(
+                    f"{where}: keys must be strings, got {type(key).__name__}"
+                )
+            _require_json_safe(item, f"{where}.{key}")
+        return
+    if isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            _require_json_safe(item, f"{where}[{index}]")
+        return
+    raise TypeError(f"{where}: {value_type.__name__} is not a JSON value")
+
+
+def _normalize_optional_bool(value: Any, *, field_name: str) -> Optional[bool]:
+    """Return a tri-state flag (``True``, ``False`` or ``None``) unchanged.
+
+    ``None`` means undetermined and stays ``None``; anything that is not a
+    ``bool`` is refused rather than coerced (``bool("false")`` is ``True``).
+
+    Raises:
+        TypeError: If *value* is neither a ``bool`` nor ``None``.
+    """
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return value
+    raise TypeError(f"{field_name} must be a bool or None")
+
+
 def _require_matching_id(key: Any, object_id: ObjectId, label: str) -> None:
     """Reject an id-keyed payload entry whose key differs from its object's id.
 

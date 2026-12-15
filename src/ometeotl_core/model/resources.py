@@ -24,6 +24,7 @@ from typing import Any, Mapping
 
 from .base import (
     _base_kwargs_from_typed_payload,
+    _finite_float,
     _require_non_empty,
     relation_methods,
 )
@@ -161,6 +162,24 @@ class Resource(GenericObject):
     def composite(self, value: bool) -> None:
         """Set whether the resource is composite."""
         self.attributes["composite"] = bool(value)
+
+    @property
+    def quantity(self) -> float:
+        """The quantity of the resource that exists in the world.
+
+        The one reader of ``attributes["quantity"]``: an absent or null entry
+        means ``0.0``. The stored value is read strictly, like a number that
+        arrives in a payload: a ``bool`` or a string is not a quantity, and
+        neither are NaN and the infinities.
+
+        Raises:
+            TypeError: If the stored quantity is not a real number.
+            ValueError: If it is not finite.
+        """
+        value = self.attributes.get("quantity")
+        if value is None:
+            return 0.0
+        return _finite_float(value, f"Resource '{self.id}' quantity")
 
     # ------------------------------------------------------------------
     # Domain relations
