@@ -12,7 +12,7 @@ Big-picture role:
 Objective admissibility (F-37), the first half of the objective transition (Roadmap 2). Projection asks what an actor *believes* an action would do; this tool asks whether the world *allows* it now. It states the rules of the world: an actor's decisions keep depending on its perception (P-5, A-10).
 
 Inheritance:
-- `ActionAdmissibilityTool` (ABC): `evaluate(action, world, *, interaction_time=None) -> ActionAdmissibilityResult`
+- `ActionAdmissibilityTool` (ABC): `evaluate(action, world, *, interaction_time=WORLD_CLOCK) -> ActionAdmissibilityResult`
 
 Constructor:
 - `DefaultActionAdmissibilityTool(evaluators=None)`: `evaluators` maps a `prerequisite_type` to a [PrerequisiteEvaluator](/ometeotl/documentation/class-reference/model/transition/prerequisite-evaluator/). They are added to the two core evaluators (`resource`, `capability`) and replace a core type of the same name. The tool copies the mapping: later edits by the caller do not reach it, and no registry is shared between tools (there is no global registry). Keys must be non-empty strings and values evaluators (`TypeError` / `ValueError` otherwise).
@@ -21,7 +21,7 @@ Properties:
 - `evaluators`: read-only view of the tool's registry.
 
 What `evaluate` checks:
-- **Temporal coexistence (F-11)**, through `TemporalValidator`: the actor's `validity` must cover `interaction_time`. The world has no clock yet (PLAN 2.3), so the caller gives the time.
+- **Temporal coexistence (F-11)**, through `TemporalValidator`: the actor's `validity` must cover `interaction_time`. By default it is the world's clock (F-39), so validity windows are expressed in steps; a caller may pass another time.
 - **Spatial coexistence (F-12)**, through `SpatialValidator`: the actor must be in `action.space_id`, and the action must belong to this world (`action.world_id == world.id`).
 - **Each prerequisite**, by the evaluator registered for its type.
 
@@ -31,7 +31,7 @@ Nothing is reported as satisfied by default. Each of these is undetermined (`Non
 
 | Case | Code |
 |---|---|
-| no `interaction_time` | `TEMP-NO-INTERACTION-TIME` |
+| an explicit `interaction_time=None` | `TEMP-NO-INTERACTION-TIME` |
 | a time or a stored validity that cannot be compared | `TEMP-NORMALIZATION-FAILED` |
 | an actor without `validity` | `TEMP-NO-VALIDITY` |
 | an action whose actor, space or world id is empty | `TEMP-NO-ACTOR`, `SPATIAL-NO-ACTOR-OR-SPACE`, `SPATIAL-NO-WORLD-ID` |
@@ -114,7 +114,7 @@ domain_tool = DefaultActionAdmissibilityTool({"licence": LicenceEvaluator()})
 print(domain_tool.evaluate(action, world, interaction_time=5).admissible)  # True
 print(tool.evaluate(action, world, interaction_time=5).admissible)  # None
 print(domain_tool.evaluate(action, world).coexistence[0].code)
-# TEMP-NO-INTERACTION-TIME
+# TEMP-OK: the default time is world.clock, 0 here
 ```
 
 See also:

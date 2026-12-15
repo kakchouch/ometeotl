@@ -22,6 +22,7 @@ Parameters and fields:
 - space_object_graph: [SpaceObjectGraph](/ometeotl/documentation/class-reference/model/spaces/space-object-graph/)
 - space_relation_graph: [SpaceRelationGraph](/ometeotl/documentation/class-reference/model/space-relations/space-relation-graph/)
 - model_registry: [WorldModelRegistry](/ometeotl/documentation/class-reference/model/registry/world-model-registry/)
+- history: [WorldHistory](/ometeotl/documentation/class-reference/model/history/world-history/), the clock and the records of the applied steps (F-39)
 
 Methods:
 - authority mode: `enable_authority_mode(token)`, `disable_authority_mode(authority_token=None)`
@@ -29,6 +30,7 @@ Methods:
 - combined operation: `add_object_to_space(obj, space_id, role="occupies")`
 - abstract-space helper: `is_space_abstract`
 - registry operations: `register_object`, `unregister_object`
+- clock and history (F-39): `clock` (read-only), `record_step(record, authority_token=None)` (appends the record of the current step and advances the clock by one), `set_history_limit(max_records, authority_token=None)`
 - serialization: `to_dict`, `from_dict`
 
 Authority mode:
@@ -36,14 +38,16 @@ Authority mode:
 - `disable_authority_mode(authority_token)` needs the same token while authority mode is on; a wrong or missing token raises `PermissionError`. Otherwise any holder of the world could drop the boundary and then mutate it freely. On a world that is not in authority mode the call is a no-op and needs no token.
 - Tokens are compared in constant time.
 - The two graphs are guarded too. `space_object_graph.add_space`, `add_object_membership`, `remove_object_membership` and `space_relation_graph.add_relation`, `remove_relation` take `authority_token`; a direct edit of `spaces`, `object_memberships` or `relations` (`append`, `pop`, `[...] = …`) raises `PermissionError`. Queries are unaffected.
-- Known gap: rebinding an attribute (`world.space_object_graph = …`) is not guarded.
+- The history is guarded too: `record_step` and `set_history_limit` need the token, through the world or `world.history`.
+- Known gap: rebinding an attribute (`world.space_object_graph = …`, `world.history = …`) is not guarded.
 
 Notes:
 - `is_space_abstract(space_id)` is a convenience query over registered spaces and returns `False` for unknown space ids.
 - `add_object_to_space` registers and places the object as one step: an unknown sub-space is refused before anything is registered.
 - `unregister_object` releases the object's mutation guard, so a removed object no longer references the world and can be edited again. An object that is also one of the world's sub-spaces stays guarded.
+- The export carries a `history` block (`clock`, `max_records`, `dropped_records`, `records`). A world written in schema 1.0 has none and imports with clock 0 and an empty history.
 - A deep copy of a world-owned object, of the registry or of one graph does not carry the world with it: the copy is detached and editable. A deep copy of the whole world keeps its graphs guarded by the copied world.
-- `==` compares content: fields, sub-spaces, placements, space relations and registered objects. The authority state (`_authority_mode_enabled`, `_authority_token`) is runtime access control, not exported and left out of equality, so a world read back with `world_from_json` / `world_from_yaml` equals the original, in authority mode or not.
+- `==` compares content: fields, sub-spaces, placements, space relations, registered objects and the history. The authority state (`_authority_mode_enabled`, `_authority_token`) is runtime access control, not exported and left out of equality, so a world read back with `world_from_json` / `world_from_yaml` equals the original, in authority mode or not.
 
 Example:
 

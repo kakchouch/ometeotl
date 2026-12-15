@@ -79,6 +79,10 @@ Repository source:
 - [ProjectionTool](/ometeotl/documentation/class-reference/model/projection/projection-tool/)
 - [DefaultProjectionTool](/ometeotl/documentation/class-reference/model/projection/default-projection-tool/)
 
+### Model/history.py
+- [WorldHistory](/ometeotl/documentation/class-reference/model/history/world-history/)
+- [TransitionRecord](/ometeotl/documentation/class-reference/model/history/transition-record/)
+
 ### Model/transition.py
 - [DefaultActionAdmissibilityTool](/ometeotl/documentation/class-reference/model/transition/default-action-admissibility-tool/)
 - [PrerequisiteEvaluator](/ometeotl/documentation/class-reference/model/transition/prerequisite-evaluator/)

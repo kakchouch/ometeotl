@@ -35,7 +35,7 @@ Core evaluators (`default_prerequisite_evaluators()` returns a fresh dict of bot
 | stored quantity not a finite number | `None` | `RESOURCE-INVALID-QUANTITY` |
 | `Resource.quantity >= required` | `True` / `False` | `RESOURCE-QUANTITY-OK` / `-INSUFFICIENT` |
 
-Presence is the role `occupies`, the one the effects of F-40 add and remove: a `controls` membership is not presence.
+Presence is the role `occupies`, the role an effect moves when it names none: a `controls` membership is not presence. A domain that gives another role a meaning registers its own evaluator.
 
 **`CapabilityPrerequisiteEvaluator`** (type `capability`), read on the actor registered under `action.actor_id` (`False`, `CAPABILITY-UNKNOWN-ACTOR`, if there is none):
 

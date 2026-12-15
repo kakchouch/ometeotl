@@ -17,7 +17,7 @@ Inheritance:
 Parameters and fields:
 - `id: ObjectId`
 - `object_type: str`
-- `schema_version: SchemaVersion`
+- `schema_version: SchemaVersion`: the current version is `1.1` (`SUPPORTED_SCHEMA_VERSION`). A readable older version (`READABLE_SCHEMA_VERSIONS`: `1.0`, `1.1`) is migrated to it, at construction as on import; an unknown one raises `ValueError` (F-8)
 - `attributes: JsonMap`
 - `relations: RelationMap`
 - `state: JsonMap`

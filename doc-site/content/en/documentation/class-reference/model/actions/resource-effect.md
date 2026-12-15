@@ -21,6 +21,7 @@ Parameters and fields:
 - `source_id: Optional[ObjectId]`
 - `target_id: Optional[ObjectId]`
 - `metadata: JsonMap`
+- `role: Optional[str] = None`: for a resource that is not a stock, the role of the membership the effect removes or adds; `None` means `occupies`, the presence of the resource (F-40, AM-1). A domain gives other roles a meaning (`controls`…). A non-empty string or `None`, at construction and on import; absent in a schema 1.0 payload
 
 Methods:
 - `to_dict(...)`
