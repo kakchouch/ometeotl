@@ -619,3 +619,82 @@ def test_every_projected_change_type_is_declared_valid():
         "resource_transfer",
     }
     assert emitted <= VALID_PROJECTED_PERCEPTION_CHANGE_TYPES
+
+
+def _requirement_perception(*memberships):
+    """A perception of space s1 holding the given (object, role) memberships."""
+    return Perception(
+        id="perception-req",
+        actor_id="actor-1",
+        source_id="world-1",
+        perceived_spaces={"s1": PerceivedSpace(space=Space(id="s1"))},
+        perceived_memberships=[
+            PerceivedMembership(SpaceObjectMembership(object_id, "s1", role))
+            for object_id, role in memberships
+        ],
+    )
+
+
+def _requirement_action(effect):
+    """An action of actor-1 in s1 with one resource effect."""
+    return Action(
+        id="act-req",
+        actor_id="actor-1",
+        world_id="world-1",
+        space_id="s1",
+        resource_effects=[effect],
+    )
+
+
+def _resource_assumption(projection):
+    """The resource_effect assumption of a projection."""
+    return next(
+        assumption
+        for assumption in projection.assumptions
+        if assumption.assumption_type == "resource_effect"
+    )
+
+
+def test_requirement_uses_the_source_the_effect_plan_resolves():
+    """An unperceived source falls back to the action's space, as the plan does."""
+    perception = _requirement_perception(("crate", "occupies"))
+    effect = ResourceEffect("crate", "consume", source_id="far-away")
+    crate = Resource(id="crate")
+    crate.attributes["resource_mode"] = "flow"
+    projection = DefaultProjectionTool().project_action(
+        _requirement_action(effect), perception, resources=[crate]
+    )
+    assert _resource_assumption(projection).satisfied is True
+    assert projection.status == "projected"
+    assert projection.projected_state.changes[0].applied is True
+
+
+def test_a_stock_requirement_needs_no_membership():
+    """A stock is drawn from its quantity: no membership is required."""
+    perception = _requirement_perception()
+    effect = ResourceEffect("fuel", "consume", quantity=2.0)
+    projection = DefaultProjectionTool().project_action(
+        _requirement_action(effect), perception, resources=[Resource(id="fuel")]
+    )
+    assert _resource_assumption(projection).satisfied is True
+    assert projection.status == "projected"
+
+
+def test_a_requirement_reads_the_role_the_effect_moves():
+    """Consuming a 'controls' membership needs that membership, not presence."""
+    effect = ResourceEffect("crate", "consume", role="controls")
+    crate = Resource(id="crate")
+    crate.attributes["resource_mode"] = "flow"
+    present_only = DefaultProjectionTool().project_action(
+        _requirement_action(effect),
+        _requirement_perception(("crate", "occupies")),
+        resources=[crate],
+    )
+    controlled = DefaultProjectionTool().project_action(
+        _requirement_action(effect),
+        _requirement_perception(("crate", "controls")),
+        resources=[crate],
+    )
+    assert _resource_assumption(present_only).satisfied is False
+    assert present_only.status == "partial"
+    assert _resource_assumption(controlled).satisfied is True

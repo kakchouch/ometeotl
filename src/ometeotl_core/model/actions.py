@@ -28,6 +28,7 @@ from .base import (
     _dict_from_data,
     _finite_float,
     _nested_list_from_data,
+    _optional_field,
     _require_finite,
     _require_non_empty,
     _require_non_null_string,
@@ -43,6 +44,11 @@ class ResourceEffect:
     - consumption: removing a quantity from the world/space
     - production: adding a quantity to the world/space
     - transfer: moving a quantity from one location/actor to another
+
+    For a resource that is not a stock, the effect removes or adds a
+    membership of the resource in a space. ``role`` names the role of that
+    membership; ``None`` means ``occupies``, the presence of the resource
+    (F-40). A domain gives other roles a meaning (``controls``...).
     """
 
     resource_id: ObjectId
@@ -51,9 +57,17 @@ class ResourceEffect:
     source_id: Optional[ObjectId] = None  # originating location or actor
     target_id: Optional[ObjectId] = None  # destination location or actor
     metadata: JsonMap = field(default_factory=dict)
+    role: Optional[str] = None  # membership role; None means "occupies"
 
     def __post_init__(self) -> None:
         _require_finite(self.quantity, "ResourceEffect quantity")
+        if self.role is not None:
+            if not isinstance(self.role, str):
+                raise TypeError(
+                    "ResourceEffect role must be a string, "
+                    f"got {type(self.role).__name__}"
+                )
+            _require_non_empty(self.role, "ResourceEffect role cannot be empty")
 
     def to_dict(self) -> JsonMap:
         """Serialize the resource effect."""
@@ -64,6 +78,7 @@ class ResourceEffect:
             "source_id": self.source_id,
             "target_id": self.target_id,
             "metadata": _canonical_json_map(self.metadata),
+            "role": self.role,
         }
 
     @classmethod
@@ -80,6 +95,9 @@ class ResourceEffect:
             source_id=(str(data["source_id"]) if data.get("source_id") else None),
             target_id=(str(data["target_id"]) if data.get("target_id") else None),
             metadata=_dict_from_data(data, "metadata"),
+            # Absent before schema 1.1; a value that is not a string is refused
+            # by the constructor, never converted.
+            role=_optional_field(data, "role"),
         )
 
 
@@ -147,6 +165,7 @@ class Action(ModelObject):
     state_changes: JsonMap = field(default_factory=dict)  # modifications to state
 
     def __post_init__(self) -> None:
+        super().__post_init__()
         if self.object_type != "action":
             self.object_type = "action"
         _require_non_empty(self.id, "Action id cannot be empty")

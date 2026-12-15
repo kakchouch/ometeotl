@@ -8,6 +8,9 @@ existence of other derived or nested spaces.
 
 Objects directly supported by a world are treated as minimal objects and
     must be registered in the world-scoped registry.
+
+A world also carries its clock and the history of the steps applied to it
+(F-39, :mod:`ometeotl_core.model.history`).
 """
 
 from __future__ import annotations
@@ -24,8 +27,10 @@ from .base import (
     _context_payload,
     _dict_from_data,
     _generate_from_context,
+    _optional_field,
     _require_non_empty,
 )
+from .history import TransitionRecord, WorldHistory
 from .registry import WorldModelRegistry
 from .space_relations import SpaceRelation, SpaceRelationGraph
 from .spaces import (
@@ -54,6 +59,8 @@ class World(Space):
     space_object_graph: SpaceObjectGraph = field(default_factory=SpaceObjectGraph)
     space_relation_graph: SpaceRelationGraph = field(default_factory=SpaceRelationGraph)
     model_registry: WorldModelRegistry = field(default_factory=WorldModelRegistry)
+    # The clock and the records of the steps applied to the world (F-39).
+    history: WorldHistory = field(default_factory=WorldHistory)
     # Runtime access control, not content: neither is exported, so neither
     # takes part in equality (two copies of one world differ by token only).
     _authority_mode_enabled: bool = field(
@@ -71,6 +78,7 @@ class World(Space):
         self.model_registry.set_mutation_guard(self._assert_mutation_allowed)
         self.space_object_graph.set_mutation_guard(self._assert_mutation_allowed)
         self.space_relation_graph.set_mutation_guard(self._assert_mutation_allowed)
+        self.history.set_mutation_guard(self._assert_mutation_allowed)
         self.set_mutation_guard(self._assert_bound_object_mutation_allowed)
         self._bind_existing_objects()
 
@@ -256,18 +264,54 @@ class World(Space):
             authority_token=authority_token,
         )
 
+    # --- Clock and history (F-39) -------------------------------------------
+
+    @property
+    def clock(self) -> int:
+        """The number of the current step: how many steps were recorded."""
+        return self.history.clock
+
+    def record_step(
+        self,
+        record: TransitionRecord,
+        authority_token: Optional[str] = None,
+    ) -> None:
+        """Record the current step and advance the clock by one.
+
+        The record is for the current step (``record.step == clock``). Only
+        the objective transition is expected to call this, once it has applied
+        the step (F-38); in authority mode it needs the authority token.
+        """
+        self._assert_mutation_allowed(authority_token)
+        self.history.record_step(record, authority_token=authority_token)
+
+    def set_history_limit(
+        self,
+        max_records: Optional[int],
+        authority_token: Optional[str] = None,
+    ) -> None:
+        """Keep at most *max_records* records (``None``: all of them).
+
+        The oldest records beyond the bound are dropped and counted in
+        ``history.dropped_records``, which the export carries.
+        """
+        self._assert_mutation_allowed(authority_token)
+        self.history.set_max_records(max_records, authority_token=authority_token)
+
     # --- Serialization ------------------------------------------------------
 
     def to_dict(self) -> JsonMap:
         """Canonical serialization of the world.
 
         Extends the base Space serialization with sub-space graph data
-        (SpaceObjectGraph and SpaceRelationGraph). Satisfies F-1, F-2, F-3.
+        (SpaceObjectGraph and SpaceRelationGraph), the registry, and the clock
+        and history (F-39). Satisfies F-1, F-2, F-3.
         """
         base = super().to_dict()
         base["space_object_graph"] = self.space_object_graph.to_dict()
         base["space_relation_graph"] = self.space_relation_graph.to_dict()
         base["model_registry"] = self.model_registry.to_dict()
+        base["history"] = self.history.to_dict()
         return base
 
     @classmethod
@@ -288,6 +332,9 @@ class World(Space):
             model_registry=WorldModelRegistry.from_dict(
                 data.get("model_registry") or {}
             ),
+            # Absent before schema 1.1: clock 0 and an empty history (F-39).
+            # A value that is not a mapping is refused, never read as "none".
+            history=WorldHistory.from_dict(_optional_field(data, "history")),
         )
 
     @classmethod

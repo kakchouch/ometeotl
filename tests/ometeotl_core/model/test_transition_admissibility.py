@@ -19,6 +19,7 @@ from ometeotl_core.model import (
     PrerequisiteEvaluator,
     Resource,
     Space,
+    TransitionRecord,
     default_prerequisite_evaluators,
 )
 from tests.ometeotl_core.model._admissibility_worlds import (
@@ -233,9 +234,24 @@ def test_missing_interaction_time_is_undetermined_not_passed(world):
     assert result.admissible is None
 
 
-def test_interaction_time_defaults_to_none(world):
-    """Leaving the time out is the same as passing None."""
-    result = DefaultActionAdmissibilityTool().evaluate(make_action(), world)
+def test_interaction_time_defaults_to_the_world_clock(world):
+    """F-39: without a time, the temporal check uses the world's clock."""
+    tool = DefaultActionAdmissibilityTool()
+    assert world.clock == 0
+    assert tool.evaluate(make_action(), world).coexistence[0].code == "TEMP-OK"
+    for step in range(11):  # alice is valid from 0 to 10
+        world.record_step(TransitionRecord(step))
+    late = tool.evaluate(make_action(), world).coexistence[0]
+    assert (late.satisfied, late.code) == (False, "TEMP-OUTSIDE-VALIDITY")
+    explicit = tool.evaluate(make_action(), world, interaction_time=5).coexistence[0]
+    assert explicit.satisfied is True
+
+
+def test_an_explicit_none_time_stays_undetermined(world):
+    """Passing None on purpose is not the clock: the check is not run."""
+    result = DefaultActionAdmissibilityTool().evaluate(
+        make_action(), world, interaction_time=None
+    )
     assert result.coexistence[0].code == "TEMP-NO-INTERACTION-TIME"
     assert result.admissible is None
 

@@ -47,8 +47,11 @@ from .base import (
     _finite_float,
     _nested_list_from_data,
     _normalize_optional_bool,
+    _optional_mapping_from_data,
+    _require_count,
     _require_json_safe,
     _require_mapping_payload,
+    _require_text,
     _required_field,
     _required_string,
 )
@@ -65,41 +68,20 @@ CHECK_TEMPORAL = "temporal"
 CHECK_SPATIAL = "spatial"
 COEXISTENCE_CHECKS: tuple[str, ...] = (CHECK_TEMPORAL, CHECK_SPATIAL)
 
+
+class _WorldClock:
+    """Default interaction time: the clock of the evaluated world (F-39)."""
+
+    def __repr__(self) -> str:
+        return "WORLD_CLOCK"
+
+
+#: Default of ``interaction_time``: use ``world.clock``.
+WORLD_CLOCK: Any = _WorldClock()
+
 #: ``prerequisite_type`` of the two evaluators the core provides.
 PREREQUISITE_RESOURCE = "resource"
 PREREQUISITE_CAPABILITY = "capability"
-
-
-def _require_text(value: Any, name: str, *, allow_empty: bool = False) -> None:
-    """A text field is a ``str`` (``TypeError``), not empty unless allowed."""
-    if not isinstance(value, str):
-        raise TypeError(f"{name} must be a string, got {type(value).__name__}")
-    if not value and not allow_empty:
-        raise ValueError(f"{name} cannot be empty")
-
-
-def _details_from_data(payload: Mapping[str, Any], owner: str) -> Mapping[str, Any]:
-    """Read ``details`` as strictly as the constructor checks it.
-
-    Absent or null is ``{}``; any other value that is not a mapping is refused,
-    never read as "no details". The constructor copies what it receives.
-    """
-    value = payload.get("details")
-    if value is None:
-        return {}
-    if not isinstance(value, Mapping):
-        raise TypeError(
-            f"{owner}: 'details' must be a mapping, got {type(value).__name__}"
-        )
-    return value
-
-
-def _require_index(value: Any, name: str) -> None:
-    """A position is a non-negative ``int`` (a ``bool`` is not one)."""
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise TypeError(f"{name} must be an integer, got {type(value).__name__}")
-    if value < 0:
-        raise ValueError(f"{name} cannot be negative, got {value}")
 
 
 # ---------------------------------------------------------------------------
@@ -164,7 +146,7 @@ class AdmissibilityVerdict:
             ),
             "code": _required_string(payload, "code", owner),
             "message": _required_string(payload, "message", owner),
-            "details": _details_from_data(payload, owner),
+            "details": _optional_mapping_from_data(payload, "details", owner),
         }
 
     @classmethod
@@ -222,7 +204,7 @@ class PrerequisiteResult(AdmissibilityVerdict):
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        _require_index(self.index, "PrerequisiteResult index")
+        _require_count(self.index, "PrerequisiteResult index")
         # What the action declared is reported as it is, even when empty.
         _require_text(
             self.prerequisite_type,
@@ -413,7 +395,9 @@ class ResourcePrerequisiteEvaluator(PrerequisiteEvaluator):
     The resource must be registered in the world as a
     :class:`~ometeotl_core.model.resources.Resource` (``False`` otherwise) and
     be present in ``action.space_id``: a membership with the role ``occupies``,
-    the role the effects of F-40 add and remove (``False`` otherwise). With a
+    the presence of the resource and the role an effect moves when it names
+    none (``False`` otherwise). A domain that gives another role a meaning
+    (``controls``...) registers its own evaluator. With a
     required value, ``Resource.quantity`` must be at least that value.
 
     A required value or a stored quantity that is no finite number gives
@@ -795,7 +779,7 @@ class ActionAdmissibilityTool(ABC):
         action: Action,
         world: World,
         *,
-        interaction_time: Any = None,
+        interaction_time: Any = WORLD_CLOCK,
     ) -> ActionAdmissibilityResult:
         """Evaluate whether *action* is admissible in *world*, without changing it."""
 
@@ -843,12 +827,13 @@ class DefaultActionAdmissibilityTool(ActionAdmissibilityTool):
         action: Action,
         world: World,
         *,
-        interaction_time: Any = None,
+        interaction_time: Any = WORLD_CLOCK,
     ) -> ActionAdmissibilityResult:
         """Evaluate *action* against *world* at *interaction_time*.
 
-        The world has no clock yet, so the interaction time of the temporal
-        check is given by the caller; without one the temporal check is
+        By default the interaction time is the world's clock (F-39), so the
+        validity windows it is compared with are in steps. A caller may give
+        another time; an explicit ``None`` leaves the temporal check
         undetermined, never passed. The world is only read.
 
         Raises:
@@ -863,6 +848,8 @@ class DefaultActionAdmissibilityTool(ActionAdmissibilityTool):
             self._evaluate_prerequisite(index, prerequisite, action, world)
             for index, prerequisite in enumerate(action.prerequisites)
         ]
+        if interaction_time is WORLD_CLOCK:
+            interaction_time = world.clock
         return ActionAdmissibilityResult(
             action_id=action.id,
             coexistence=_coexistence_checks(action, world, interaction_time),

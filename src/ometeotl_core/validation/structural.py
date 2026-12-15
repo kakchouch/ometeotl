@@ -6,8 +6,10 @@ from collections.abc import Sequence
 from typing import Any, Mapping
 
 from ometeotl_core.model.base import (
+    READABLE_SCHEMA_VERSIONS,
     SUPPORTED_SCHEMA_VERSION,
     ModelObject,
+    _is_readable_schema_version,
     _str_from_data,
 )
 from ometeotl_core.model.goals import GoalDecompositionTree
@@ -185,14 +187,15 @@ class StructuralValidator:
             )
 
         schema_version = payload.get("schema_version", SUPPORTED_SCHEMA_VERSION)
-        if str(schema_version) != SUPPORTED_SCHEMA_VERSION:
+        if not _is_readable_schema_version(schema_version):
             issues.append(
                 ValidationIssue(
                     code="STR-SCHEMA-VERSION",
                     severity=SEVERITY_ERROR,
                     message=(
                         "Unsupported schema_version: "
-                        f"{schema_version}. Expected {SUPPORTED_SCHEMA_VERSION}"
+                        f"{schema_version}. Expected one of "
+                        f"{list(READABLE_SCHEMA_VERSIONS)}"
                     ),
                     object_id=object_id,
                     path="schema_version",

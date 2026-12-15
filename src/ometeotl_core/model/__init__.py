@@ -16,6 +16,13 @@ from .goals import (
     GoalDecompositionTree,
     build_goal_hierarchy,
 )
+from .history import (
+    RecordedAction,
+    RejectedAction,
+    ResolutionOrigin,
+    TransitionRecord,
+    WorldHistory,
+)
 from .interfaces import (
     ContextualBuildable,
     LLMExportable,
@@ -134,6 +141,11 @@ __all__ = [
     "default_prerequisite_evaluators",
     "ActionAdmissibilityTool",
     "DefaultActionAdmissibilityTool",
+    "WorldHistory",
+    "TransitionRecord",
+    "RecordedAction",
+    "RejectedAction",
+    "ResolutionOrigin",
     "UtilityFunction",
     "UtilityFrame",
     "Serializable",

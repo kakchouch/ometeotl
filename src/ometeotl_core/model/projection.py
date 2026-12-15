@@ -30,7 +30,9 @@ from .base import (
 from .effects import (
     STATE_CHANGES_EFFECT_TYPE,
     EffectDelta,
+    EffectPlan,
     apply_effect_plan,
+    effect_membership_role,
     plan_action_effects,
 )
 from .perception import (
@@ -64,10 +66,19 @@ def _evaluate_projection_requirements(
     action: Action,
     perception: Perception,
     *,
-    resource_ids: Iterable[str],
+    resource_index: Mapping[str, Resource],
 ) -> dict[str, Any]:
-    """Evaluate baseline projection assumptions and status inputs."""
-    resource_id_set = set(resource_ids)
+    """Evaluate baseline projection assumptions and status inputs.
+
+    Whether a consumed or transferred resource is where the effect takes it
+    from is read from the effect plan (F-40), so this check and the projected
+    change resolve the same source space, role and stock mode.
+    """
+    plans_by_index = {
+        plan.effect_index: plan
+        for plan in _plan_against_perception(action, perception, resource_index)
+        if plan.effect_index is not None
+    }
     actor_match = action.actor_id == perception.actor_id
 
     assumption_payloads: list[dict[str, Any]] = [
@@ -113,17 +124,11 @@ def _evaluate_projection_requirements(
             "consume",
             "transfer",
         }
-        resource_available = effect.resource_id in resource_id_set
+        resource_available = effect.resource_id in resource_index
         if effect_requires_resource and resource_available:
-            required_space_id = effect.source_id or action.space_id
-            resource_in_space = any(
-                pm.membership.object_id == effect.resource_id
-                and pm.membership.space_id == required_space_id
-                and pm.membership.role == "occupies"
-                for pm in perception.perceived_memberships
+            resource_available = _source_holds_resource(
+                perception, effect, plans_by_index[idx]
             )
-            if not resource_in_space:
-                resource_available = False
         if effect_requires_resource and not resource_available:
             missing_required_resources = True
         assumption_payloads.append(
@@ -189,6 +194,45 @@ def _evaluate_projection_requirements(
         "missing_required_resources": missing_required_resources,
         "assumption_payloads": assumption_payloads,
     }
+
+
+def _plan_against_perception(
+    action: Action,
+    perception: Perception,
+    resource_index: Mapping[str, Resource],
+) -> tuple[EffectPlan, ...]:
+    """Plan the action's effects against what the perception knows."""
+
+    def is_stock_resource(resource_id: ObjectId) -> bool:
+        resource_obj = resource_index.get(resource_id)
+        return resource_obj is not None and resource_obj.resource_mode == "stock"
+
+    return plan_action_effects(
+        action,
+        known_space_ids=perception.perceived_spaces,
+        is_stock_resource=is_stock_resource,
+    )
+
+
+def _source_holds_resource(
+    perception: Perception, effect: Any, plan: EffectPlan
+) -> bool:
+    """Whether the effect's source, as its plan resolves it, holds the resource.
+
+    A stock is drawn from its quantity, not from a membership. Otherwise the
+    perceived source space must hold a membership of the role the effect
+    moves; an unknown source holds nothing.
+    """
+    if plan.is_stock:
+        return True
+    if plan.source_space_id is None:
+        return False
+    return any(
+        pm.membership.object_id == effect.resource_id
+        and pm.membership.space_id == plan.source_space_id
+        and pm.membership.role == effect_membership_role(effect)
+        for pm in perception.perceived_memberships
+    )
 
 
 def _validate_action_projection_status(status: str) -> None:
@@ -561,19 +605,9 @@ def _build_projected_perception_state(
     )
     projected_perception.provenance = _canonical_json_map(provenance)
 
-    _resource_index: Mapping[str, Resource] = resource_index or {}
-
-    def is_stock_resource(resource_id: ObjectId) -> bool:
-        resource_obj = _resource_index.get(resource_id)
-        return resource_obj is not None and resource_obj.resource_mode == "stock"
-
     applier = _PerceptionDeltaApplier(projected_perception, action)
     changes: list[ProjectedPerceptionChange] = []
-    for plan in plan_action_effects(
-        action,
-        known_space_ids=perception.perceived_spaces,
-        is_stock_resource=is_stock_resource,
-    ):
+    for plan in _plan_against_perception(action, perception, resource_index or {}):
         if plan.effect_type == STATE_CHANGES_EFFECT_TYPE:
             projected_state_changes = dict(
                 projected_perception.context.get("projected_state_changes") or {}
@@ -811,7 +845,7 @@ class DefaultProjectionTool(ProjectionTool):
         evaluation = _evaluate_projection_requirements(
             action,
             perception,
-            resource_ids=resource_index.keys(),
+            resource_index=resource_index,
         )
         assumptions = [
             ProjectionAssumption.from_dict(payload)

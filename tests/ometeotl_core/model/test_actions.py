@@ -9,6 +9,7 @@ from ometeotl_core.model.actions import (
     ActionPrerequisite,
     ResourceEffect,
 )
+from ometeotl_core.model.base import SUPPORTED_SCHEMA_VERSION
 
 
 def test_action_instantiation():
@@ -26,7 +27,7 @@ def test_action_instantiation():
     assert action.world_id == "world-1"
     assert action.space_id == "space-1"
     assert action.action_type == "move"
-    assert action.schema_version == "1.0"
+    assert action.schema_version == SUPPORTED_SCHEMA_VERSION
     assert action.resource_effects == []
     assert action.prerequisites == []
     assert action.outcome_description == ""
@@ -120,7 +121,7 @@ def test_action_to_dict_contains_required_fields():
 
     assert action_dict["id"] == "action-full"
     assert action_dict["object_type"] == "action"
-    assert action_dict["schema_version"] == "1.0"
+    assert action_dict["schema_version"] == SUPPORTED_SCHEMA_VERSION
     assert isinstance(action_dict["attributes"], dict)
     assert isinstance(action_dict["relations"], dict)
     assert action_dict["actor_id"] == "actor-1"

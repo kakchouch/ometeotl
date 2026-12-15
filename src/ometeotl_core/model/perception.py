@@ -257,6 +257,8 @@ class Perception:
             raise TypeError(
                 f"timestamp must be int, float, or str, got {type(self.timestamp).__name__}"
             )
+        # Current like every model object (F-8): readable versions migrate.
+        self.schema_version = _validate_schema_version(self.schema_version)
         # The same rule from_dict enforces: a perception built here must
         # re-import. Entries added later are the producer's to key correctly.
         _require_id_keyed(

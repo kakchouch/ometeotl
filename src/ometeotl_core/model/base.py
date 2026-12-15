@@ -54,7 +54,12 @@ SchemaVersion = str
 ObjectId = str
 RelationMap = Dict[str, List[ObjectId]]
 JsonMap = Dict[str, Any]
-SUPPORTED_SCHEMA_VERSION = "1.0"
+# The version every export is written in. 1.1 adds the world's clock and
+# history (F-39) and the role of a resource effect (F-40) to 1.0.
+SUPPORTED_SCHEMA_VERSION = "1.1"
+# Versions an import still reads. A 1.0 payload lacks only fields that have
+# defaults (clock 0, empty history, role ``occupies``), so it is read as 1.1.
+READABLE_SCHEMA_VERSIONS: tuple[str, ...] = ("1.0", "1.1")
 MutationGuard = Callable[[], None]
 # Guard of a store an owner gates behind a token: raises if the token is refused.
 TokenMutationGuard = Callable[[Optional[str]], None]
@@ -451,15 +456,28 @@ def _default_schema_version() -> str:
     return SUPPORTED_SCHEMA_VERSION
 
 
+def _is_readable_schema_version(value: Any) -> bool:
+    """Whether an import can read a payload written in *value* (F-8)."""
+    return str(value) in READABLE_SCHEMA_VERSIONS
+
+
 def _validate_schema_version(value: Any) -> str:
-    """Validate schema version and reject incompatible payloads."""
+    """Validate the schema version of a payload and return the current one.
+
+    A payload in an older readable version is migrated on import: what it
+    lacks takes its default, so the object built from it is current and
+    exports in ``SUPPORTED_SCHEMA_VERSION``.
+
+    Raises:
+        ValueError: If the version is not one an import can read.
+    """
     version = str(value or _default_schema_version())
-    if version != SUPPORTED_SCHEMA_VERSION:
+    if not _is_readable_schema_version(version):
         raise ValueError(
             "Unsupported schema_version: "
-            f"{version}. Expected {SUPPORTED_SCHEMA_VERSION}"
+            f"{version}. Expected one of {list(READABLE_SCHEMA_VERSIONS)}"
         )
-    return version
+    return SUPPORTED_SCHEMA_VERSION
 
 
 def _require_mapping_payload(data: Any) -> Mapping[str, Any]:
@@ -574,6 +592,59 @@ def _require_json_safe(value: Any, where: str) -> None:
             _require_json_safe(item, f"{where}[{index}]")
         return
     raise TypeError(f"{where}: {value_type.__name__} is not a JSON value")
+
+
+def _require_text(value: Any, name: str, *, allow_empty: bool = False) -> None:
+    """A text field is a ``str`` (``TypeError``), not empty unless allowed.
+
+    Unlike ``_non_null_str`` it converts nothing: for values built in code,
+    where a number in place of a name is a mistake to report.
+    """
+    if not isinstance(value, str):
+        raise TypeError(f"{name} must be a string, got {type(value).__name__}")
+    if not value and not allow_empty:
+        raise ValueError(f"{name} cannot be empty")
+
+
+def _require_count(value: Any, name: str, *, minimum: int = 0) -> None:
+    """A count or position is an ``int`` (a ``bool`` is not one) >= *minimum*."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{name} must be an integer, got {type(value).__name__}")
+    if value < minimum:
+        raise ValueError(f"{name} must be at least {minimum}, got {value}")
+
+
+def _optional_field(data: Any, key: str, default: Any = None) -> Any:
+    """Read an optional field as it is: no conversion, *default* if absent.
+
+    For fields whose constructor checks the type (a role, a count, a nested
+    payload): converting here would hide the wrong type from that check.
+
+    Raises:
+        TypeError: If *data* is not a mapping.
+    """
+    return _require_mapping_payload(data).get(key, default)
+
+
+def _optional_mapping_from_data(data: Any, key: str, owner: str) -> Mapping[str, Any]:
+    """Read an optional mapping field as strictly as a constructor checks it.
+
+    Absent or null is ``{}``; any other value that is not a mapping is refused,
+    never read as "nothing" (``_nested_mapping_from_data`` reads an empty list
+    as an empty mapping). Not copied: the constructor copies what it gets.
+
+    Raises:
+        TypeError: If *data* is not a mapping, or the field is neither null
+            nor a mapping.
+    """
+    value = _optional_field(data, key)
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise TypeError(
+            f"{owner}: '{key}' must be a mapping, got {type(value).__name__}"
+        )
+    return value
 
 
 def _normalize_optional_bool(value: Any, *, field_name: str) -> Optional[bool]:
@@ -994,7 +1065,13 @@ class ModelObject:
     )
 
     def __post_init__(self) -> None:
-        """Terminal hook for the cooperative __post_init__ chain."""
+        """Terminal hook for the cooperative __post_init__ chain.
+
+        Every model object is current: a readable older ``schema_version``
+        is migrated, an unknown one refused, as on import (F-8). An object
+        therefore never exports one version next to another's fields.
+        """
+        self.schema_version = _validate_schema_version(self.schema_version)
 
     def __deepcopy__(self, memo: dict[int, Any]) -> "ModelObject":
         """Deep-copy every field except the mutation guard.

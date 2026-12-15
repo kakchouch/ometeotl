@@ -100,6 +100,7 @@ class Goal(ModelObject):
     strategy_ids: List[ObjectId] = field(default_factory=list)
 
     def __post_init__(self) -> None:
+        super().__post_init__()
         if self.object_type != "goal":
             self.object_type = "goal"
         _require_non_empty(self.id, "Goal id cannot be empty")

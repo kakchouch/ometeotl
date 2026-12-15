@@ -206,6 +206,7 @@ class Strategy(ModelObject):
     projection_policy: str = "perception_first"
 
     def __post_init__(self) -> None:
+        super().__post_init__()
         if self.object_type != "strategy":
             self.object_type = "strategy"
         _require_non_empty(self.id, "Strategy id cannot be empty")

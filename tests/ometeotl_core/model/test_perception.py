@@ -2,6 +2,7 @@
 
 import pytest
 
+from ometeotl_core.model.base import SUPPORTED_SCHEMA_VERSION
 from ometeotl_core.model.perception import (
     VALID_EPISTEMIC_STATUSES,
     PerceivedComponentLink,
@@ -21,7 +22,7 @@ def test_perception_instantiation():
     assert perception.id == "perc-1"
     assert perception.actor_id == "actor-1"
     assert perception.source_id == "world-1"
-    assert perception.schema_version == "1.0"
+    assert perception.schema_version == SUPPORTED_SCHEMA_VERSION
     assert perception.perceived_spaces == {}
     assert perception.perceived_memberships == []
     assert perception.perceived_relations == []

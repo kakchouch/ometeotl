@@ -350,8 +350,8 @@ def test_plans_are_ordered_state_changes_first_then_declaration_order():
     ]
 
 
-def test_membership_deltas_always_carry_occupies_role():
-    """Until an effect can name a role, every membership delta is 'occupies'."""
+def test_membership_deltas_default_to_the_occupies_role():
+    """An effect that names no role adds and removes 'occupies' (F-40)."""
     effects = [
         ResourceEffect("r", "consume", source_id="s1"),
         ResourceEffect("r", "produce", target_id="s2"),
@@ -364,6 +364,73 @@ def test_membership_deltas_always_carry_occupies_role():
         if d.kind in (DELTA_MEMBERSHIP_ADD, DELTA_MEMBERSHIP_REMOVE)
     ]
     assert roles == ["occupies"] * 4
+
+
+def test_membership_deltas_carry_the_role_the_effect_names():
+    """AM-1: an effect may name the role of the membership it moves."""
+    effects = [
+        ResourceEffect("r", "consume", source_id="s1", role="controls"),
+        ResourceEffect("r", "produce", target_id="s2", role="controls"),
+        ResourceEffect("r", "transfer", source_id="s1", target_id="s2", role="hosts"),
+    ]
+    roles = [
+        d.role
+        for p in _plan(_action(effects))
+        for d in p.deltas
+        if d.kind in (DELTA_MEMBERSHIP_ADD, DELTA_MEMBERSHIP_REMOVE)
+    ]
+    assert roles == ["controls", "controls", "hosts", "hosts"]
+
+
+def test_resource_effect_role_serializes_and_defaults_to_none():
+    """Schema 1.1 writes the role; a 1.0 effect without it reads as None."""
+    plain = ResourceEffect("r", "consume")
+    named = ResourceEffect("r", "consume", role="controls")
+    assert plain.to_dict()["role"] is None
+    assert named.to_dict()["role"] == "controls"
+    assert ResourceEffect.from_dict(named.to_dict()) == named
+    old = {"resource_id": "r", "effect_type": "consume", "quantity": 1.0}
+    assert ResourceEffect.from_dict(old).role is None
+
+
+@pytest.mark.parametrize(
+    ("role", "error"), [("", ValueError), (5, TypeError), (["x"], TypeError)]
+)
+def test_resource_effect_role_is_a_non_empty_string(role, error):
+    """At construction and on import, a role is None or a non-empty string."""
+    with pytest.raises(error):
+        ResourceEffect("r", "consume", role=role)
+    with pytest.raises(error):
+        ResourceEffect.from_dict(
+            {"resource_id": "r", "effect_type": "consume", "role": role}
+        )
+
+
+def test_projection_moves_only_the_membership_of_the_named_role():
+    """Consuming 'controls' leaves the resource's 'occupies' membership alone."""
+    from ometeotl_core.model.perception import PerceivedMembership, PerceivedSpace
+    from ometeotl_core.model.spaces import Space, SpaceObjectMembership
+
+    perception = Perception(
+        id="p",
+        actor_id="actor",
+        source_id="w",
+        perceived_spaces={"s1": PerceivedSpace(space=Space(id="s1"))},
+        perceived_memberships=[
+            PerceivedMembership(SpaceObjectMembership("r", "s1", role))
+            for role in ("occupies", "controls")
+        ],
+    )
+    action = _action([ResourceEffect("r", "consume", source_id="s1", role="controls")])
+    action.actor_id = "actor"
+    projection = DefaultProjectionTool().project_action(action, perception)
+    remaining = [
+        m.membership.role
+        for m in projection.projected_state.perception.perceived_memberships
+    ]
+    assert remaining == ["occupies"]
+    change = projection.projected_state.changes[0]
+    assert (change.applied, change.metadata["removed_membership_count"]) == (True, 1)
 
 
 def test_stock_flag_is_read_per_resource():

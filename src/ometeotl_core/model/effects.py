@@ -39,7 +39,7 @@ VALID_DELTA_KINDS: frozenset[str] = frozenset(
 #: Effect type of the plan built from an action's ``state_changes``.
 STATE_CHANGES_EFFECT_TYPE = "state_changes"
 
-#: Role of the memberships that effects add or remove (the current behaviour).
+#: Role of the memberships an effect adds or removes when it names none.
 DEFAULT_MEMBERSHIP_ROLE = "occupies"
 
 
@@ -156,23 +156,28 @@ def resolve_known_space_id(
     return None
 
 
-def _remove_delta(resource_id: ObjectId, space_id: ObjectId) -> EffectDelta:
+def effect_membership_role(effect: ResourceEffect) -> str:
+    """The role of the membership *effect* adds or removes (F-40)."""
+    return effect.role or DEFAULT_MEMBERSHIP_ROLE
+
+
+def _remove_delta(effect: ResourceEffect, space_id: ObjectId) -> EffectDelta:
     return EffectDelta(
         kind=DELTA_MEMBERSHIP_REMOVE,
-        resource_id=resource_id,
+        resource_id=effect.resource_id,
         space_id=space_id,
-        role=DEFAULT_MEMBERSHIP_ROLE,
+        role=effect_membership_role(effect),
     )
 
 
 def _add_delta(
-    resource_id: ObjectId, space_id: ObjectId, *, after_removal: bool = False
+    effect: ResourceEffect, space_id: ObjectId, *, after_removal: bool = False
 ) -> EffectDelta:
     return EffectDelta(
         kind=DELTA_MEMBERSHIP_ADD,
-        resource_id=resource_id,
+        resource_id=effect.resource_id,
         space_id=space_id,
-        role=DEFAULT_MEMBERSHIP_ROLE,
+        role=effect_membership_role(effect),
         after_removal=after_removal,
     )
 
@@ -191,7 +196,7 @@ def _consume_deltas(
         return (_stock_delta(effect.resource_id, -effect.quantity),)
     if source_space_id is None:
         return ()
-    return (_remove_delta(effect.resource_id, source_space_id),)
+    return (_remove_delta(effect, source_space_id),)
 
 
 def _produce_deltas(
@@ -204,7 +209,7 @@ def _produce_deltas(
         return (_stock_delta(effect.resource_id, effect.quantity),)
     if target_space_id is None:
         return ()
-    return (_add_delta(effect.resource_id, target_space_id),)
+    return (_add_delta(effect, target_space_id),)
 
 
 def _transfer_deltas(
@@ -227,8 +232,8 @@ def _transfer_deltas(
     if source_space_id is None or target_space_id is None:
         return ()
     return (
-        _remove_delta(effect.resource_id, source_space_id),
-        _add_delta(effect.resource_id, target_space_id, after_removal=True),
+        _remove_delta(effect, source_space_id),
+        _add_delta(effect, target_space_id, after_removal=True),
     )
 
 

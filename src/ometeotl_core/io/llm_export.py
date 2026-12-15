@@ -299,6 +299,7 @@ class LLMViewBuilder:
           spaces are the registered ones and the sub-spaces of the space graph
         - World state and relations
         - Space hierarchy: object placements and space-to-space relations
+        - Time: the clock and how many step records are kept (F-39)
 
         Args:
             world: The World object (expects to_dict() and model_registry).
@@ -312,7 +313,13 @@ class LLMViewBuilder:
 
         context.mark_visited(world.id)
 
-        world_dict = world.to_dict()
+        # The view reads only these blocks. Exporting the whole world for them
+        # would also export its registry, graphs and history, which grows
+        # with every recorded step.
+        world_dict = {
+            key: getattr(world, key, None) or {}
+            for key in ("attributes", "state", "relations")
+        }
         view = self._build_base_view(
             world.id,
             "world",
@@ -388,6 +395,16 @@ class LLMViewBuilder:
             "total_placements": len(placements),
             "total_space_relations": len(space_relations),
         }
+        history = getattr(world, "history", None)
+        if history is not None:
+            # The clock and how much of the past is kept (F-39); the records
+            # themselves stay out of the world view.
+            view["time"] = {
+                "clock": history.clock,
+                "recorded_steps": len(history.records),
+                "dropped_records": history.dropped_records,
+                "max_records": history.max_records,
+            }
 
         return view
 
