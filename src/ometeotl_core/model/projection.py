@@ -13,17 +13,24 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Optional
 
-from .actions import Action, ResourceEffect
+from .actions import Action
 from .base import (
     JsonMap,
     ObjectId,
     _canonical_json_map,
+    _deep_plain_copy,
     _dict_from_data,
     _nested_list_from_data,
     _require_mapping_payload,
     _require_non_empty,
     _require_non_null_string,
     _str_from_data,
+)
+from .effects import (
+    STATE_CHANGES_EFFECT_TYPE,
+    EffectDelta,
+    apply_effect_plan,
+    plan_action_effects,
 )
 from .perception import (
     PerceivedComponentLink,
@@ -210,19 +217,6 @@ def _mark_perception_as_projected(
         perceived_relation.epistemic_status = "projected"
     for perceived_component_link in perception.perceived_component_links:
         perceived_component_link.epistemic_status = "projected"
-
-
-def _resolve_known_space_id(
-    perception: Perception,
-    candidate_space_id: Optional[ObjectId],
-    *,
-    fallback_space_id: ObjectId,
-) -> Optional[ObjectId]:
-    if candidate_space_id and candidate_space_id in perception.perceived_spaces:
-        return candidate_space_id
-    if fallback_space_id in perception.perceived_spaces:
-        return fallback_space_id
-    return None
 
 
 def _remove_perceived_memberships(
@@ -515,138 +509,44 @@ def _apply_projected_stock_delta(
     perception.context["projected_stock_deltas"] = _canonical_json_map(stock_deltas)
 
 
-# One projector per resource effect type. Each applies the effect to the
-# projected perception and returns ``(space_id, applied, metadata)`` for the
-# change record. ``is_stock`` selects quantity deltas over memberships.
-_ResourceEffectOutcome = tuple[Optional[ObjectId], bool, JsonMap]
+class _PerceptionDeltaApplier:
+    """Applies effect deltas to a projected perception (the subjective target)."""
 
+    def __init__(self, perception: Perception, action: Action) -> None:
+        self._perception = perception
+        self._action = action
 
-def _project_consume_effect(
-    perception: Perception,
-    action: Action,
-    effect: ResourceEffect,
-    is_stock: bool,
-) -> _ResourceEffectOutcome:
-    source_space_id = _resolve_known_space_id(
-        perception, effect.source_id, fallback_space_id=action.space_id
-    )
-    if is_stock:
-        _apply_projected_stock_delta(perception, effect.resource_id, -effect.quantity)
-        return (
-            source_space_id,
-            True,
-            {"quantity": effect.quantity, "method": "stock_delta"},
+    def remove_membership(self, delta: EffectDelta) -> int:
+        """Remove the perceived memberships the delta names."""
+        return _remove_perceived_memberships(
+            self._perception,
+            object_id=delta.resource_id,
+            space_id=delta.space_id,
+            role=delta.role,
         )
 
-    removed_count = 0
-    if source_space_id is not None:
-        removed_count = _remove_perceived_memberships(
-            perception,
-            object_id=effect.resource_id,
-            space_id=source_space_id,
-        )
-    return (
-        source_space_id,
-        removed_count > 0,
-        {"quantity": effect.quantity, "removed_membership_count": removed_count},
-    )
-
-
-def _project_produce_effect(
-    perception: Perception,
-    action: Action,
-    effect: ResourceEffect,
-    is_stock: bool,
-) -> _ResourceEffectOutcome:
-    target_space_id = _resolve_known_space_id(
-        perception, effect.target_id, fallback_space_id=action.space_id
-    )
-    if is_stock:
-        _apply_projected_stock_delta(perception, effect.resource_id, effect.quantity)
-        return (
-            target_space_id,
-            True,
-            {"quantity": effect.quantity, "method": "stock_delta"},
+    def add_membership(self, delta: EffectDelta) -> bool:
+        """Append the projected membership the delta names."""
+        return _append_projected_membership(
+            self._perception,
+            object_id=delta.resource_id,
+            space_id=delta.space_id,
+            generating_action_id=self._action.id,
+            role=delta.role,
         )
 
-    produced = False
-    if target_space_id is not None:
-        produced = _append_projected_membership(
-            perception,
-            object_id=effect.resource_id,
-            space_id=target_space_id,
-            generating_action_id=action.id,
-        )
-    return target_space_id, produced, {"quantity": effect.quantity}
-
-
-def _project_transfer_effect(
-    perception: Perception,
-    action: Action,
-    effect: ResourceEffect,
-    is_stock: bool,
-) -> _ResourceEffectOutcome:
-    source_space_id = _resolve_known_space_id(
-        perception, effect.source_id, fallback_space_id=action.space_id
-    )
-    target_space_id = _resolve_known_space_id(
-        perception, effect.target_id, fallback_space_id=action.space_id
-    )
-    if is_stock:
-        # A side the actor does not perceive contributes nothing to its stock.
-        if source_space_id is not None:
-            _apply_projected_stock_delta(
-                perception, effect.resource_id, -effect.quantity
-            )
-        if target_space_id is not None:
-            _apply_projected_stock_delta(
-                perception, effect.resource_id, effect.quantity
-            )
-        if source_space_id is None and target_space_id is None:
-            _apply_projected_stock_delta(perception, effect.resource_id, 0.0)
-        return (
-            target_space_id,
-            True,
-            {
-                "quantity": effect.quantity,
-                "method": "stock_delta",
-                "source_space_id": source_space_id,
-                "target_space_id": target_space_id,
-            },
+    def apply_stock_delta(self, delta: EffectDelta) -> None:
+        """Accumulate the stock delta in the projected context."""
+        _apply_projected_stock_delta(
+            self._perception, delta.resource_id, delta.quantity
         )
 
-    removed_count = 0
-    added = False
-    if source_space_id is not None and target_space_id is not None:
-        removed_count = _remove_perceived_memberships(
-            perception,
-            object_id=effect.resource_id,
-            space_id=source_space_id,
+    def update_context(self, delta: EffectDelta) -> None:
+        """Merge the delta updates into the projected context."""
+        # The perception gets its own copy: two targets never share a value.
+        self._perception.context.update(
+            _deep_plain_copy(dict(delta.updates), "context_updates")
         )
-        if removed_count > 0:
-            added = _append_projected_membership(
-                perception,
-                object_id=effect.resource_id,
-                space_id=target_space_id,
-                generating_action_id=action.id,
-            )
-    return (
-        target_space_id,
-        removed_count > 0 and added,
-        {
-            "quantity": effect.quantity,
-            "source_space_id": source_space_id,
-            "target_space_id": target_space_id,
-            "removed_membership_count": removed_count,
-        },
-    )
-
-
-_RESOURCE_EFFECT_PROJECTORS = {
-    "consume": _project_consume_effect,
-    "produce": _project_produce_effect,
-    "transfer": _project_transfer_effect,
-}
 
 
 def _build_projected_perception_state(
@@ -668,55 +568,53 @@ def _build_projected_perception_state(
     )
     projected_perception.provenance = _canonical_json_map(provenance)
 
-    changes: list[ProjectedPerceptionChange] = []
-    if action.state_changes:
-        projected_state_changes = dict(
-            projected_perception.context.get("projected_state_changes") or {}
-        )
-        projected_state_changes[action.id] = dict(action.state_changes)
-        projected_perception.context["projected_state_changes"] = _canonical_json_map(
-            projected_state_changes
-        )
-
-        context_updates = action.state_changes.get("context_updates")
-        applied = isinstance(context_updates, Mapping)
-        if applied and isinstance(context_updates, Mapping):
-            projected_perception.context.update(dict(context_updates))
-
-        changes.append(
-            ProjectedPerceptionChange(
-                change_id=f"{action.id}:state_changes",
-                change_type="state_changes",
-                subject_id=action.id,
-                applied=applied,
-                metadata={"state_changes": dict(action.state_changes)},
-            )
-        )
-
     _resource_index: Mapping[str, Resource] = resource_index or {}
 
-    for idx, effect in enumerate(action.resource_effects):
-        project_effect = _RESOURCE_EFFECT_PROJECTORS.get(effect.effect_type)
-        if project_effect is None:
-            continue  # effect types this layer does not project leave no trace
-        resource_obj = _resource_index.get(effect.resource_id)
-        is_stock = resource_obj is not None and resource_obj.resource_mode == "stock"
-        space_id, applied, metadata = project_effect(
-            projected_perception, action, effect, is_stock
-        )
+    def is_stock_resource(resource_id: ObjectId) -> bool:
+        resource_obj = _resource_index.get(resource_id)
+        return resource_obj is not None and resource_obj.resource_mode == "stock"
+
+    applier = _PerceptionDeltaApplier(projected_perception, action)
+    changes: list[ProjectedPerceptionChange] = []
+    for plan in plan_action_effects(
+        action,
+        known_space_ids=perception.perceived_spaces,
+        is_stock_resource=is_stock_resource,
+    ):
+        if plan.effect_type == STATE_CHANGES_EFFECT_TYPE:
+            projected_state_changes = dict(
+                projected_perception.context.get("projected_state_changes") or {}
+            )
+            projected_state_changes[action.id] = dict(action.state_changes)
+            projected_perception.context["projected_state_changes"] = (
+                _canonical_json_map(projected_state_changes)
+            )
+            outcome = apply_effect_plan(plan, applier)
+            changes.append(
+                ProjectedPerceptionChange(
+                    change_id=f"{action.id}:state_changes",
+                    change_type="state_changes",
+                    subject_id=action.id,
+                    applied=outcome.applied,
+                    metadata={"state_changes": dict(action.state_changes)},
+                )
+            )
+            continue
+
+        outcome = apply_effect_plan(plan, applier)
         changes.append(
             ProjectedPerceptionChange(
                 # The effect index keeps ids unique when one action carries
                 # several effects of the same type on the same resource.
                 change_id=(
-                    f"{action.id}:resource_effect:{idx}:"
-                    f"{effect.resource_id}:{effect.effect_type}"
+                    f"{action.id}:resource_effect:{plan.effect_index}:"
+                    f"{plan.resource_id}:{plan.effect_type}"
                 ),
-                change_type=f"resource_{effect.effect_type}",
-                subject_id=effect.resource_id,
-                space_id=space_id,
-                applied=applied,
-                metadata=metadata,
+                change_type=f"resource_{plan.effect_type}",
+                subject_id=plan.resource_id,
+                space_id=outcome.space_id,
+                applied=outcome.applied,
+                metadata=outcome.metadata,
             )
         )
 

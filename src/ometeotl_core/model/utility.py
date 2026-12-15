@@ -25,6 +25,7 @@ from .base import (
     JsonMap,
     _canonical_json_map,
     _dict_from_data,
+    _finite_float,
     _nested_list_from_data,
     _require_mapping_payload,
     _require_non_empty,
@@ -86,10 +87,13 @@ class UtilityFrame:
     def from_dict(cls, data: Mapping[str, Any]) -> "UtilityFrame":
         """Reconstruct a utility frame from mapping data."""
         raw_value = _require_mapping_payload(data).get("value")
+        where = "UtilityFrame.from_dict: 'value'"
         if isinstance(raw_value, list):
-            value: Union[float, list[float]] = [float(v) for v in raw_value]
+            value: Union[float, list[float]] = [
+                _finite_float(v, where) for v in raw_value
+            ]
         else:
-            value = float(raw_value) if raw_value is not None else 0.0
+            value = _finite_float(raw_value, where) if raw_value is not None else 0.0
 
         return cls(
             value=value,

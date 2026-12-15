@@ -25,6 +25,7 @@ from .base import (
     _canonical_json_map,
     _context_payload,
     _dict_from_data,
+    _finite_float,
     _first_node_on_cycle,
     _generate_from_context,
     _metadata_with_promoted_keys,
@@ -162,8 +163,8 @@ class Goal(ModelObject):
         """Reconstruct a goal from its canonical representation."""
         raw_priority = _require_mapping_payload(data).get("priority")
         priority_value = (
-            float(raw_priority)
-            if raw_priority is not None and raw_priority != ""
+            _finite_float(raw_priority, "Goal.from_dict: 'priority'")
+            if raw_priority is not None
             else 1.0
         )
         return cls(

@@ -26,7 +26,9 @@ from .base import (
     _canonical_json_map,
     _deep_plain_copy,
     _dict_from_data,
+    _finite_float,
     _nested_list_from_data,
+    _require_finite,
     _require_non_empty,
     _require_non_null_string,
     _str_from_data,
@@ -50,6 +52,9 @@ class ResourceEffect:
     target_id: Optional[ObjectId] = None  # destination location or actor
     metadata: JsonMap = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        _require_finite(self.quantity, "ResourceEffect quantity")
+
     def to_dict(self) -> JsonMap:
         """Serialize the resource effect."""
         return {
@@ -68,7 +73,9 @@ class ResourceEffect:
             resource_id=_require_non_null_string(data, "resource_id"),
             effect_type=_str_from_data(data, "effect_type", "consume"),
             quantity=(
-                float(data["quantity"]) if data.get("quantity") is not None else 1.0
+                _finite_float(data["quantity"], "ResourceEffect.from_dict: 'quantity'")
+                if data.get("quantity") is not None
+                else 1.0
             ),
             source_id=(str(data["source_id"]) if data.get("source_id") else None),
             target_id=(str(data["target_id"]) if data.get("target_id") else None),
