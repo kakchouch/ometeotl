@@ -18,7 +18,7 @@ Fields:
 - id: str
 - actor_id: str
 - kind: str (`final` or `intermediate`)
-- priority: float
+- priority: float, in [0, 1] (default `1.0`); on import it must be a real number: a string or a flag raises `TypeError`, a non-finite number `ValueError`
 - status: str
 - horizon: dict
 - target_condition: dict

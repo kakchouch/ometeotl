@@ -228,7 +228,7 @@ The project delivers a broad functional V1 core. All layers from model through v
 19. Quality gate:
     - Automated tests in `tests/ometeotl_core/model/`, `tests/ometeotl_core/generic/`, `tests/ometeotl_core/game/`, `tests/ometeotl_core/io/`, `tests/ometeotl_core/validation/`, `tests/ometeotl_core/generation/`, `tests/ometeotl_foundations/spatial/`, `tests/ometeotl_foundations/networks/`, `tests/ometeotl_adapters/spatial_shapely/` and `tests/ometeotl_adapters/networks_networkx/` (each skipped when its library is absent; `tools/check.sh` then fails).
     - Full generation roundtrip in `tests/ometeotl_core/integration/test_generation_roundtrip.py`: context → pipeline (validated, registered) → JSON / YAML → `world_from_*` → `to_llm_view()` → `parse_serialized_payload`, the language-model path with a fake text generator, and hostile responses and tampered exports.
-    - Current baseline: `3133` collected tests.
+    - Current baseline: `3211` collected tests.
 
 ### Present but still incomplete or scaffolded
 
@@ -237,7 +237,7 @@ The following layers remain incomplete relative to the target architecture and r
 - `src/ometeotl_foundations/agents/`, `inference/`, `perception/`, `rules/`, `stochastic/`, `temporal/` — scaffolded stub directories (`__init__.py` only); not yet implemented.
 - `ometeotl_adapters/io_pydantic/`, `stochastic_numpy/`, `temporal_simpy/` — stub only.
 - `examples/` further extended with additional end-to-end demo worlds (labs 2–15 and the strategy game demo are present; more are planned).
-- Objective transition (F-37…F-40): specified, not implemented. `ActionPrerequisite`s are declared but never evaluated against the `World`, effect semantics exist only for perceptions (`projection.py`), and `World` has no clock or history (`PLAN.md`, Roadmap 2).
+- Objective transition (F-37…F-40): specified, partly implemented. The single effect semantics of F-40 lives in `model/effects.py` (action → ordered neutral deltas), and projection is its only consumer so far. `ActionPrerequisite`s are still never evaluated against the `World`, nothing applies an effect to the `World`, and `World` has no clock or history (`PLAN.md`, Roadmap 2).
 
 ### Current source layout
 
@@ -286,6 +286,7 @@ ometeotl/
 │   │       ├── actions.py
 │   │       ├── actors.py
 │   │       ├── base.py
+│   │       ├── effects.py
 │   │       ├── goals.py
 │   │       ├── goal_tools.py
 │   │       ├── interfaces.py

@@ -17,14 +17,16 @@ Inheritance:
 Parameters and fields:
 - `resource_id: ObjectId`
 - `effect_type: str`
-- `quantity: float`
+- `quantity: float`: finite; NaN and the infinities raise `ValueError`, at construction and on import
 - `source_id: Optional[ObjectId]`
 - `target_id: Optional[ObjectId]`
 - `metadata: JsonMap`
 
 Methods:
 - `to_dict(...)`
-- `from_dict(...)`
+- `from_dict(...)`: reads `quantity` as a real number (default `1.0`); a string such as `"1.5"` or a flag raises `TypeError`, a non-finite number `ValueError`
+
+What the effect does to a perception or a world is defined once, in [EffectPlan](/ometeotl/documentation/class-reference/model/effects/effect-plan/) (F-40).
 
 Example:
 

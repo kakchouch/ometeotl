@@ -18,7 +18,7 @@ ometeotl is an abstract, teleologically neutral Python library for representing,
 
 - **Source of truth: [`specs_EN.md`](specs_EN.md)** for architecture, file organization, business rules, constraints and expected behaviour. If local code and the spec conflict, the spec wins unless the developer says otherwise. If the spec is visibly outdated on a point, say so explicitly instead of enforcing it blindly.
 - **Read before writing:** sections P (principles), A (axioms), "Current repository state" and "Current TODO priorities" of the spec.
-- **State (Dec 2026):** V1 core is complete and tested (3133 tests, generation roundtrip included: PLAN 1.3). `ometeotl_foundations/spatial` and `networks` are implemented, and so are their adapters, `ometeotl_adapters/spatial_shapely` (PLAN 1.1) and `networks_networkx` (PLAN 1.2); other foundations subpackages and the other adapters are stubs. Branch `example/new_lab` is replacing vestigial graph logic with spatial logic in `examples/foundations_labs/spatial_map_lab/` (WIP).
+- **State (Dec 2026):** V1 core is complete and tested (3211 tests, generation roundtrip included: PLAN 1.3). `ometeotl_foundations/spatial` and `networks` are implemented, and so are their adapters, `ometeotl_adapters/spatial_shapely` (PLAN 1.1) and `networks_networkx` (PLAN 1.2); other foundations subpackages and the other adapters are stubs. Branch `example/new_lab` is replacing vestigial graph logic with spatial logic in `examples/foundations_labs/spatial_map_lab/` (WIP).
 - **The spec's "Current repository state", "Current source layout" and "TODO priorities" sections must be updated when the implementation diverges.** Otherwise they become false, then ignored.
 
 ## Commands

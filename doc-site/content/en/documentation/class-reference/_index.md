@@ -79,6 +79,10 @@ Repository source:
 - [ProjectionTool](/ometeotl/documentation/class-reference/model/projection/projection-tool/)
 - [DefaultProjectionTool](/ometeotl/documentation/class-reference/model/projection/default-projection-tool/)
 
+### Model/effects.py
+- [EffectDelta](/ometeotl/documentation/class-reference/model/effects/effect-delta/)
+- [EffectPlan](/ometeotl/documentation/class-reference/model/effects/effect-plan/)
+
 ### Model/strategies.py
 - [StrategyBuildStep](/ometeotl/documentation/class-reference/model/strategies/strategy-build-step/)
 - [StrategyOutcomeBranch](/ometeotl/documentation/class-reference/model/strategies/strategy-outcome-branch/)
