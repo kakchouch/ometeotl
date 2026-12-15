@@ -27,7 +27,7 @@ Every task carries a difficulty, a model and an effort level.
 | # | Roadmap | Status | Date |
 |---|---|---|---|
 | 1 | [Spec TODO priorities](#roadmap-1--spec-todo-priorities) | in progress | 2026-12-06 |
-| 2 | [Objective transition](#roadmap-2--objective-transition) | validated (design); amendments A1–A4 proposed | 2026-12-13 |
+| 2 | [Objective transition](#roadmap-2--objective-transition) | validated (design, amendments AM-1…AM-4 included); 2.0 done; 2.1 in progress | 2026-12-15 |
 | 3 | [Strategy-game toolkit (`foundations/strategy_games`)](#roadmap-3--strategy-game-toolkit-foundationsstrategy_games) | validated (design, after Roadmap 2) | 2026-12-13 |
 | — | [Future roadmaps (backlog)](#future-roadmaps-backlog) | proposed | 2026-11-14 |
 
@@ -186,7 +186,7 @@ foundations or examples.
    serialized with the world. This makes A-2 (irreversible time) and A-8 (certain past)
    explicit, and lets sensors perceive events, not only states.
 
-### Amendments required by Roadmap 3 (proposed 2026-12-13)
+### Amendments required by Roadmap 3 (proposed 2026-12-13, validated 2026-12-15)
 
 The strategy-game toolkit (Roadmap 3) writes nothing itself: it goes through `TransitionTool`.
 It needs four changes to the design above, to be validated **before task 2.0 starts** and
@@ -195,16 +195,32 @@ enters `ometeotl_core` (P-1, A-23).
 
 | # | Amendment | Why | Lands in |
 |---|---|---|---|
-| A1 | `membership_add` / `membership_remove` deltas carry the membership `role` | control (`"controls"`) and presence (`"occupies"`) are distinct `SpaceObjectMembership`s | 2.1 `effects.py` |
-| A2 | Conflict **detection** is injectable (`ConflictDetector`; default = resource over-consumption); a `ConflictPolicy` may reject actions **and** append resolution actions | a fight is a contested space, not an overused resource; its outcome must apply in the same atomic step | 2.4 `transition.py` |
-| A3 | The clock stays a monotonic `int`; F-39 states that the length of a tick is outside core | RTS runs as deterministic fixed-step (lockstep) ticks; the duration lives in the toolkit's `TimeModel` | 2.0 spec text |
-| A4 | `PrerequisiteEvaluator`s are registered per `prerequisite_type` through a public registry argument | the toolkit registers `"tech"` and `"unit_capacity"` evaluators without touching core | 2.2 |
+| AM-1 | `membership_add` / `membership_remove` deltas carry the membership `role` | control (`"controls"`) and presence (`"occupies"`) are distinct `SpaceObjectMembership`s | 2.1 `effects.py` (the role is always `occupies`: still a pure refactor); 2.3 (an effect may name a role, with the schema bump) |
+| AM-2 | Conflict **detection** is injectable (`ConflictDetector`; default = resource over-consumption); a `ConflictPolicy` may reject actions **and** append resolution actions | a fight is a contested space, not an overused resource; its outcome must apply in the same atomic step | 2.4 `transition.py` |
+| AM-3 | The clock stays a monotonic `int`; F-39 states that the length of a tick is outside core | RTS runs as deterministic fixed-step (lockstep) ticks; the duration lives in the toolkit's `TimeModel` | 2.0 spec text |
+| AM-4 | `PrerequisiteEvaluator`s are registered per `prerequisite_type` through a public registry argument | the toolkit registers `"tech"` and `"unit_capacity"` evaluators without touching core | 2.2 |
+
+Checked against the principles and axioms of the spec: none opposes one; AM-1 supports P-3 / A-3 /
+F-40, AM-2 supports A-16 / G-7 / G-8 (the original detector covered resources only, narrower than
+A-16), AM-3 supports A-2 / A-21, AM-4 supports P-1 / P-2. The open points that review raised are
+settled as follows, and written into F-37…F-40 by task 2.0:
+
+| Point | Settled as | In |
+|---|---|---|
+| AM-1: where an action names a role; 2.1 must stay a pure refactor | an effect may name the role of the membership it adds or removes, `occupies` by default (today's behaviour); 2.1 always emits `occupies`, 2.3 adds the field with its `schema_version` bump | F-40 |
+| AM-2: who authored a resolution action (A-4, A-8) | recorded with its origin (the policy and the actions it resolves), distinct from declared actions | F-38, F-39 |
+| AM-2: may a resolution action bypass F-11 / F-12 | no: same admissibility as declared actions | F-38 |
+| AM-2: termination (F-6) | one resolution round per step: resolution actions are not submitted to detection again; a step that cannot apply in full leaves the world unchanged | F-38 |
+| AM-3: two time scales (A-2 "common time") | during a step, the interaction time of the temporal checks is the clock value; validity windows compared with it are in steps | F-39 |
+| AM-4: may the core evaluators be replaced | yes (`resource`, `capability`), but the coexistence checks (F-11, F-12) are not evaluators and cannot be | F-37 |
+| AM-4: registry scope | one registry per tool instance, never global | F-37 |
+| Roadmap 2 as a whole: reality read by evaluators (P-5, A-10) | objective admissibility states the world's rules; actors' decisions keep depending on their perception | F-37 |
 
 ### Tasks
 
 | # | Task | Difficulty | Model | Effort |
 |---|---|---|---|---|
-| 2.0 | Spec amendment F-37…F-40 (text only) | ●●●○○ (fixes the public contract before any code) | `claude-opus-5-5` | `high` |
+| 2.0 | Spec amendment F-37…F-40 (text only) — **done 2026-12-15** | ●●●○○ (fixes the public contract before any code) | `claude-opus-5-5` | `high` |
 | 2.1 | Extract effect semantics into `effects.py` (pure refactor) | ●●○○○ (byte-identical artifacts make regressions visible) | `claude-sonnet-5-5` | `high` |
 | 2.2 | Objective admissibility (read-only) | ●●●○○ (a silent pass on an unknown prerequisite is the risk) | `claude-sonnet-5-5` | `xhigh` |
 | 2.3 | Clock and history on `World` | ●●●●○ (`schema_version` bump and import compatibility are irreversible) | `claude-opus-5-5` | `xhigh` |
@@ -290,7 +306,7 @@ Surprise metric, phase orchestration, domain rules, lab migration, GDL export (s
 
 ## Roadmap 3 — Strategy-game toolkit (`foundations/strategy_games`)
 
-**Status:** validated (design) · **Date:** 2026-12-13 · **Depends on:** Roadmap 2, amendments A1–A4 included
+**Status:** validated (design) · **Date:** 2026-12-13 · **Depends on:** Roadmap 2, amendments AM-1…AM-4 included
 
 ### Origin
 
@@ -322,7 +338,7 @@ drift of lab12 cannot happen.
    to clash with `model.Strategy`; the generic stubs `rules/`, `temporal/`, `agents/` stay
    neutral.
 2. **Roadmap 2 first.** The toolkit has no mutation engine of its own (DRY with `TransitionTool`).
-3. **4X and RTS from v1.** Turn-based and fixed-step ticks share the integer clock (A3);
+3. **4X and RTS from v1.** Turn-based and fixed-step ticks share the integer clock (AM-3);
    positions are node-based (`networks`) or continuous (`spatial`).
 4. **Dependencies:** `ometeotl_core.model`, `ometeotl_core.game` (`compare_frames`), and the
    protocols of `ometeotl_foundations.networks` / `.spatial` (precedent:
@@ -338,9 +354,9 @@ drift of lab12 cannot happen.
 | `namespace.py` | single reader / writer of the `state["strategy_games"]` keys: key names and payload validation in one place |
 | `territory.py` | `ControlView` (who controls which space, from memberships), `frontier`, `border_spaces`, `hop_distances(graph, sources, max_hops, passable)` (deterministic BFS over the `Graph` protocol); RTS proximity through `SpatialMap` / an injected `SpatialIndex`; `control_actions` builders |
 | `economy.py` | `ProductionRule` (yield per controlled space or per actor), `UpkeepRule`, `StockCap`, `ProductionQueue` view; `economy_actions(world, actor_id) -> list[Action]` (produce / consume) |
-| `tech_tree.py` | `TechNode`, `TechTree` (validated DAG: unknown prerequisite, cycle, duplicate → `ValueError`; deterministic topological order), `ResearchState` view, `available_techs`, `research_actions`, `TechPrerequisiteEvaluator` (`"tech"`, A4) |
+| `tech_tree.py` | `TechNode`, `TechTree` (validated DAG: unknown prerequisite, cycle, duplicate → `ValueError`; deterministic topological order), `ResearchState` view, `available_techs`, `research_actions`, `TechPrerequisiteEvaluator` (`"tech"`, AM-4) |
 | `units.py` | units are `Actor`s; stacks / armies are core composite actors (A-7, `component` relations); `UnitProfile` view (strength, defence, hit points, speed, range, upkeep); `move_actions` for node-based (4X) and continuous (RTS, `SpatialExtent`) positions |
-| `combat.py` | `CombatResolver` ABC (injected); default `StrengthRatioResolver`, deterministic, randomness only through an injected seeded `random.Random`; `CombatOutcome` (serializable, `to_llm_view`); `ContestedSpaceDetector` + `CombatConflictPolicy` for `TransitionTool` (A2) |
+| `combat.py` | `CombatResolver` ABC (injected); default `StrengthRatioResolver`, deterministic, randomness only through an injected seeded `random.Random`; `CombatOutcome` (serializable, `to_llm_view`); `ContestedSpaceDetector` + `CombatConflictPolicy` for `TransitionTool` (AM-2) |
 | `victory.py` | `VictoryCondition` ABC; `DominationVictory` (control share ≥ threshold), `EliminationVictory`, `TurnLimitVictory` (reads `World.clock`), `ScoreVictory` (`compare_frames`, never adds utilities); `VictoryCheck` result (serializable) |
 | `fog.py` | `CoverageRule`s for the core `Sensor`: `ControlRangeCoverageRule` (k hops from controlled / occupied spaces, 4X), `SightRadiusCoverageRule` (distance from units, RTS) |
 | `turn.py` | `TurnRunner`: orders → `TransitionTool.apply` (with the toolkit's detector, policy and evaluators) → economy → victory; one call = one tick. Generic phase scheduling stays for `foundations/temporal` (backlog) |
