@@ -27,7 +27,7 @@ Every task carries a difficulty, a model and an effort level.
 | # | Roadmap | Status | Date |
 |---|---|---|---|
 | 1 | [Spec TODO priorities](#roadmap-1--spec-todo-priorities) | in progress | 2026-12-06 |
-| 2 | [Objective transition](#roadmap-2--objective-transition) | validated (design, amendments AM-1…AM-4 included); 2.0 done; 2.1 in progress | 2026-12-15 |
+| 2 | [Objective transition](#roadmap-2--objective-transition) | validated (design, amendments AM-1…AM-4 included); 2.0–2.1 done; next 2.2 | 2026-12-15 |
 | 3 | [Strategy-game toolkit (`foundations/strategy_games`)](#roadmap-3--strategy-game-toolkit-foundationsstrategy_games) | validated (design, after Roadmap 2) | 2026-12-13 |
 | — | [Future roadmaps (backlog)](#future-roadmaps-backlog) | proposed | 2026-11-14 |
 
@@ -221,7 +221,7 @@ settled as follows, and written into F-37…F-40 by task 2.0:
 | # | Task | Difficulty | Model | Effort |
 |---|---|---|---|---|
 | 2.0 | Spec amendment F-37…F-40 (text only) — **done 2026-12-15** | ●●●○○ (fixes the public contract before any code) | `claude-opus-5-5` | `high` |
-| 2.1 | Extract effect semantics into `effects.py` (pure refactor) | ●●○○○ (byte-identical artifacts make regressions visible) | `claude-sonnet-5-5` | `high` |
+| 2.1 | Extract effect semantics into `effects.py` (pure refactor) — **done 2026-12-15** | ●●○○○ (byte-identical artifacts make regressions visible) | `claude-sonnet-5-5` | `high` |
 | 2.2 | Objective admissibility (read-only) | ●●●○○ (a silent pass on an unknown prerequisite is the risk) | `claude-sonnet-5-5` | `xhigh` |
 | 2.3 | Clock and history on `World` | ●●●●○ (`schema_version` bump and import compatibility are irreversible) | `claude-opus-5-5` | `xhigh` |
 | 2.4 | `TransitionTool.apply` + `ConflictPolicy` + authority command | ●●●●● (public API, atomicity, authority lock, determinism) | `claude-opus-5-5` | `xhigh` |
