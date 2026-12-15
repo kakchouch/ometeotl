@@ -21,6 +21,7 @@ Parameters and fields:
 
 Methods:
 - attribute properties with setters for each resource attribute
+- `quantity -> float` (read-only): the one reader of `attributes["quantity"]`, the stock quantity that exists in the world. Absent or null is `0.0`; a stored value that is not a real number raises `TypeError`, a non-finite one `ValueError` (it is read strictly, like a payload number). Used by the `resource` prerequisite evaluator of [DefaultActionAdmissibilityTool](/ometeotl/documentation/class-reference/model/transition/default-action-admissibility-tool/)
 - generated relation methods: `add_user/remove_user`, `add_owner/remove_owner`, `add_dependency/remove_dependency`, and related pairs
 - `from_dict(...)`
 

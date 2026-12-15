@@ -79,6 +79,11 @@ Repository source:
 - [ProjectionTool](/ometeotl/documentation/class-reference/model/projection/projection-tool/)
 - [DefaultProjectionTool](/ometeotl/documentation/class-reference/model/projection/default-projection-tool/)
 
+### Model/transition.py
+- [DefaultActionAdmissibilityTool](/ometeotl/documentation/class-reference/model/transition/default-action-admissibility-tool/)
+- [PrerequisiteEvaluator](/ometeotl/documentation/class-reference/model/transition/prerequisite-evaluator/)
+- [ActionAdmissibilityResult](/ometeotl/documentation/class-reference/model/transition/action-admissibility-result/)
+
 ### Model/effects.py
 - [EffectDelta](/ometeotl/documentation/class-reference/model/effects/effect-delta/)
 - [EffectPlan](/ometeotl/documentation/class-reference/model/effects/effect-plan/)

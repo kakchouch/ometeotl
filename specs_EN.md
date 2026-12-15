@@ -228,7 +228,7 @@ The project delivers a broad functional V1 core. All layers from model through v
 19. Quality gate:
     - Automated tests in `tests/ometeotl_core/model/`, `tests/ometeotl_core/generic/`, `tests/ometeotl_core/game/`, `tests/ometeotl_core/io/`, `tests/ometeotl_core/validation/`, `tests/ometeotl_core/generation/`, `tests/ometeotl_foundations/spatial/`, `tests/ometeotl_foundations/networks/`, `tests/ometeotl_adapters/spatial_shapely/` and `tests/ometeotl_adapters/networks_networkx/` (each skipped when its library is absent; `tools/check.sh` then fails).
     - Full generation roundtrip in `tests/ometeotl_core/integration/test_generation_roundtrip.py`: context → pipeline (validated, registered) → JSON / YAML → `world_from_*` → `to_llm_view()` → `parse_serialized_payload`, the language-model path with a fake text generator, and hostile responses and tampered exports.
-    - Current baseline: `3211` collected tests.
+    - Current baseline: `3427` collected tests.
 
 ### Present but still incomplete or scaffolded
 
@@ -237,7 +237,7 @@ The following layers remain incomplete relative to the target architecture and r
 - `src/ometeotl_foundations/agents/`, `inference/`, `perception/`, `rules/`, `stochastic/`, `temporal/` — scaffolded stub directories (`__init__.py` only); not yet implemented.
 - `ometeotl_adapters/io_pydantic/`, `stochastic_numpy/`, `temporal_simpy/` — stub only.
 - `examples/` further extended with additional end-to-end demo worlds (labs 2–15 and the strategy game demo are present; more are planned).
-- Objective transition (F-37…F-40): specified, partly implemented. The single effect semantics of F-40 lives in `model/effects.py` (action → ordered neutral deltas), and projection is its only consumer so far. `ActionPrerequisite`s are still never evaluated against the `World`, nothing applies an effect to the `World`, and `World` has no clock or history (`PLAN.md`, Roadmap 2).
+- Objective transition (F-37…F-40): specified, partly implemented. The single effect semantics of F-40 lives in `model/effects.py` (action → ordered neutral deltas), and projection is its only consumer so far. Objective admissibility (F-37) lives in `model/transition.py` (`DefaultActionAdmissibilityTool`): coexistence through the temporal and spatial validators, prerequisites through a per-tool evaluator registry, tri-state verdicts. Nothing applies an effect to the `World` yet, and `World` has no clock or history, so the interaction time is passed by the caller (`PLAN.md`, Roadmap 2).
 
 ### Current source layout
 
@@ -299,6 +299,7 @@ ometeotl/
 │   │       ├── space_relations.py
 │   │       ├── spaces.py
 │   │       ├── strategies.py
+│   │       ├── transition.py
 │   │       ├── utility.py
 │   │       └── world.py
 │   ├── ometeotl_foundations/

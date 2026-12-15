@@ -230,7 +230,7 @@ Les tests locaux révèlent que l'architecture actuelle est trop abstraite pour 
 19. Contrôle qualité :
     - Tests automatisés dans `tests/ometeotl_core/model/`, `tests/ometeotl_core/generic/`, `tests/ometeotl_core/game/`, `tests/ometeotl_core/io/`, `tests/ometeotl_core/validation/`, `tests/ometeotl_core/generation/`, `tests/ometeotl_foundations/spatial/`, `tests/ometeotl_foundations/networks/`, `tests/ometeotl_adapters/spatial_shapely/` et `tests/ometeotl_adapters/networks_networkx/` (chacun ignoré sans sa bibliothèque ; `tools/check.sh` échoue alors).
     - Aller-retour complet de la génération dans `tests/ometeotl_core/integration/test_generation_roundtrip.py` : contexte → pipeline (validé, enregistré) → JSON / YAML → `world_from_*` → `to_llm_view()` → `parse_serialized_payload`, le chemin du modèle de langage avec un générateur de texte factice, ainsi que les réponses hostiles et les exports falsifiés.
-    - Base actuelle : `3211` tests collectés.
+    - Base actuelle : `3427` tests collectés.
 
 ### Présent mais encore incomplet ou partiellement scaffoldé
 
@@ -239,7 +239,7 @@ Les couches suivantes restent incomplètes au regard de l'architecture cible et 
 - `src/ometeotl_foundations/agents/`, `inference/`, `perception/`, `rules/`, `stochastic/`, `temporal/` — répertoires stub scaffoldés (`__init__.py` uniquement) ; pas encore implémentés.
 - `ometeotl_adapters/io_pydantic/`, `stochastic_numpy/`, `temporal_simpy/` — stub uniquement.
 - `examples/` à compléter avec des démonstrations de bout en bout supplémentaires (les labs 2–15 et la démo strategy game sont présents ; d'autres sont prévus).
-- Transition objective (F-37…F-40) : spécifiée, partiellement implémentée. La sémantique unique des effets de F-40 se trouve dans `model/effects.py` (action → deltas neutres ordonnés), et la projection en est pour l'instant le seul consommateur. Les `ActionPrerequisite` ne sont toujours pas évalués par rapport au `World`, rien n'applique un effet au `World`, et `World` n'a ni horloge ni historique (`PLAN.md`, Roadmap 2).
+- Transition objective (F-37…F-40) : spécifiée, partiellement implémentée. La sémantique unique des effets de F-40 se trouve dans `model/effects.py` (action → deltas neutres ordonnés), et la projection en est pour l'instant le seul consommateur. L'admissibilité objective (F-37) se trouve dans `model/transition.py` (`DefaultActionAdmissibilityTool`) : coexistence via les validateurs temporel et spatial, prérequis via un registre d'évaluateurs propre à chaque outil, verdicts à trois états. Rien n'applique encore un effet au `World`, et `World` n'a ni horloge ni historique : l'heure d'interaction est donc fournie par l'appelant (`PLAN.md`, Roadmap 2).
 
 ### Arborescence source actuelle
 
@@ -301,6 +301,7 @@ ometeotl/
 │   │       ├── space_relations.py
 │   │       ├── spaces.py
 │   │       ├── strategies.py
+│   │       ├── transition.py
 │   │       ├── utility.py
 │   │       └── world.py
 │   ├── ometeotl_foundations/
