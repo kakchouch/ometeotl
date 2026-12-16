@@ -3,7 +3,7 @@ title: "PrerequisiteEvaluator"
 ---
 
 Source:
-- [src/ometeotl_core/model/transition.py](https://github.com/kakchouch/ometeotl/blob/main/src/ometeotl_core/model/transition.py)
+- [src/ometeotl_core/model/admissibility.py](https://github.com/kakchouch/ometeotl/blob/main/src/ometeotl_core/model/admissibility.py) (names re-exported by `ometeotl_core.model.transition`)
 
 Local role:
 Evaluates the [ActionPrerequisite](/ometeotl/documentation/class-reference/model/actions/action-prerequisite/)s of one `prerequisite_type` against the real world, for a [DefaultActionAdmissibilityTool](/ometeotl/documentation/class-reference/model/transition/default-action-admissibility-tool/).

@@ -3,7 +3,7 @@ title: "ActionAdmissibilityResult"
 ---
 
 Source:
-- [src/ometeotl_core/model/transition.py](https://github.com/kakchouch/ometeotl/blob/main/src/ometeotl_core/model/transition.py)
+- [src/ometeotl_core/model/admissibility.py](https://github.com/kakchouch/ometeotl/blob/main/src/ometeotl_core/model/admissibility.py) (names re-exported by `ometeotl_core.model.transition`)
 
 Local role:
 Whether an action is admissible in the real world, and why: two coexistence checks and one verdict per declared prerequisite.

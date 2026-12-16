@@ -15,7 +15,7 @@ Inheritance:
 - dataclass
 
 Parameters and fields:
-- `resource_id: ObjectId`
+- `resource_id: ObjectId`: non-empty, at construction and on import (the effect semantics needs a resource to act on)
 - `effect_type: str`
 - `quantity: float`: finite; NaN and the infinities raise `ValueError`, at construction and on import
 - `source_id: Optional[ObjectId]`

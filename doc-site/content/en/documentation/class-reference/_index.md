@@ -84,6 +84,12 @@ Repository source:
 - [TransitionRecord](/ometeotl/documentation/class-reference/model/history/transition-record/)
 
 ### Model/transition.py
+- [DefaultTransitionTool](/ometeotl/documentation/class-reference/model/transition/default-transition-tool/)
+
+### Model/conflicts.py
+- [ConflictPolicy](/ometeotl/documentation/class-reference/model/conflicts/conflict-policy/)
+
+### Model/admissibility.py
 - [DefaultActionAdmissibilityTool](/ometeotl/documentation/class-reference/model/transition/default-action-admissibility-tool/)
 - [PrerequisiteEvaluator](/ometeotl/documentation/class-reference/model/transition/prerequisite-evaluator/)
 - [ActionAdmissibilityResult](/ometeotl/documentation/class-reference/model/transition/action-admissibility-result/)

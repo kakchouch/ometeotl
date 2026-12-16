@@ -3,7 +3,7 @@ title: "DefaultActionAdmissibilityTool"
 ---
 
 Source:
-- [src/ometeotl_core/model/transition.py](https://github.com/kakchouch/ometeotl/blob/main/src/ometeotl_core/model/transition.py)
+- [src/ometeotl_core/model/admissibility.py](https://github.com/kakchouch/ometeotl/blob/main/src/ometeotl_core/model/admissibility.py) (names re-exported by `ometeotl_core.model.transition`)
 
 Local role:
 Evaluates whether an [Action](/ometeotl/documentation/class-reference/model/actions/action/) is admissible in the real [World](/ometeotl/documentation/class-reference/model/world/world/), and returns an [ActionAdmissibilityResult](/ometeotl/documentation/class-reference/model/transition/action-admissibility-result/).
@@ -21,7 +21,7 @@ Properties:
 - `evaluators`: read-only view of the tool's registry.
 
 What `evaluate` checks:
-- **Temporal coexistence (F-11)**, through `TemporalValidator`: the actor's `validity` must cover `interaction_time`. By default it is the world's clock (F-39), so validity windows are expressed in steps; a caller may pass another time.
+- **Temporal coexistence (F-11)**, through `TemporalValidator`: the actor's `validity` must cover `interaction_time`. By default it is the world's clock (F-39), so validity windows are expressed in steps; a caller may pass another time. An `Actor` that declares no `validity` exists at any time: the check passes, with `TEMP-UNBOUNDED` in its `issue_codes` so the basis stays visible.
 - **Spatial coexistence (F-12)**, through `SpatialValidator`: the actor must be in `action.space_id`, and the action must belong to this world (`action.world_id == world.id`).
 - **Each prerequisite**, by the evaluator registered for its type.
 
@@ -33,7 +33,7 @@ Nothing is reported as satisfied by default. Each of these is undetermined (`Non
 |---|---|
 | an explicit `interaction_time=None` | `TEMP-NO-INTERACTION-TIME` |
 | a time or a stored validity that cannot be compared | `TEMP-NORMALIZATION-FAILED` |
-| an actor without `validity` | `TEMP-NO-VALIDITY` |
+| an actor the world does not hold, an object that is not an `Actor`, or a `validity` that is not a mapping | `TEMP-NO-VALIDITY` |
 | an action whose actor, space or world id is empty | `TEMP-NO-ACTOR`, `SPATIAL-NO-ACTOR-OR-SPACE`, `SPATIAL-NO-WORLD-ID` |
 | a prerequisite type with no evaluator | `PREREQ-UNKNOWN-TYPE` |
 | a malformed prerequisite (not an `ActionPrerequisite`, non-string type or field name) | `PREREQ-MALFORMED` |
@@ -116,6 +116,8 @@ print(tool.evaluate(action, world, interaction_time=5).admissible)  # None
 print(domain_tool.evaluate(action, world).coexistence[0].code)
 # TEMP-OK: the default time is world.clock, 0 here
 ```
+
+The objective transition ([DefaultTransitionTool](/ometeotl/documentation/class-reference/model/transition/default-transition-tool/)) applies an action only when its verdict is `True`: undetermined rejects it like `False`.
 
 See also:
 - [ActionAdmissibilityResult](/ometeotl/documentation/class-reference/model/transition/action-admissibility-result/)

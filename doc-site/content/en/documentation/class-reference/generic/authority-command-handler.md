@@ -28,12 +28,20 @@ Constructor parameters:
 - `validation_stage_mode_overrides: Optional[Mapping[str, str]]`
 - `validation_block_on_error: bool`
 - `validation_completeness_level: str`
+- `transition_tool: Optional[TransitionTool]`: runs `apply_transition` (default [DefaultTransitionTool](/ometeotl/documentation/class-reference/model/transition/default-transition-tool/))
+- `history_limit: Optional[int]`: bounds the world's history (the dropped records are counted in the export); a refused bound raises and leaves the world unlocked
 
 Methods:
 - submit(command: [CommandEnvelope](/ometeotl/documentation/class-reference/generic/command-envelope/)) -> [CommandResult](/ometeotl/documentation/class-reference/generic/command-result/)
 - `close() -> None`
 - audit_log -> list[[AuditEntry](/ometeotl/documentation/class-reference/generic/audit-entry/)]
-- internal validation and handler methods for `add_space`, `add_space_relation`, `place_object`, `register_object`, `unregister_object`
+- internal validation and handler methods for `add_space`, `add_space_relation`, `place_object`, `register_object`, `unregister_object`, `apply_transition`
+
+`apply_transition` (allowlisted by default):
+- Payload `{"actions": [action payloads]}`. It runs the objective transition (F-38) under the handler's lock and token, and answers with the `TransitionResult.to_dict()` in `applied`.
+- An actor submits only its own actions; the system actor (`system`) may submit the joint actions of every actor. A foreign action rejects the command.
+- A step that fails is still an accepted command: the world is unchanged and the result says why (`applied: false`, `failure`). A malformed payload is a rejected command, never an exception.
+- The world's history grows by one record per step; set `history_limit` for a long-running world.
 
 Authority token:
 - The handler enables authority mode on its world with a random token (`secrets.token_hex(32)`) that it never exposes.
