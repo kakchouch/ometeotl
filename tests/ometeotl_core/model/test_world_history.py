@@ -605,3 +605,15 @@ def test_goal_and_strategy_join_the_post_init_chain():
         schema_version="1.0",
     )
     assert goal.schema_version == strategy.schema_version == SUPPORTED_SCHEMA_VERSION
+
+
+def test_world_llm_view_lists_relations_in_a_stable_order():
+    """Two equal worlds give the same view, whatever the insertion order (F-1)."""
+    first, second = build_world(), build_world()
+    first.relations["b"] = ["x"]
+    first.relations["a"] = ["y"]
+    second.relations["a"] = ["y"]
+    second.relations["b"] = ["x"]
+    views = [world_to_llm_view(world) for world in (first, second)]
+    assert json.dumps(views[0]) == json.dumps(views[1])
+    assert list(views[0]["reality"]["relations"]) == ["a", "b"]

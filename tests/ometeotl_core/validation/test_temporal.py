@@ -163,3 +163,68 @@ def test_temporal_validator_keeps_infinite_bounds_as_open_intervals():
     result = TemporalValidator().validate(_action(), context)
 
     assert result.valid is True
+
+
+def _world_with(actor):
+    """A world holding *actor* in space s."""
+    from ometeotl_core.model import Space, World
+
+    world = World(id="w")
+    world.add_space(Space(id="s"))
+    world.add_object_to_space(actor, "s")
+    return world
+
+
+def test_an_actor_without_validity_exists_at_any_time():
+    """No declared validity is no bound: passes, with a TEMP-UNBOUNDED info."""
+    from ometeotl_core.model import Actor
+
+    world = _world_with(Actor(id="bob"))
+    action = Action(id="a", actor_id="bob", world_id="w", space_id="s")
+    for time in (0, -5, 10**9, "2026-01-01T00:00:00Z"):
+        result = TemporalValidator().validate(
+            action, ValidationContext.for_world(world, interaction_time=time)
+        )
+        assert result.valid
+        assert [(i.code, i.severity) for i in result.issues] == [
+            ("TEMP-UNBOUNDED", "info")
+        ]
+
+
+@pytest.mark.parametrize("validity", ["always", ["0", "1"], 3])
+def test_a_validity_that_is_no_mapping_cannot_prove_coexistence(validity):
+    """Declared but malformed: a warning, never a pass."""
+    from ometeotl_core.model import Actor
+
+    bob = Actor(id="bob")
+    bob.attributes["validity"] = validity
+    world = _world_with(bob)
+    action = Action(id="a", actor_id="bob", world_id="w", space_id="s")
+    result = TemporalValidator().validate(
+        action, ValidationContext.for_world(world, interaction_time=1)
+    )
+    assert [issue.code for issue in result.issues] == ["TEMP-NO-VALIDITY"]
+
+
+def test_an_unknown_actor_cannot_prove_coexistence():
+    """An actor the world does not hold has no validity to read."""
+    from ometeotl_core.model import Actor
+
+    world = _world_with(Actor(id="bob"))
+    action = Action(id="a", actor_id="ghost", world_id="w", space_id="s")
+    result = TemporalValidator().validate(
+        action, ValidationContext.for_world(world, interaction_time=1)
+    )
+    assert [issue.code for issue in result.issues] == ["TEMP-NO-VALIDITY"]
+
+
+def test_an_object_that_is_no_actor_cannot_prove_coexistence():
+    """Only an actor acts: a resource without validity is not unbounded."""
+    from ometeotl_core.model import Resource
+
+    world = _world_with(Resource(id="crate"))
+    action = Action(id="a", actor_id="crate", world_id="w", space_id="s")
+    result = TemporalValidator().validate(
+        action, ValidationContext.for_world(world, interaction_time=1)
+    )
+    assert [issue.code for issue in result.issues] == ["TEMP-NO-VALIDITY"]

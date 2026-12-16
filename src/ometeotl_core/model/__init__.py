@@ -2,7 +2,29 @@
 
 from .actions import Action, ActionPrerequisite, ResourceEffect
 from .actors import Actor
+from .admissibility import (
+    ActionAdmissibilityResult,
+    ActionAdmissibilityTool,
+    AdmissibilityVerdict,
+    CapabilityPrerequisiteEvaluator,
+    CoexistenceCheck,
+    DefaultActionAdmissibilityTool,
+    PrerequisiteEvaluator,
+    PrerequisiteResult,
+    ResourcePrerequisiteEvaluator,
+    default_prerequisite_evaluators,
+)
 from .base import ModelObject
+from .conflicts import (
+    Conflict,
+    ConflictDetector,
+    ConflictPolicy,
+    PolicyDecision,
+    PolicyRejection,
+    PolicyResolution,
+    RejectConflictsPolicy,
+    ResourceOverConsumptionDetector,
+)
 from .goal_tools import (
     DefaultGoalFeasibilityTool,
     GoalAdmissibilityChecker,
@@ -70,16 +92,11 @@ from .strategies import (
     build_linear_strategy,
 )
 from .transition import (
-    ActionAdmissibilityResult,
-    ActionAdmissibilityTool,
-    AdmissibilityVerdict,
-    CapabilityPrerequisiteEvaluator,
-    CoexistenceCheck,
-    DefaultActionAdmissibilityTool,
-    PrerequisiteEvaluator,
-    PrerequisiteResult,
-    ResourcePrerequisiteEvaluator,
-    default_prerequisite_evaluators,
+    DefaultTransitionTool,
+    TransitionFailure,
+    TransitionResult,
+    TransitionTool,
+    plan_world_effects,
 )
 from .utility import UtilityFrame, UtilityFunction
 from .world import World
@@ -146,6 +163,19 @@ __all__ = [
     "RecordedAction",
     "RejectedAction",
     "ResolutionOrigin",
+    "Conflict",
+    "ConflictDetector",
+    "ConflictPolicy",
+    "PolicyDecision",
+    "PolicyRejection",
+    "PolicyResolution",
+    "RejectConflictsPolicy",
+    "ResourceOverConsumptionDetector",
+    "TransitionTool",
+    "DefaultTransitionTool",
+    "TransitionResult",
+    "TransitionFailure",
+    "plan_world_effects",
     "UtilityFunction",
     "UtilityFrame",
     "Serializable",

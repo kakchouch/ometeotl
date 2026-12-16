@@ -1,33 +1,30 @@
-"""Objective admissibility of an action against the real world (F-37).
+"""The objective transition: one step of joint actions applied to the world.
 
-Projection reasons about a *perception*. This module asks a different question
-of the *real* :class:`~ometeotl_core.model.world.World`: may this action be
-performed now? It answers with an :class:`ActionAdmissibilityResult` made of
+:class:`DefaultTransitionTool` applies the actions of one time step to the
+real :class:`~ometeotl_core.model.world.World` (F-38):
 
-* the two **coexistence checks** (F-11 temporal, F-12 spatial), run by the
-  validators of ``ometeotl_core.validation``, which are reused and not copied;
-* one verdict per declared **prerequisite**, given by the
-  :class:`PrerequisiteEvaluator` registered for its ``prerequisite_type``.
+1. the actions are taken in canonical order, by id, so the outcome never
+   depends on the order they were submitted in;
+2. each is checked for objective admissibility (F-37) at the world's clock;
+   only an action whose verdict is ``True`` goes on: ``False`` and
+   undetermined (``None``) both reject it, with the admissibility result;
+3. an injected :class:`~ometeotl_core.model.conflicts.ConflictDetector`
+   finds the conflicts among the admitted actions;
+4. an injected :class:`~ometeotl_core.model.conflicts.ConflictPolicy`
+   rejects actions and may add resolution actions, which must be admissible
+   and are not submitted to the detector again (one resolution round);
+5. the effects of the remaining actions, then of the resolution actions, are
+   applied through the single effect semantics (F-40) to a simulation of the
+   world; if the whole step holds (no stock below zero), it is written to the
+   world and recorded in its history, which advances the clock (F-39).
 
-Every verdict is tri-state: ``True`` (satisfied), ``False`` (not satisfied) or
-``None`` (undetermined: the world cannot tell). Nothing is ever reported as
-satisfied by default: an unknown prerequisite type, a missing interaction time,
-a malformed number and an evaluator that fails are all ``None`` with a
-diagnostic. The result is ``True`` only when every check is ``True``.
+All of the step or nothing: a step that cannot be applied in full leaves the
+world unchanged, and its :class:`TransitionResult` says why. In authority mode
+every write needs the authority token; go through the authority command
+(``apply_transition``) so the step is serialized with every other write.
 
-Evaluation is read-only: the tool writes nothing. It never holds the authority
-token, so in authority mode an injected evaluator cannot change the world's
-registry or graphs either; the attributes of the objects themselves are not
-guarded, and an evaluator must not write to them (P-5: it reads the world).
-
-Presence in a space (the actor's for F-12, a resource's for its prerequisite)
-is a membership of the space, whatever its ``validity`` window: like
-``SpatialValidator``, this module does not read membership time windows yet.
-
-The mechanism is neutral (P-1, A-23): the core evaluators know a resource
-and an actor attribute or tag, nothing about what they mean. Domain rules are
-evaluators that a caller registers on its own tool instance (AM-4); there is
-no global registry.
+The admissibility of 2.2 lives in :mod:`ometeotl_core.model.admissibility`;
+its names are re-exported here, where they were first published.
 """
 
 from __future__ import annotations
@@ -36,18 +33,32 @@ import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Mapping, Optional
+from typing import Any, Iterable, Mapping, Optional, Sequence
 
-from .actions import Action, ActionPrerequisite
-from .actors import Actor
+from .actions import Action
+from .admissibility import (
+    COEXISTENCE_CHECKS,
+    PREREQUISITE_CAPABILITY,
+    PREREQUISITE_RESOURCE,
+    WORLD_CLOCK,
+    ActionAdmissibilityResult,
+    ActionAdmissibilityTool,
+    AdmissibilityVerdict,
+    CapabilityPrerequisiteEvaluator,
+    CoexistenceCheck,
+    DefaultActionAdmissibilityTool,
+    PrerequisiteEvaluator,
+    PrerequisiteResult,
+    ResourcePrerequisiteEvaluator,
+    default_prerequisite_evaluators,
+)
 from .base import (
     JsonMap,
+    ObjectId,
     _canonical_json_map,
-    _deep_plain_copy,
-    _finite_float,
-    _nested_list_from_data,
-    _normalize_optional_bool,
+    _optional_field,
     _optional_mapping_from_data,
+    _plain_json_mapping,
     _require_count,
     _require_json_safe,
     _require_mapping_payload,
@@ -55,914 +66,754 @@ from .base import (
     _required_field,
     _required_string,
 )
-from .effects import DEFAULT_MEMBERSHIP_ROLE
+from .conflicts import (
+    Conflict,
+    ConflictDetector,
+    ConflictPolicy,
+    PolicyDecision,
+    PolicyResolution,
+    RejectConflictsPolicy,
+    ResourceOverConsumptionDetector,
+)
+from .effects import (
+    EffectDelta,
+    EffectPlan,
+    apply_effect_plan,
+    plan_action_effects,
+)
+from .history import RecordedAction, RejectedAction, ResolutionOrigin, TransitionRecord
 from .resources import Resource
+from .spaces import SpaceObjectMembership
 from .world import World
 
-if TYPE_CHECKING:
-    # Type only: validation imports model, so this is never imported at run time.
-    from ometeotl_core.validation.base import ValidationResult
+__all__ = [
+    # Admissibility (F-37), re-exported.
+    "COEXISTENCE_CHECKS",
+    "PREREQUISITE_CAPABILITY",
+    "PREREQUISITE_RESOURCE",
+    "WORLD_CLOCK",
+    "ActionAdmissibilityResult",
+    "ActionAdmissibilityTool",
+    "AdmissibilityVerdict",
+    "CapabilityPrerequisiteEvaluator",
+    "CoexistenceCheck",
+    "DefaultActionAdmissibilityTool",
+    "PrerequisiteEvaluator",
+    "PrerequisiteResult",
+    "ResourcePrerequisiteEvaluator",
+    "default_prerequisite_evaluators",
+    # Objective transition (F-38).
+    "TransitionFailure",
+    "TransitionResult",
+    "TransitionTool",
+    "DefaultTransitionTool",
+    "plan_world_effects",
+]
 
-#: Names of the coexistence checks, in the order a result lists them.
-CHECK_TEMPORAL = "temporal"
-CHECK_SPATIAL = "spatial"
-COEXISTENCE_CHECKS: tuple[str, ...] = (CHECK_TEMPORAL, CHECK_SPATIAL)
 
+def plan_world_effects(action: Action, world: World) -> tuple[EffectPlan, ...]:
+    """Plan an action's effects against the real world (F-40).
 
-class _WorldClock:
-    """Default interaction time: the clock of the evaluated world (F-39)."""
+    The world's spaces are the known spaces; a resource is a stock when it is
+    a ``Resource`` registered in the world whose ``resource_mode`` is
+    ``stock``. Projection plans the same way against a perception.
+    """
 
-    def __repr__(self) -> str:
-        return "WORLD_CLOCK"
+    def is_stock_resource(resource_id: ObjectId) -> bool:
+        resource = world.model_registry.get(resource_id)
+        return isinstance(resource, Resource) and resource.resource_mode == "stock"
 
-
-#: Default of ``interaction_time``: use ``world.clock``.
-WORLD_CLOCK: Any = _WorldClock()
-
-#: ``prerequisite_type`` of the two evaluators the core provides.
-PREREQUISITE_RESOURCE = "resource"
-PREREQUISITE_CAPABILITY = "capability"
+    return plan_action_effects(
+        action,
+        known_space_ids=world.space_object_graph.spaces,
+        is_stock_resource=is_stock_resource,
+    )
 
 
 # ---------------------------------------------------------------------------
-# Results
+# Result
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
-class AdmissibilityVerdict:
-    """The tri-state verdict of one check, with its diagnostic.
+class TransitionFailure:
+    """Why a step was not applied; the world is unchanged.
 
-    ``satisfied`` is ``True``, ``False`` or ``None`` (undetermined). ``code`` is
-    a stable identifier of the outcome (``RESOURCE-NOT-IN-SPACE``), ``message``
-    says it in words and ``details`` carries data worth keeping; it must be
-    plain JSON (no set, object, NaN or infinity), so the result always
-    exports. A verdict always explains itself: an empty code or message is
-    refused.
-
-    This is what a :class:`PrerequisiteEvaluator` returns. A verdict owns its
-    ``details`` (copied when built); it is hashable, ``details`` excluded.
+    ``code`` names the cause (``STOCK-NEGATIVE``, ``RESOLUTION-INADMISSIBLE``,
+    ``POLICY-ERROR``...), ``message`` says it in words, ``details`` keeps plain
+    JSON (the conflicts and rejections found before the failure, for one).
     """
 
-    satisfied: Optional[bool]
     code: str
     message: str
     details: JsonMap = field(default_factory=dict, hash=False)
 
     def __post_init__(self) -> None:
-        _normalize_optional_bool(
-            self.satisfied, field_name=f"{type(self).__name__}.satisfied"
+        _require_text(self.code, "TransitionFailure code")
+        _require_text(self.message, "TransitionFailure message")
+        object.__setattr__(
+            self,
+            "details",
+            _plain_json_mapping(self.details, "TransitionFailure details"),
         )
-        _require_text(self.code, f"{type(self).__name__} code")
-        _require_text(self.message, f"{type(self).__name__} message")
-        if not isinstance(self.details, Mapping):
-            raise TypeError(
-                f"{type(self).__name__} details must be a mapping, "
-                f"got {type(self.details).__name__}"
-            )
-        details = _deep_plain_copy(dict(self.details), "details")
-        # The result is serializable (F-37): refuse what no export can write.
-        _require_json_safe(details, f"{type(self).__name__} details")
-        object.__setattr__(self, "details", details)
 
     def to_dict(self) -> JsonMap:
-        """Serialize the verdict in canonical form."""
+        """Serialize the failure in canonical form."""
         return {
-            "satisfied": self.satisfied,
             "code": self.code,
             "message": self.message,
             "details": _canonical_json_map(self.details),
         }
 
     @classmethod
-    def _verdict_fields(cls, data: Any) -> JsonMap:
-        """Read the fields every verdict shares from a payload."""
+    def from_dict(cls, data: Mapping[str, Any]) -> "TransitionFailure":
+        """Reconstruct a failure; raises ``TypeError`` / ``ValueError`` only."""
         owner = cls.__name__
         payload = _require_mapping_payload(data)
-        return {
-            "satisfied": _normalize_optional_bool(
-                _required_field(payload, "satisfied", owner),
-                field_name=f"{owner}.satisfied",
-            ),
-            "code": _required_string(payload, "code", owner),
-            "message": _required_string(payload, "message", owner),
-            "details": _optional_mapping_from_data(payload, "details", owner),
-        }
-
-    @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> "AdmissibilityVerdict":
-        """Reconstruct a verdict from serialized data.
-
-        ``satisfied`` must be present and a ``bool`` or null: an absent or
-        non-boolean value is never read as satisfied.
-
-        Raises:
-            TypeError: If the payload or one of its fields has a wrong type.
-            ValueError: If a required key is missing or a value is refused.
-        """
-        return cls(**cls._verdict_fields(data))
-
-
-@dataclass(frozen=True, kw_only=True)
-class CoexistenceCheck(AdmissibilityVerdict):
-    """The verdict of one coexistence check (F-11 ``temporal``, F-12 ``spatial``)."""
-
-    check: str
-
-    def __post_init__(self) -> None:
-        super().__post_init__()
-        _require_text(self.check, "CoexistenceCheck check")
-        if self.check not in COEXISTENCE_CHECKS:
-            raise ValueError(
-                f"Unknown coexistence check {self.check!r}; "
-                f"expected one of {list(COEXISTENCE_CHECKS)}"
-            )
-
-    def to_dict(self) -> JsonMap:
-        """Serialize the check in canonical form."""
-        return {"check": self.check, **super().to_dict()}
-
-    @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> "CoexistenceCheck":
-        """Reconstruct a coexistence check from serialized data."""
-        fields = cls._verdict_fields(data)
-        return cls(check=_required_string(data, "check", cls.__name__), **fields)
-
-
-@dataclass(frozen=True, kw_only=True)
-class PrerequisiteResult(AdmissibilityVerdict):
-    """The verdict of one declared prerequisite, identified by its position.
-
-    ``index`` is the position of the prerequisite in ``Action.prerequisites``
-    (declaration order); ``prerequisite_type`` and ``field_name`` repeat what
-    it declared, so the result reads on its own.
-    """
-
-    index: int
-    prerequisite_type: str
-    field_name: str
-
-    def __post_init__(self) -> None:
-        super().__post_init__()
-        _require_count(self.index, "PrerequisiteResult index")
-        # What the action declared is reported as it is, even when empty.
-        _require_text(
-            self.prerequisite_type,
-            "PrerequisiteResult prerequisite_type",
-            allow_empty=True,
-        )
-        _require_text(
-            self.field_name, "PrerequisiteResult field_name", allow_empty=True
-        )
-
-    def to_dict(self) -> JsonMap:
-        """Serialize the prerequisite result in canonical form."""
-        return {
-            "index": self.index,
-            "prerequisite_type": self.prerequisite_type,
-            "field_name": self.field_name,
-            **super().to_dict(),
-        }
-
-    @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> "PrerequisiteResult":
-        """Reconstruct a prerequisite result from serialized data."""
-        owner = cls.__name__
-        fields = cls._verdict_fields(data)
         return cls(
-            index=_required_field(data, "index", owner),
-            prerequisite_type=_required_string(data, "prerequisite_type", owner),
-            field_name=_required_string(data, "field_name", owner),
-            **fields,
+            code=_required_string(payload, "code", owner),
+            message=_required_string(payload, "message", owner),
+            details=_optional_mapping_from_data(payload, "details", owner),
         )
 
 
 @dataclass(frozen=True)
-class ActionAdmissibilityResult:
-    """Whether an action is admissible in the real world, and why.
+class TransitionResult:
+    """The outcome of one step: its record if applied, its failure if not.
 
-    ``coexistence`` always holds the temporal then the spatial check;
-    ``prerequisites`` holds one result per declared prerequisite, in
-    declaration order. The overall :attr:`admissible` is derived, never
-    stored: ``False`` if any check is ``False``, else ``None`` if any is
-    ``None``, else ``True``. A result without its two coexistence checks is
-    refused, so an empty result can never read as admissible.
+    ``step`` is the clock value the step ran at. Exactly one of ``record``
+    (the step was applied and recorded; the clock is now ``step + 1``) and
+    ``failure`` (the world is unchanged) is set.
     """
 
-    action_id: str
-    coexistence: tuple[CoexistenceCheck, ...]
-    prerequisites: tuple[PrerequisiteResult, ...] = ()
+    step: int
+    record: Optional[TransitionRecord] = None
+    failure: Optional[TransitionFailure] = None
 
     def __post_init__(self) -> None:
-        _require_text(self.action_id, "ActionAdmissibilityResult action_id")
-        object.__setattr__(self, "coexistence", tuple(self.coexistence))
-        object.__setattr__(self, "prerequisites", tuple(self.prerequisites))
-        for check in self.coexistence:
-            if not isinstance(check, CoexistenceCheck):
+        _require_count(self.step, "TransitionResult step")
+        if (self.record is None) == (self.failure is None):
+            raise ValueError("A TransitionResult has either a record or a failure")
+        if self.record is not None:
+            if not isinstance(self.record, TransitionRecord):
                 raise TypeError(
-                    "ActionAdmissibilityResult coexistence entries must be "
-                    f"CoexistenceCheck, got {type(check).__name__}"
+                    "TransitionResult record must be a TransitionRecord, "
+                    f"got {type(self.record).__name__}"
                 )
-        for prerequisite in self.prerequisites:
-            if not isinstance(prerequisite, PrerequisiteResult):
-                raise TypeError(
-                    "ActionAdmissibilityResult prerequisites entries must be "
-                    f"PrerequisiteResult, got {type(prerequisite).__name__}"
+            if self.record.step != self.step:
+                raise ValueError(
+                    f"The record is for step {self.record.step}, "
+                    f"not for step {self.step}"
                 )
-        names = tuple(check.check for check in self.coexistence)
-        if names != COEXISTENCE_CHECKS:
-            raise ValueError(
-                "ActionAdmissibilityResult needs exactly the coexistence checks "
-                f"{list(COEXISTENCE_CHECKS)} in that order, got {list(names)}"
-            )
-        positions = [prerequisite.index for prerequisite in self.prerequisites]
-        if positions != list(range(len(positions))):
-            raise ValueError(
-                "ActionAdmissibilityResult prerequisites must be listed in "
-                f"declaration order (indexes 0..n-1), got {positions}"
+        if self.failure is not None and not isinstance(self.failure, TransitionFailure):
+            raise TypeError(
+                "TransitionResult failure must be a TransitionFailure, "
+                f"got {type(self.failure).__name__}"
             )
 
     @property
-    def admissible(self) -> Optional[bool]:
-        """``False`` if any check failed, ``None`` if any is undetermined."""
-        verdicts = (*self.coexistence, *self.prerequisites)
-        if any(verdict.satisfied is False for verdict in verdicts):
-            return False
-        if any(verdict.satisfied is None for verdict in verdicts):
-            return None
-        return True
+    def applied(self) -> bool:
+        """Whether the step was applied to the world."""
+        return self.record is not None
 
     def to_dict(self) -> JsonMap:
-        """Serialize the result in canonical, deterministic form."""
+        """Serialize the result in canonical form."""
         return {
-            "action_id": self.action_id,
-            "admissible": self.admissible,
-            "coexistence": [check.to_dict() for check in self.coexistence],
-            "prerequisites": [
-                prerequisite.to_dict() for prerequisite in self.prerequisites
-            ],
+            "step": self.step,
+            "applied": self.applied,
+            "record": None if self.record is None else self.record.to_dict(),
+            "failure": None if self.failure is None else self.failure.to_dict(),
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> "ActionAdmissibilityResult":
-        """Reconstruct a result from serialized data.
+    def from_dict(cls, data: Mapping[str, Any]) -> "TransitionResult":
+        """Reconstruct a result; raises ``TypeError`` / ``ValueError`` only.
 
-        ``admissible`` is derived from the checks. A payload that states it
-        must agree with them: a claim of ``true`` over a failed check is
-        refused, not believed.
-
-        Raises:
-            TypeError: If the payload or one of its fields has a wrong type.
-            ValueError: If a required key is missing, a value is refused or the
-                stated ``admissible`` contradicts the checks.
+        A stated ``applied`` must agree with what the payload holds.
         """
         owner = cls.__name__
         payload = _require_mapping_payload(data)
+        raw_record = _optional_field(payload, "record")
+        raw_failure = _optional_field(payload, "failure")
         result = cls(
-            action_id=_required_string(payload, "action_id", owner),
-            coexistence=tuple(
-                CoexistenceCheck.from_dict(item)
-                for item in _nested_list_from_data(payload, "coexistence")
+            step=_required_field(payload, "step", owner),
+            record=(
+                None if raw_record is None else TransitionRecord.from_dict(raw_record)
             ),
-            prerequisites=tuple(
-                PrerequisiteResult.from_dict(item)
-                for item in _nested_list_from_data(payload, "prerequisites")
+            failure=(
+                None
+                if raw_failure is None
+                else TransitionFailure.from_dict(raw_failure)
             ),
         )
-        if "admissible" in payload:
-            stated = _normalize_optional_bool(
-                payload["admissible"], field_name=f"{owner}.admissible"
+        stated = _optional_field(payload, "applied", result.applied)
+        if stated is not result.applied:
+            raise ValueError(
+                f"{owner}: 'applied' is {stated!r} but the payload holds "
+                f"{'a record' if result.applied else 'a failure'}"
             )
-            if stated is not result.admissible:
-                raise ValueError(
-                    f"{owner}: 'admissible' is {stated!r} but its checks give "
-                    f"{result.admissible!r}"
-                )
         return result
 
+    def to_llm_view(self) -> JsonMap:
+        """A compact view of the step for an AI reader (P-6).
+
+        Objective: this is what happened in the world, not what an actor
+        perceives of it (P-5).
+        """
+        return {
+            "kind": "transition_result",
+            "epistemic_status": "certain",
+            "step": self.step,
+            "applied": self.applied,
+            "record": None if self.record is None else self.record.to_llm_view(),
+            "failure": None if self.failure is None else self.failure.to_dict(),
+        }
+
 
 # ---------------------------------------------------------------------------
-# Prerequisite evaluators
+# Application to the world
 # ---------------------------------------------------------------------------
 
 
-class PrerequisiteEvaluator(ABC):
-    """Evaluates the prerequisites of one ``prerequisite_type`` against the world.
+class _StepFailure(Exception):
+    """A step cannot be applied in full; carries the failure to report."""
 
-    An evaluator is registered on a tool under the type it handles (AM-4). It
-    reads the **real** world (P-5) and must not modify it. It receives no
-    authority token, which keeps the registry and graphs of a world in
-    authority mode out of its reach, but not the attributes of the objects it
-    reads: leaving those alone is its contract. It returns a
-    :class:`AdmissibilityVerdict`:
+    def __init__(self, code: str, message: str, details: Optional[JsonMap] = None):
+        super().__init__(message)
+        self.failure = TransitionFailure(code, message, details or {})
 
-    * ``True`` / ``False`` only when the world settles the question;
-    * ``None`` (with a diagnostic) when it cannot, for instance because the
-      prerequisite carries a value the evaluator cannot read.
 
-    An evaluator that raises is not trusted to have said yes: the tool turns
-    the failure into an undetermined verdict.
+class _WorldSimulation:
+    """Applies effect deltas to a copy of the world's state, then commits.
+
+    Memberships, stock quantities and context are simulated, so a step that
+    turns out impossible (a stock below zero) changes nothing. Commit then
+    replays the writes on the world, with the token; every check has already
+    passed, so it does not fail halfway.
     """
 
-    @abstractmethod
-    def evaluate(
-        self,
-        prerequisite: ActionPrerequisite,
-        action: Action,
-        world: World,
-    ) -> AdmissibilityVerdict:
-        """Evaluate one prerequisite of *action* against *world*."""
+    def __init__(self, world: World) -> None:
+        self._world = world
+        self._held = {
+            (membership.object_id, membership.space_id, membership.role)
+            for membership in world.space_object_graph.object_memberships
+        }
+        self._membership_writes: list[tuple[str, tuple[str, str, str]]] = []
+        self._stock: dict[str, float] = {}
+        self._stock_before: dict[str, float] = {}
+        self._context: dict[str, Any] = {}
 
+    # DeltaApplier ---------------------------------------------------------
 
-def _occupies(world: World, object_id: str, space_id: str) -> bool:
-    """Whether *object_id* is present (role ``occupies``) in *space_id*."""
-    return any(
-        membership.object_id == object_id
-        and membership.space_id == space_id
-        and membership.role == DEFAULT_MEMBERSHIP_ROLE
-        for membership in world.space_object_graph.object_memberships
-    )
+    def remove_membership(self, delta: EffectDelta) -> int:
+        """Remove the membership if the (simulated) world holds it."""
+        key = (str(delta.resource_id), str(delta.space_id), str(delta.role))
+        if key not in self._held:
+            return 0
+        self._held.discard(key)
+        self._membership_writes.append(("remove", key))
+        return 1
 
+    def add_membership(self, delta: EffectDelta) -> bool:
+        """Add the membership unless it is already held."""
+        key = (str(delta.resource_id), str(delta.space_id), str(delta.role))
+        if key in self._held:
+            return False
+        self._held.add(key)
+        self._membership_writes.append(("add", key))
+        return True
 
-class ResourcePrerequisiteEvaluator(PrerequisiteEvaluator):
-    """Presence and quantity of a resource in the action's space.
+    def apply_stock_delta(self, delta: EffectDelta) -> None:
+        """Accumulate the signed quantity on the simulated stock."""
+        resource_id = str(delta.resource_id)
+        if resource_id not in self._stock:
+            resource = self._world.model_registry.get(resource_id)
+            try:
+                before = resource.quantity  # type: ignore[union-attr]
+            except (AttributeError, TypeError, ValueError) as exc:
+                raise _StepFailure(
+                    "STOCK-UNREADABLE",
+                    f"The quantity of resource {resource_id!r} cannot be read: {exc}",
+                    {"resource_id": resource_id},
+                ) from exc
+            self._stock_before[resource_id] = before
+            self._stock[resource_id] = before
+        self._stock[resource_id] += delta.quantity
 
-    Convention of a ``resource`` prerequisite:
+    def update_context(self, delta: EffectDelta) -> None:
+        """Merge the updates into the simulated context."""
+        self._context.update(dict(delta.updates))
 
-    * ``field_name`` is the id of the resource;
-    * ``required_value`` is the minimum quantity, or ``None`` for presence only.
+    # ----------------------------------------------------------------------
 
-    The resource must be registered in the world as a
-    :class:`~ometeotl_core.model.resources.Resource` (``False`` otherwise) and
-    be present in ``action.space_id``: a membership with the role ``occupies``,
-    the presence of the resource and the role an effect moves when it names
-    none (``False`` otherwise). A domain that gives another role a meaning
-    (``controls``...) registers its own evaluator. With a
-    required value, ``Resource.quantity`` must be at least that value.
+    def check(self) -> None:
+        """Refuse the step if a stock would not be a quantity commit can write.
 
-    A required value or a stored quantity that is no finite number gives
-    ``None``: the question cannot be settled, and a comparison is never
-    guessed. A ``bool`` is not a number.
-    """
-
-    def evaluate(
-        self,
-        prerequisite: ActionPrerequisite,
-        action: Action,
-        world: World,
-    ) -> AdmissibilityVerdict:
-        resource_id = prerequisite.field_name
-        space_id = action.space_id
-        details: JsonMap = {"resource_id": resource_id, "space_id": space_id}
-
-        resource = world.model_registry.get(resource_id)
-        if not isinstance(resource, Resource):
-            reason = (
-                "is not registered in the world"
-                if resource is None
-                else f"is registered as {resource.object_type!r}, not as a resource"
+        Every value commit writes is checked here, before the first write: a
+        stock below zero or beyond float range (``inf``) fails the step, so
+        commit cannot stop halfway.
+        """
+        overflow = {
+            resource_id: str(quantity)
+            for resource_id, quantity in sorted(self._stock.items())
+            if not math.isfinite(quantity)
+        }
+        if overflow:
+            raise _StepFailure(
+                "STOCK-OVERFLOW",
+                "The step would leave a stock beyond float range: "
+                + ", ".join(f"{rid}={qty}" for rid, qty in overflow.items()),
+                {"stocks": overflow},
             )
-            return AdmissibilityVerdict(
-                False,
-                "RESOURCE-UNKNOWN",
-                f"Resource {resource_id!r} {reason}",
-                details,
+        negative = {
+            resource_id: quantity
+            for resource_id, quantity in sorted(self._stock.items())
+            if quantity < 0
+        }
+        if negative:
+            raise _StepFailure(
+                "STOCK-NEGATIVE",
+                "The step would leave a stock below zero: "
+                + ", ".join(f"{rid}={qty}" for rid, qty in negative.items()),
+                {"stocks": negative},
             )
-        if not _occupies(world, resource_id, space_id):
-            return AdmissibilityVerdict(
-                False,
-                "RESOURCE-NOT-IN-SPACE",
-                f"Resource {resource_id!r} is not present in space {space_id!r}",
-                details,
+
+    def commit(self, authority_token: Optional[str]) -> None:
+        """Write the simulated changes to the world."""
+        graph = self._world.space_object_graph
+        for operation, (object_id, space_id, role) in self._membership_writes:
+            membership = SpaceObjectMembership(
+                object_id=object_id, space_id=space_id, role=role
             )
-
-        if prerequisite.required_value is None:
-            return AdmissibilityVerdict(
-                True,
-                "RESOURCE-PRESENT",
-                f"Resource {resource_id!r} is present in space {space_id!r}",
-                details,
+            if operation == "remove":
+                graph.remove_object_membership(
+                    membership, authority_token=authority_token
+                )
+            else:
+                graph.add_object_membership(membership, authority_token=authority_token)
+        for resource_id, quantity in sorted(self._stock.items()):
+            if quantity == self._stock_before[resource_id]:
+                continue  # unchanged: the stored value (5, or absent) stays as it is
+            self._world.set_resource_quantity(
+                resource_id, quantity, authority_token=authority_token
             )
-        return _compare_quantity(resource, prerequisite.required_value, details)
+        if self._context:
+            self._world.update_context(self._context, authority_token=authority_token)
 
 
-def _compare_quantity(
-    resource: Resource, required_value: Any, details: JsonMap
-) -> AdmissibilityVerdict:
-    """Compare the stored quantity of *resource* with a required minimum.
+@dataclass
+class _StepState:
+    """What one step has found so far; turned into a record or a failure."""
 
-    Either number may be unusable (a ``bool``, a string, NaN...): the verdict is
-    then ``None``, never a guess.
-    """
-    resource_id = resource.id
-    try:
-        required = _finite_float(required_value, "required_value")
-    except (TypeError, ValueError):
-        return AdmissibilityVerdict(
-            None,
-            "RESOURCE-INVALID-REQUIRED-VALUE",
-            f"The required quantity of resource {resource_id!r} is not a "
-            "finite number; the quantity cannot be compared",
-            {**details, "required_value_type": type(required_value).__name__},
+    step: int
+    simulation: _WorldSimulation
+    rejected: list[RejectedAction] = field(default_factory=list)
+    conflicts: tuple[Conflict, ...] = ()
+    applied: list[Action] = field(default_factory=list)
+    resolutions: tuple[PolicyResolution, ...] = ()
+    outcomes: list[JsonMap] = field(default_factory=list)
+
+    def failure(self, stop: _StepFailure) -> TransitionFailure:
+        """The failure, with the conflicts and rejections found before it."""
+        details = dict(stop.failure.details)
+        details["conflicts"] = [conflict.to_dict() for conflict in self.conflicts]
+        details["rejected"] = [entry.to_dict() for entry in self.rejected]
+        return TransitionFailure(stop.failure.code, stop.failure.message, details)
+
+    def record(self, policy_name: str) -> TransitionRecord:
+        """The record of the applied step (F-39)."""
+        return TransitionRecord(
+            self.step,
+            applied=(
+                *(RecordedAction(action) for action in self.applied),
+                *(
+                    RecordedAction(
+                        resolution.action,
+                        ResolutionOrigin(policy_name, resolution.resolves),
+                    )
+                    for resolution in self.resolutions
+                ),
+            ),
+            rejected=tuple(sorted(self.rejected, key=lambda entry: entry.action_id)),
+            metadata={
+                "conflicts": [conflict.to_dict() for conflict in self.conflicts],
+                "outcomes": self.outcomes,
+            },
         )
-    try:
-        available = resource.quantity
-    except (TypeError, ValueError):
-        stored = resource.attributes.get("quantity")
-        return AdmissibilityVerdict(
-            None,
-            "RESOURCE-INVALID-QUANTITY",
-            f"The stored quantity of resource {resource_id!r} is not a "
-            "finite number; the quantity cannot be compared",
-            {**details, "quantity_type": type(stored).__name__},
-        )
-    details = {**details, "required": required, "available": available}
-    if available >= required:
-        return AdmissibilityVerdict(
-            True,
-            "RESOURCE-QUANTITY-OK",
-            f"Resource {resource_id!r} has {available} (at least {required} "
-            "required)",
-            details,
-        )
-    return AdmissibilityVerdict(
-        False,
-        "RESOURCE-QUANTITY-INSUFFICIENT",
-        f"Resource {resource_id!r} has {available} ({required} required)",
-        details,
-    )
 
 
-def _has_tag(actor: Actor, name: str) -> bool:
-    """Whether *name* is one of the actor's tags.
-
-    Read from the stored list, not through ``Actor.tags``: a malformed ``tags``
-    (a string, say) must not be iterated into one tag per character.
-    """
-    tags = actor.attributes.get("tags")
-    return isinstance(tags, (list, tuple, set, frozenset)) and name in tags
-
-
-def _same_value(actual: Any, required: Any) -> bool:
-    """Equality in which a ``bool`` only equals a ``bool`` (``True`` is not ``1``)."""
-    if isinstance(actual, bool) or isinstance(required, bool):
-        return type(actual) is type(required) and actual == required
-    return bool(actual == required)
-
-
-class CapabilityPrerequisiteEvaluator(PrerequisiteEvaluator):
-    """A capability of the action's actor: one of its tags or attributes.
-
-    Convention of a ``capability`` prerequisite, read on the actor registered
-    under ``action.actor_id`` (``False`` if there is none):
-
-    * ``required_value`` is ``None``: ``field_name`` must be one of the actor's
-      tags, or the name of an attribute that is ``True``. An attribute that is
-      not a boolean is no flag (``"false"`` is not ``False``): the verdict is
-      ``None``, and the prerequisite should state a ``required_value``.
-    * ``required_value`` is given: the attribute ``field_name`` must exist and
-      equal it (a ``bool`` only equals a ``bool``); tags are not read.
-
-    Roles are not read: F-37 names attributes and tags. A domain that gives
-    roles a meaning registers its own evaluator.
-    """
-
-    def evaluate(
-        self,
-        prerequisite: ActionPrerequisite,
-        action: Action,
-        world: World,
-    ) -> AdmissibilityVerdict:
-        name = prerequisite.field_name
-        details: JsonMap = {"actor_id": action.actor_id, "field_name": name}
-
-        actor = world.model_registry.get(action.actor_id)
-        if not isinstance(actor, Actor):
-            return AdmissibilityVerdict(
-                False,
-                "CAPABILITY-UNKNOWN-ACTOR",
-                f"Actor {action.actor_id!r} is not registered in the world",
-                details,
-            )
-        if prerequisite.required_value is None:
-            return _flag_verdict(actor, name, details)
-        return _value_verdict(actor, name, prerequisite.required_value, details)
-
-
-def _flag_verdict(actor: Actor, name: str, details: JsonMap) -> AdmissibilityVerdict:
-    """A capability named by a tag or by an attribute that is ``True``."""
-    if _has_tag(actor, name):
-        return AdmissibilityVerdict(
-            True,
-            "CAPABILITY-TAG",
-            f"Actor {actor.id!r} has the tag {name!r}",
-            details,
-        )
-    flag = actor.attributes.get(name)
-    if flag is True:
-        return AdmissibilityVerdict(
-            True,
-            "CAPABILITY-FLAG",
-            f"Actor {actor.id!r} has the attribute {name!r} set",
-            details,
-        )
-    if flag is not None and not isinstance(flag, bool):
-        return AdmissibilityVerdict(
-            None,
-            "CAPABILITY-NOT-A-FLAG",
-            f"Attribute {name!r} of actor {actor.id!r} is not a boolean flag; "
-            "state the required value to compare it",
-            {**details, "attribute_type": type(flag).__name__},
-        )
-    return AdmissibilityVerdict(
-        False,
-        "CAPABILITY-ABSENT",
-        f"Actor {actor.id!r} has neither the tag {name!r} nor a true attribute "
-        "of that name",
-        details,
-    )
-
-
-def _value_verdict(
-    actor: Actor, name: str, required: Any, details: JsonMap
-) -> AdmissibilityVerdict:
-    """A capability named by an attribute that must have a given value."""
-    if isinstance(required, float) and not math.isfinite(required):
-        # NaN equals nothing: a mismatch would be a guess, as for a resource.
-        return AdmissibilityVerdict(
-            None,
-            "CAPABILITY-INVALID-REQUIRED-VALUE",
-            f"The required value of attribute {name!r} is not a finite number; "
-            "it cannot be compared",
-            details,
-        )
-    if name not in actor.attributes:
-        return AdmissibilityVerdict(
-            False,
-            "CAPABILITY-ABSENT",
-            f"Actor {actor.id!r} has no attribute {name!r}",
-            details,
-        )
-    if _same_value(actor.attributes[name], required):
-        return AdmissibilityVerdict(
-            True,
-            "CAPABILITY-VALUE-MATCH",
-            f"Attribute {name!r} of actor {actor.id!r} has the required value",
-            details,
-        )
-    return AdmissibilityVerdict(
-        False,
-        "CAPABILITY-VALUE-MISMATCH",
-        f"Attribute {name!r} of actor {actor.id!r} does not have the required value",
-        details,
-    )
-
-
-def default_prerequisite_evaluators() -> dict[str, PrerequisiteEvaluator]:
-    """A new registry holding the two evaluators the core provides.
-
-    A fresh dict on every call: a caller adds to it, or replaces a core type,
-    without touching what another tool uses.
-    """
+def _outcome_entry(action: Action, plan: EffectPlan, simulation: Any) -> JsonMap:
+    """Apply one plan to the simulation and describe what it did."""
+    outcome = apply_effect_plan(plan, simulation)
     return {
-        PREREQUISITE_RESOURCE: ResourcePrerequisiteEvaluator(),
-        PREREQUISITE_CAPABILITY: CapabilityPrerequisiteEvaluator(),
+        "action_id": action.id,
+        "effect_index": plan.effect_index,
+        "effect_type": plan.effect_type,
+        "resource_id": plan.resource_id,
+        "space_id": outcome.space_id,
+        "applied": outcome.applied,
+        "metadata": outcome.metadata,
     }
 
 
 # ---------------------------------------------------------------------------
-# Admissibility tool
+# Tools
 # ---------------------------------------------------------------------------
 
 
-#: Validator errors that say the world cannot tell, not that the check failed:
-#: a time that cannot be compared proves neither coexistence nor its absence.
-_UNDETERMINED_ERROR_CODES = frozenset({"TEMP-NORMALIZATION-FAILED"})
-
-
-def _check_from_validation(
-    check: str,
-    result: "ValidationResult",
-    *,
-    ok_code: str,
-    ok_message: str,
-) -> CoexistenceCheck:
-    """Read a validator's outcome as a tri-state coexistence check.
-
-    An error issue is ``False``, unless it only says the data cannot be
-    compared (``_UNDETERMINED_ERROR_CODES``); such an error, or a warning (the
-    validator could not prove coexistence), is ``None``; no issue, or only
-    information, is ``True``. The codes of every issue are kept in ``details``.
-    """
-    details: JsonMap = {"issue_codes": [issue.code for issue in result.issues]}
-    failures = [
-        issue for issue in result.errors if issue.code not in _UNDETERMINED_ERROR_CODES
-    ]
-    unsure = [
-        issue for issue in result.errors if issue.code in _UNDETERMINED_ERROR_CODES
-    ] + list(result.warnings)
-    if failures:
-        issue, satisfied = failures[0], False
-    elif unsure:
-        issue, satisfied = unsure[0], None
-    else:
-        return CoexistenceCheck(
-            check=check,
-            satisfied=True,
-            code=ok_code,
-            message=ok_message,
-            details=details,
-        )
-    return CoexistenceCheck(
-        check=check,
-        satisfied=satisfied,
-        code=issue.code,
-        message=issue.message,
-        details=details,
-    )
-
-
-def _coexistence_checks(
-    action: Action, world: World, interaction_time: Any
-) -> tuple[CoexistenceCheck, CoexistenceCheck]:
-    """Run the temporal (F-11) and spatial (F-12) checks with the validators.
-
-    The validators check nothing when an id they need is empty, and their
-    silence must not read as "coexists": an action without an actor or a space
-    is undetermined, and an action of another world fails the spatial check.
-    """
-    # Lazy import, like ``from_context`` and ``to_llm_view``: the validation
-    # package imports ``model``, so a module-level import here is circular.
-    from ometeotl_core.validation import (
-        SpatialValidator,
-        TemporalValidator,
-        ValidationContext,
-    )
-
-    context = ValidationContext.for_world(
-        world, actor_id=action.actor_id, interaction_time=interaction_time
-    )
-    if interaction_time is None:
-        # TemporalValidator checks nothing without a time; that silence must
-        # not read as "coexists".
-        temporal = CoexistenceCheck(
-            check=CHECK_TEMPORAL,
-            satisfied=None,
-            code="TEMP-NO-INTERACTION-TIME",
-            message=(
-                "No interaction time was given: the temporal coexistence of "
-                f"actor {action.actor_id!r} cannot be proven"
-            ),
-        )
-    elif not _is_id(action.actor_id):
-        temporal = _incomplete_action(CHECK_TEMPORAL, "TEMP-NO-ACTOR", "an actor")
-    else:
-        temporal = _check_from_validation(
-            CHECK_TEMPORAL,
-            TemporalValidator().validate(action, context),
-            ok_code="TEMP-OK",
-            ok_message=(
-                f"Actor {action.actor_id!r} coexists with interaction time "
-                f"{interaction_time!r}"
-            ),
-        )
-    if not _is_id(action.world_id):
-        spatial = _incomplete_action(CHECK_SPATIAL, "SPATIAL-NO-WORLD-ID", "a world")
-    elif action.world_id != world.id:
-        spatial = CoexistenceCheck(
-            check=CHECK_SPATIAL,
-            satisfied=False,
-            code="SPATIAL-WORLD-MISMATCH",
-            message=(
-                f"The action belongs to world {action.world_id!r}, "
-                f"not to world {world.id!r}"
-            ),
-            details={"action_world_id": action.world_id, "world_id": world.id},
-        )
-    elif not _is_id(action.actor_id) or not _is_id(action.space_id):
-        spatial = _incomplete_action(
-            CHECK_SPATIAL, "SPATIAL-NO-ACTOR-OR-SPACE", "an actor and a space"
-        )
-    else:
-        spatial = _check_from_validation(
-            CHECK_SPATIAL,
-            SpatialValidator().validate(action, context),
-            ok_code="SPATIAL-OK",
-            ok_message=(
-                f"Actor {action.actor_id!r} is present in space {action.space_id!r}"
-            ),
-        )
-    return temporal, spatial
-
-
-def _is_id(value: Any) -> bool:
-    """Whether *value* is a usable id: a non-empty string."""
-    return isinstance(value, str) and bool(value)
-
-
-def _incomplete_action(check: str, code: str, missing: str) -> CoexistenceCheck:
-    """The check cannot run: the action does not name what it needs."""
-    return CoexistenceCheck(
-        check=check,
-        satisfied=None,
-        code=code,
-        message=f"The action does not name {missing}: the check cannot be run",
-    )
-
-
-class ActionAdmissibilityTool(ABC):
-    """Contract for evaluating an action against the real world (F-37)."""
+class TransitionTool(ABC):
+    """Contract for applying one step of joint actions to the world (F-38)."""
 
     @abstractmethod
-    def evaluate(
+    def apply(
         self,
-        action: Action,
         world: World,
+        actions: Iterable[Action],
         *,
-        interaction_time: Any = WORLD_CLOCK,
-    ) -> ActionAdmissibilityResult:
-        """Evaluate whether *action* is admissible in *world*, without changing it."""
+        authority_token: Optional[str] = None,
+    ) -> TransitionResult:
+        """Apply the step atomically; the result says what happened."""
 
 
-class DefaultActionAdmissibilityTool(ActionAdmissibilityTool):
-    """Admissibility from the coexistence validators and a prerequisite registry.
+class DefaultTransitionTool(TransitionTool):
+    """Admissibility, then conflicts, then one atomic application (F-38).
 
-    The registry maps a ``prerequisite_type`` to the evaluator that handles it.
-    It starts with the core evaluators (``resource``, ``capability``); the
-    *evaluators* given here are added to it and replace a core type of the same
-    name. The tool copies what it receives, so later edits by the caller do not
-    reach it, and no registry is shared between tools.
-
-    The coexistence checks are not part of the registry: no registry content
-    can replace, skip or override them.
+    The admissibility tool, the conflict detector and the conflict policy are
+    injected; by default the core admissibility tool, the resource
+    over-consumption detector and the policy that rejects every conflicting
+    action. The tool keeps no state between steps; it is not thread-safe on
+    its own (use the authority command, which holds a lock).
     """
 
     def __init__(
-        self, evaluators: Optional[Mapping[str, PrerequisiteEvaluator]] = None
-    ) -> None:
-        registry = default_prerequisite_evaluators()
-        if evaluators is not None:
-            if not isinstance(evaluators, Mapping):
-                raise TypeError(
-                    "evaluators must be a mapping of prerequisite type to "
-                    f"evaluator, got {type(evaluators).__name__}"
-                )
-            for prerequisite_type, evaluator in evaluators.items():
-                _require_text(prerequisite_type, "evaluator prerequisite type")
-                if not isinstance(evaluator, PrerequisiteEvaluator):
-                    raise TypeError(
-                        f"The evaluator for {prerequisite_type!r} must be a "
-                        f"PrerequisiteEvaluator, got {type(evaluator).__name__}"
-                    )
-                registry[prerequisite_type] = evaluator
-        self._evaluators = registry
-
-    @property
-    def evaluators(self) -> Mapping[str, PrerequisiteEvaluator]:
-        """Read-only view of this tool's registry."""
-        return MappingProxyType(self._evaluators)
-
-    def evaluate(
         self,
-        action: Action,
-        world: World,
         *,
-        interaction_time: Any = WORLD_CLOCK,
-    ) -> ActionAdmissibilityResult:
-        """Evaluate *action* against *world* at *interaction_time*.
+        admissibility_tool: Optional[ActionAdmissibilityTool] = None,
+        conflict_detector: Optional[ConflictDetector] = None,
+        conflict_policy: Optional[ConflictPolicy] = None,
+    ) -> None:
+        self._admissibility = _injected(
+            admissibility_tool,
+            ActionAdmissibilityTool,
+            DefaultActionAdmissibilityTool,
+            "admissibility_tool",
+        )
+        self._detector = _injected(
+            conflict_detector,
+            ConflictDetector,
+            ResourceOverConsumptionDetector,
+            "conflict_detector",
+        )
+        self._policy = _injected(
+            conflict_policy, ConflictPolicy, RejectConflictsPolicy, "conflict_policy"
+        )
 
-        By default the interaction time is the world's clock (F-39), so the
-        validity windows it is compared with are in steps. A caller may give
-        another time; an explicit ``None`` leaves the temporal check
-        undetermined, never passed. The world is only read.
+    def apply(
+        self,
+        world: World,
+        actions: Iterable[Action],
+        *,
+        authority_token: Optional[str] = None,
+    ) -> TransitionResult:
+        """Apply the actions of the current step to *world*, all or nothing.
 
         Raises:
-            TypeError: If *action* is not an ``Action`` or *world* not a
-                ``World``. A malformed prerequisite is reported, not raised.
+            TypeError: If *world* is not a ``World`` or an action not an
+                ``Action``.
+            ValueError: If two actions share an id.
+            PermissionError: In authority mode, without the token; nothing is
+                evaluated then.
         """
-        if not isinstance(action, Action):
-            raise TypeError(f"action must be an Action, got {type(action).__name__}")
         if not isinstance(world, World):
             raise TypeError(f"world must be a World, got {type(world).__name__}")
-        prerequisites = [
-            self._evaluate_prerequisite(index, prerequisite, action, world)
-            for index, prerequisite in enumerate(action.prerequisites)
-        ]
-        if interaction_time is WORLD_CLOCK:
-            interaction_time = world.clock
-        return ActionAdmissibilityResult(
-            action_id=action.id,
-            coexistence=_coexistence_checks(action, world, interaction_time),
-            prerequisites=tuple(prerequisites),
-        )
+        ordered = _canonical_actions(actions)
+        world.check_authority_token(authority_token)
+        state = _StepState(step=world.clock, simulation=_WorldSimulation(world))
+        try:
+            self._run(state, ordered, world)
+        except _StepFailure as stop:
+            return TransitionResult(step=state.step, failure=state.failure(stop))
+        # Built before any write: a record that cannot be built changes nothing.
+        record = state.record(self._policy.name)
+        state.simulation.commit(authority_token)
+        world.record_step(record, authority_token=authority_token)
+        return TransitionResult(step=state.step, record=record)
 
-    def _evaluate_prerequisite(
+    def _run(
+        self, state: "_StepState", ordered: Sequence[Action], world: World
+    ) -> None:
+        """Every stage of the step, on the simulation; raises ``_StepFailure``."""
+        admitted, plans = self._admit(ordered, world, state.rejected)
+        state.conflicts = self._detect(world, admitted, plans)
+        decision = self._decide(state.conflicts, admitted, world)
+        state.applied, state.resolutions = self._settle(
+            decision, admitted, ordered, state.rejected
+        )
+        resolution_plans = self._admit_resolutions(state.resolutions, world)
+        for action in state.applied:
+            for plan in plans[action.id]:
+                state.outcomes.append(_outcome_entry(action, plan, state.simulation))
+        for resolution in state.resolutions:
+            for plan in resolution_plans[resolution.action.id]:
+                state.outcomes.append(
+                    _outcome_entry(resolution.action, plan, state.simulation)
+                )
+        state.simulation.check()
+
+    # Steps ----------------------------------------------------------------
+
+    def _admit(
         self,
-        index: int,
-        prerequisite: Any,
-        action: Action,
+        ordered: Sequence[Action],
         world: World,
-    ) -> PrerequisiteResult:
-        """Give one prerequisite to its evaluator; never report a silent pass.
+        rejected: list[RejectedAction],
+    ) -> tuple[list[Action], dict[str, tuple[EffectPlan, ...]]]:
+        """Keep the actions whose admissibility is True and whose effects plan."""
+        admitted: list[Action] = []
+        plans: dict[str, tuple[EffectPlan, ...]] = {}
+        for action in ordered:
+            result = self._evaluate(action, world)
+            if result.admissible is not True:
+                rejected.append(_inadmissible(action, result))
+                continue
+            try:
+                plans[action.id] = _checked_plans(action, world)
+            except (TypeError, ValueError) as exc:
+                rejected.append(
+                    RejectedAction(
+                        action,
+                        "EFFECT-INVALID",
+                        f"The effects of action {action.id!r} cannot be applied: {exc}",
+                    )
+                )
+                continue
+            admitted.append(action)
+        return admitted, plans
 
-        A malformed prerequisite (not an ``ActionPrerequisite``, or a type or
-        field name that is not a string) is undetermined, like a failing
-        evaluator: one bad entry must not abort the evaluation of the action.
-        """
-        malformed = _malformation(prerequisite)
-        if malformed is not None:
-            return PrerequisiteResult(
-                index=index,
-                prerequisite_type=_text_or_empty(
-                    getattr(prerequisite, "prerequisite_type", "")
-                ),
-                field_name=_text_or_empty(getattr(prerequisite, "field_name", "")),
-                satisfied=None,
-                code="PREREQ-MALFORMED",
-                message=f"Action prerequisite {index} is malformed: {malformed}",
+    def _evaluate(self, action: Action, world: World) -> ActionAdmissibilityResult:
+        """Run the injected admissibility tool; a failure or a wrong answer stops."""
+        try:
+            result = self._admissibility.evaluate(action, world)
+        except Exception as exc:  # noqa: BLE001 - injected code: the step stops
+            raise _StepFailure(
+                "ADMISSIBILITY-ERROR",
+                f"The admissibility tool raised {type(exc).__name__} on action "
+                f"{action.id!r}: {exc}",
+                {"action_id": action.id},
+            ) from exc
+        if not isinstance(result, ActionAdmissibilityResult) or (
+            result.action_id != action.id
+        ):
+            raise _StepFailure(
+                "ADMISSIBILITY-ERROR",
+                f"The admissibility tool did not return the result of action "
+                f"{action.id!r}",
+                {"action_id": action.id},
             )
-        prerequisite_type = prerequisite.prerequisite_type
-        evaluator = self._evaluators.get(prerequisite_type)
-        if evaluator is None:
-            verdict = AdmissibilityVerdict(
-                None,
-                "PREREQ-UNKNOWN-TYPE",
-                f"No evaluator is registered for prerequisite type "
-                f"{prerequisite_type!r}: it stays undetermined",
-                {"registered_types": sorted(self._evaluators)},
+        return result
+
+    def _detect(
+        self,
+        world: World,
+        admitted: Sequence[Action],
+        plans: Mapping[str, tuple[EffectPlan, ...]],
+    ) -> tuple[Conflict, ...]:
+        """Run the injected detector; a failure or a wrong answer stops the step."""
+        try:
+            found = tuple(
+                self._detector.detect(world, tuple(admitted), MappingProxyType(plans))
             )
-        else:
-            verdict = _run_evaluator(evaluator, prerequisite, action, world)
-        return PrerequisiteResult(
-            index=index,
-            prerequisite_type=prerequisite_type,
-            field_name=prerequisite.field_name,
-            satisfied=verdict.satisfied,
-            code=verdict.code,
-            message=verdict.message,
-            details=verdict.details,
+        except Exception as exc:  # noqa: BLE001 - injected code: the step stops
+            raise _StepFailure(
+                "DETECTOR-ERROR",
+                f"The conflict detector raised {type(exc).__name__}: {exc}",
+            ) from exc
+        known = {action.id for action in admitted}
+        for conflict in found:
+            if (
+                not isinstance(conflict, Conflict)
+                or not set(conflict.action_ids) <= known
+            ):
+                raise _StepFailure(
+                    "DETECTOR-INVALID",
+                    "The conflict detector returned something other than conflicts "
+                    "among the admitted actions",
+                )
+        return found
+
+    def _decide(
+        self,
+        conflicts: Sequence[Conflict],
+        admitted: Sequence[Action],
+        world: World,
+    ) -> PolicyDecision:
+        """Ask the injected policy, only when there are conflicts."""
+        if not conflicts:
+            return PolicyDecision()
+        try:
+            decision = self._policy.resolve(tuple(conflicts), tuple(admitted), world)
+        except Exception as exc:  # noqa: BLE001 - injected code: the step stops
+            raise _StepFailure(
+                "POLICY-ERROR",
+                f"The conflict policy raised {type(exc).__name__}: {exc}",
+            ) from exc
+        if not isinstance(decision, PolicyDecision):
+            raise _StepFailure(
+                "POLICY-INVALID",
+                "The conflict policy returned "
+                f"{type(decision).__name__}, not a PolicyDecision",
+            )
+        if decision.resolutions:
+            # The name is the origin recorded with every resolution action.
+            name = self._policy.name
+            if not isinstance(name, str) or not name:
+                raise _StepFailure(
+                    "POLICY-INVALID",
+                    "A policy that adds resolution actions needs a non-empty name, "
+                    f"got {name!r}",
+                )
+        return decision
+
+    @staticmethod
+    def _settle(
+        decision: PolicyDecision,
+        admitted: Sequence[Action],
+        submitted: Sequence[Action],
+        rejected: list[RejectedAction],
+    ) -> tuple[list[Action], tuple[PolicyResolution, ...]]:
+        """Apply the policy's rejections; check its resolution actions."""
+        by_id = {action.id: action for action in admitted}
+        for rejection in decision.rejected:
+            if rejection.action_id not in by_id:
+                raise _StepFailure(
+                    "POLICY-INVALID",
+                    f"The conflict policy rejects {rejection.action_id!r}, "
+                    "which is not an admitted action of this step",
+                )
+            rejected.append(
+                RejectedAction(
+                    by_id[rejection.action_id],
+                    rejection.code,
+                    rejection.message,
+                    rejection.details,
+                )
+            )
+        rejected_ids = {rejection.action_id for rejection in decision.rejected}
+        submitted_ids = {action.id for action in submitted}
+        for resolution in decision.resolutions:
+            try:
+                _require_json_safe(
+                    resolution.action.to_dict(),
+                    f"Resolution action {resolution.action.id!r}",
+                )
+            except (TypeError, ValueError) as exc:
+                raise _StepFailure(
+                    "POLICY-INVALID",
+                    f"A resolution action cannot be recorded: {exc}",
+                ) from exc
+            if resolution.action.id in submitted_ids:
+                raise _StepFailure(
+                    "POLICY-INVALID",
+                    f"Resolution action {resolution.action.id!r} reuses the id of "
+                    "an action of this step",
+                )
+            if not set(resolution.resolves) <= set(by_id):
+                raise _StepFailure(
+                    "POLICY-INVALID",
+                    f"Resolution action {resolution.action.id!r} resolves actions "
+                    "that are not admitted actions of this step",
+                )
+        applied = [action for action in admitted if action.id not in rejected_ids]
+        resolutions = tuple(
+            sorted(decision.resolutions, key=lambda resolution: resolution.action.id)
         )
+        return applied, resolutions
+
+    def _admit_resolutions(
+        self, resolutions: Sequence[PolicyResolution], world: World
+    ) -> dict[str, tuple[EffectPlan, ...]]:
+        """A resolution action must be admissible, or the whole step fails."""
+        plans: dict[str, tuple[EffectPlan, ...]] = {}
+        for resolution in resolutions:
+            action = resolution.action
+            result = self._evaluate(action, world)
+            if result.admissible is not True:
+                raise _StepFailure(
+                    "RESOLUTION-INADMISSIBLE",
+                    f"Resolution action {action.id!r} is not admissible: the step "
+                    "cannot be applied in full",
+                    {"action_id": action.id, "admissibility": result.to_dict()},
+                )
+            try:
+                plans[action.id] = _checked_plans(action, world)
+            except (TypeError, ValueError) as exc:
+                raise _StepFailure(
+                    "RESOLUTION-EFFECT-INVALID",
+                    f"The effects of resolution action {action.id!r} cannot be "
+                    f"applied: {exc}",
+                    {"action_id": action.id},
+                ) from exc
+        return plans
 
 
-def _malformation(prerequisite: Any) -> Optional[str]:
-    """Say what is wrong with *prerequisite*, or ``None`` if it is well formed."""
-    if not isinstance(prerequisite, ActionPrerequisite):
-        return f"{type(prerequisite).__name__} is not an ActionPrerequisite"
-    for name in ("prerequisite_type", "field_name"):
-        value = getattr(prerequisite, name)
-        if not isinstance(value, str):
-            return f"its {name} is a {type(value).__name__}, not a string"
-    return None
+def _injected(value: Any, contract: type, default: type, name: str) -> Any:
+    """The injected collaborator, checked against its contract, or the default."""
+    if value is None:
+        return default()
+    if not isinstance(value, contract):
+        raise TypeError(
+            f"{name} must be a {contract.__name__}, got {type(value).__name__}"
+        )
+    return value
 
 
-def _text_or_empty(value: Any) -> str:
-    """*value* if it is a string, else ``""`` (what a result can report)."""
-    return value if isinstance(value, str) else ""
+def _canonical_actions(actions: Iterable[Action]) -> list[Action]:
+    """The actions sorted by id; refuses anything else and duplicate ids.
 
-
-def _run_evaluator(
-    evaluator: PrerequisiteEvaluator,
-    prerequisite: ActionPrerequisite,
-    action: Action,
-    world: World,
-) -> AdmissibilityVerdict:
-    """Run an evaluator; a failure or a wrong answer is undetermined.
-
-    The evaluator is injected code and the prerequisite it reads is data from
-    outside: one malformed prerequisite must not abort the evaluation of an
-    action (nor, later, the step of every other actor), and must never read as
-    satisfied. The failure is reported, with the exception type, as ``None``.
+    Every action must export as plain JSON: the history records each one,
+    applied or rejected, so an action no export can write is the caller's
+    error, refused before anything is evaluated.
     """
-    prerequisite_type = prerequisite.prerequisite_type
-    try:
-        verdict = evaluator.evaluate(prerequisite, action, world)
-    except Exception as exc:  # noqa: BLE001 - injected code, hostile prerequisite
-        return AdmissibilityVerdict(
-            None,
-            "PREREQ-EVALUATOR-ERROR",
-            f"The evaluator for prerequisite type {prerequisite_type!r} raised "
-            f"{type(exc).__name__}: {exc}",
-            {"exception_type": type(exc).__name__},
+    if isinstance(actions, (str, bytes, Mapping)):
+        raise TypeError(
+            f"actions must be a list of Action, got {type(actions).__name__}"
         )
-    if not isinstance(verdict, AdmissibilityVerdict):
-        return AdmissibilityVerdict(
-            None,
-            "PREREQ-INVALID-EVALUATION",
-            f"The evaluator for prerequisite type {prerequisite_type!r} returned "
-            f"{type(verdict).__name__} instead of an AdmissibilityVerdict",
-            {"returned_type": type(verdict).__name__},
+    ordered = list(actions)
+    for action in ordered:
+        if not isinstance(action, Action):
+            raise TypeError(
+                f"actions must be Action objects, got {type(action).__name__}"
+            )
+        _require_json_safe(action.to_dict(), f"Action {action.id!r}")
+    ids = [action.id for action in ordered]
+    if len(set(ids)) != len(ids):
+        raise ValueError(
+            "Two actions of the step share an id: "
+            f"{sorted({i for i in ids if ids.count(i) > 1})}"
         )
-    try:
-        # Checked again: the evaluator may have edited ``details`` after
-        # building the verdict, which would break the export (F-37).
-        return AdmissibilityVerdict(
-            verdict.satisfied, verdict.code, verdict.message, verdict.details
-        )
-    except (TypeError, ValueError) as exc:
-        return AdmissibilityVerdict(
-            None,
-            "PREREQ-INVALID-EVALUATION",
-            f"The evaluator for prerequisite type {prerequisite_type!r} returned "
-            f"a verdict that cannot be kept: {exc}",
-            {"exception_type": type(exc).__name__},
-        )
+    return sorted(ordered, key=lambda action: action.id)
+
+
+def _checked_plans(action: Action, world: World) -> tuple[EffectPlan, ...]:
+    """Plan an action against the world; an effect that cannot plan raises.
+
+    ``TypeError`` / ``ValueError`` (an empty resource id, say) reject the
+    action, or fail the step for a resolution action.
+    """
+    return plan_world_effects(action, world)
+
+
+def _inadmissible(action: Action, result: ActionAdmissibilityResult) -> RejectedAction:
+    """The rejection of an action whose admissibility is not True."""
+    verdict = "not admissible" if result.admissible is False else "undetermined"
+    failing = [
+        check.code
+        for check in (*result.coexistence, *result.prerequisites)
+        if check.satisfied is not True
+    ]
+    return RejectedAction(
+        action,
+        "INADMISSIBLE",
+        f"Action {action.id!r} is {verdict}: {', '.join(failing)}",
+        {"admissibility": result.to_dict()},
+    )

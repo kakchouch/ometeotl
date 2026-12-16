@@ -26,12 +26,16 @@ from .base import (
     _base_kwargs_from_typed_payload,
     _context_payload,
     _dict_from_data,
+    _finite_float,
     _generate_from_context,
     _optional_field,
+    _plain_json_mapping,
     _require_non_empty,
+    _write_past_guard,
 )
 from .history import TransitionRecord, WorldHistory
 from .registry import WorldModelRegistry
+from .resources import Resource
 from .space_relations import SpaceRelation, SpaceRelationGraph
 from .spaces import (
     Space,
@@ -140,6 +144,17 @@ class World(Space):
             candidate.encode("utf-8", "surrogatepass"),
             expected.encode("utf-8", "surrogatepass"),
         )
+
+    def check_authority_token(self, authority_token: Optional[str]) -> None:
+        """Raise unless *authority_token* may mutate this world now.
+
+        Lets a tool that will write several times refuse before any work,
+        rather than at its first write.
+
+        Raises:
+            PermissionError: In authority mode, without the right token.
+        """
+        self._assert_mutation_allowed(authority_token)
 
     def release_mutation_guard(self) -> None:
         """A world released by its owner goes back to guarding itself."""
@@ -263,6 +278,56 @@ class World(Space):
             role=role,
             authority_token=authority_token,
         )
+
+    # --- Writes of the objective transition (F-38) ---------------------------
+
+    def set_resource_quantity(
+        self,
+        resource_id: ObjectId,
+        quantity: float,
+        authority_token: Optional[str] = None,
+    ) -> None:
+        """Set the stock quantity of a registered resource.
+
+        The quantity is a finite number of at least 0, read strictly (a
+        ``bool`` or a string is refused). In authority mode it needs the
+        token; it is the only way to change the attribute then, since the
+        resource's own attributes refuse a direct edit.
+
+        Raises:
+            PermissionError: In authority mode, without the token.
+            ValueError: If *resource_id* is not a registered ``Resource``, or
+                the quantity is negative or not finite.
+            TypeError: If the quantity is not a real number.
+        """
+        self._assert_mutation_allowed(authority_token)
+        resource = self.model_registry.get(resource_id)
+        if not isinstance(resource, Resource):
+            raise ValueError(
+                f"{resource_id!r} is not a resource registered in the world"
+            )
+        value = _finite_float(quantity, f"Quantity of resource {resource_id!r}")
+        if value < 0:
+            raise ValueError(f"Quantity of resource {resource_id!r} cannot be negative")
+        _write_past_guard(resource.attributes, "quantity", value)
+
+    def update_context(
+        self,
+        updates: Mapping[str, Any],
+        authority_token: Optional[str] = None,
+    ) -> None:
+        """Merge plain-JSON *updates* into the world's context.
+
+        The values are copied; what no export could write (a set, an object,
+        NaN) is refused before anything is written.
+
+        Raises:
+            PermissionError: In authority mode, without the token.
+            TypeError / ValueError: If *updates* is not a mapping of plain JSON.
+        """
+        self._assert_mutation_allowed(authority_token)
+        for key, value in _plain_json_mapping(updates, "context updates").items():
+            _write_past_guard(self.context, key, value)
 
     # --- Clock and history (F-39) -------------------------------------------
 

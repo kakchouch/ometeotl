@@ -592,3 +592,16 @@ def test_projection_context_is_detached_from_action_and_plan():
     projected = projection.projected_state.perception
     projected.context["k"]["n"] = 99
     assert action.state_changes["context_updates"]["k"] == {"n": 1}
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda: ResourceEffect("", "consume"),
+        lambda: ResourceEffect.from_dict({"resource_id": "", "effect_type": "consume"}),
+    ],
+)
+def test_resource_effect_needs_a_resource(build):
+    """An empty resource id is refused when built, not later at planning."""
+    with pytest.raises(ValueError):
+        build()

@@ -154,7 +154,7 @@ class LLMViewBuilder:
                 # Format relations as ID references
                 reality["relations"] = {
                     key: sorted(str(rel_id) for rel_id in rel_ids)
-                    for key, rel_ids in relations.items()
+                    for key, rel_ids in sorted(relations.items())
                     if rel_ids
                 }
 

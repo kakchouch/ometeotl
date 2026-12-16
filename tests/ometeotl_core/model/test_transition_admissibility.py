@@ -256,13 +256,24 @@ def test_an_explicit_none_time_stays_undetermined(world):
     assert result.admissible is None
 
 
-def test_actor_without_validity_is_undetermined(world):
-    """A warning issue (coexistence cannot be proven) is None, not True."""
+def test_actor_without_validity_exists_at_any_time(world):
+    """No declared validity is no constraint; the basis stays in the codes."""
     world.add_object_to_space(Actor(id="bob"), "s1")
+    for time in (0, 5, 10**6):
+        temporal = evaluate(world, actor_id="bob", time=time).coexistence[0]
+        assert (temporal.satisfied, temporal.code) == (True, "TEMP-OK")
+        assert temporal.details["issue_codes"] == ["TEMP-UNBOUNDED"]
+
+
+@pytest.mark.parametrize("validity", ["always", ["0", "10"], 7])
+def test_a_validity_that_is_no_mapping_is_undetermined(world, validity):
+    """A declared but malformed validity proves nothing: None, never True."""
+    bob = Actor(id="bob")
+    bob.attributes["validity"] = validity
+    world.add_object_to_space(bob, "s1")
     result = evaluate(world, actor_id="bob")
     assert result.coexistence[0].satisfied is None
     assert result.coexistence[0].code == "TEMP-NO-VALIDITY"
-    assert result.coexistence[1].satisfied is True
     assert result.admissible is None
 
 

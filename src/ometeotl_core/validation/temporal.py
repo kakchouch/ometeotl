@@ -7,20 +7,33 @@ from datetime import datetime, timezone
 from typing import Any, Mapping
 
 from ometeotl_core.model.actions import Action
+from ometeotl_core.model.actors import Actor
 from ometeotl_core.model.base import _str_from_data
 from ometeotl_core.model.world import World
 
 from .base import (
     SEVERITY_ERROR,
+    SEVERITY_INFO,
     SEVERITY_WARNING,
     ValidationContext,
     ValidationIssue,
     ValidationResult,
 )
 
+#: The validity of an actor that declares none: no bound in time. Absence of
+#: a declared constraint is no constraint (P-1); ``{}`` says the same.
+_UNBOUNDED_VALIDITY: Mapping[str, Any] = {}
+
 
 class TemporalValidator:
-    """Validate actor coexistence at a given interaction time."""
+    """Validate actor coexistence at a given interaction time.
+
+    An actor registered in the world without a ``validity`` attribute exists
+    at every time: the check passes, with a ``TEMP-UNBOUNDED`` information so
+    the basis of the verdict stays visible. Coexistence cannot be proven
+    (``TEMP-NO-VALIDITY``, a warning) when the actor is unknown, is not an
+    ``Actor`` (only an actor acts), or its ``validity`` is not a mapping.
+    """
 
     @property
     def name(self) -> str:
@@ -73,6 +86,15 @@ class TemporalValidator:
                 policy_mode=context.policy_mode,
             )
 
+        if validity is _UNBOUNDED_VALIDITY:
+            issues.append(
+                ValidationIssue(
+                    code="TEMP-UNBOUNDED",
+                    severity=SEVERITY_INFO,
+                    message="Actor declares no validity window: it exists at any time",
+                    object_id=actor_id,
+                )
+            )
         start = validity.get("start")
         end = validity.get("end")
         try:
@@ -124,6 +146,11 @@ class TemporalValidator:
         if actor is None:
             return None
 
+        if not isinstance(actor, Actor):
+            # Only an actor acts: another object has no validity to read.
+            return None
+        if "validity" not in actor.attributes:
+            return _UNBOUNDED_VALIDITY
         validity = actor.attributes.get("validity")
         if isinstance(validity, Mapping):
             return validity

@@ -123,6 +123,22 @@ def _wrap_mutable_value(value: Any, mutation_guard: MutationGuard) -> Any:
     return value
 
 
+def _write_past_guard(container: Any, key: str, value: Any) -> None:
+    """Write ``container[key] = value`` without going through its guard.
+
+    Only for an owner that has just checked its authority token: a guarded
+    container carries no token, so a direct write raises in authority mode
+    even for the authority. A new mutable value joins the container's guard.
+    Same rule as the stores writing their containers through ``dict``
+    methods (no "unlocked" window another thread could use).
+    """
+    if isinstance(container, GuardedJsonDict):
+        guard = container._mutation_guard  # pylint: disable=protected-access
+        dict.__setitem__(container, key, _wrap_mutable_value(value, guard))
+    else:
+        container[key] = value
+
+
 def _deep_plain_copy(value: Any, where: str = "value", _depth: int = 1) -> Any:
     """Return an independent copy made of plain dicts and lists.
 
@@ -592,6 +608,24 @@ def _require_json_safe(value: Any, where: str) -> None:
             _require_json_safe(item, f"{where}[{index}]")
         return
     raise TypeError(f"{where}: {value_type.__name__} is not a JSON value")
+
+
+def _plain_json_mapping(value: Any, where: str) -> JsonMap:
+    """A copy of the mapping *value* that every export can write.
+
+    The one way a result, a record or a world write takes in free-form data
+    (``details``, ``metadata``, context updates): copied, so the caller's
+    object is never aliased, and checked to be plain JSON.
+
+    Raises:
+        TypeError: If *value* is not a mapping, or holds a set, an object...
+        ValueError: On NaN, an infinity, a cycle or nesting too deep.
+    """
+    if not isinstance(value, Mapping):
+        raise TypeError(f"{where} must be a mapping, got {type(value).__name__}")
+    plain = _deep_plain_copy(dict(value), where)
+    _require_json_safe(plain, where)
+    return plain
 
 
 def _require_text(value: Any, name: str, *, allow_empty: bool = False) -> None:

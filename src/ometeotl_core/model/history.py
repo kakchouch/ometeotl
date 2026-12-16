@@ -26,12 +26,11 @@ from .actions import Action
 from .base import (
     JsonMap,
     TokenGuardedStore,
-    _deep_plain_copy,
     _nested_list_from_data,
     _optional_field,
     _optional_mapping_from_data,
+    _plain_json_mapping,
     _require_count,
-    _require_json_safe,
     _require_mapping_payload,
     _require_text,
     _required_field,
@@ -61,13 +60,9 @@ def _thawed(value: Any) -> Any:
 
 def _frozen_json(value: Any, where: str) -> Any:
     """Copy *value*, check it is plain JSON, and freeze it."""
-    if not isinstance(value, Mapping):
-        raise TypeError(f"{where} must be a mapping, got {type(value).__name__}")
     # A frozen value (from another record) is thawed first: the copy only
     # walks plain dicts and lists.
-    plain = _deep_plain_copy(_thawed(value), where)
-    _require_json_safe(plain, where)
-    return _frozen(plain)
+    return _frozen(_plain_json_mapping(_thawed(value), where))
 
 
 def _frozen_action(action: Any, where: str) -> Any:
@@ -305,6 +300,40 @@ class TransitionRecord(_Immutable):
                     f"got {type(entry).__name__}"
                 )
         return tuple(value)
+
+    def to_llm_view(self) -> JsonMap:
+        """A compact view of the step for an AI reader (P-6).
+
+        Who did what, what was rejected and why, and which actions a policy
+        added: the objective past (``certain``), not a perception of it.
+        """
+
+        def summary(action: Any) -> JsonMap:
+            return {
+                "action_id": str(action["id"]),
+                "actor_id": action.get("actor_id"),
+                "action_type": action.get("action_type"),
+                "space_id": action.get("space_id"),
+            }
+
+        return {
+            "kind": "transition_record",
+            "epistemic_status": "certain",
+            "step": self.step,
+            "applied": [
+                {
+                    **summary(entry.action),
+                    "resolution": (
+                        None if entry.origin is None else entry.origin.to_dict()
+                    ),
+                }
+                for entry in self.applied
+            ],
+            "rejected": [
+                {**summary(entry.action), "code": entry.code, "message": entry.message}
+                for entry in self.rejected
+            ],
+        }
 
     def to_dict(self) -> JsonMap:
         """Serialize the record in canonical form."""

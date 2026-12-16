@@ -60,6 +60,11 @@ class ResourceEffect:
     role: Optional[str] = None  # membership role; None means "occupies"
 
     def __post_init__(self) -> None:
+        # The effect semantics (F-40) needs a resource to act on: an empty id
+        # used to slip through and fail later, at planning.
+        _require_non_empty(
+            self.resource_id, "ResourceEffect resource_id cannot be empty"
+        )
         _require_finite(self.quantity, "ResourceEffect quantity")
         if self.role is not None:
             if not isinstance(self.role, str):

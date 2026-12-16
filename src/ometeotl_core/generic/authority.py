@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping, Optional, Sequence
 
+from ometeotl_core.model.actions import Action
 from ometeotl_core.model.base import (
     JsonMap,
     ModelObject,
@@ -26,6 +27,7 @@ from ometeotl_core.model.base import (
 from ometeotl_core.model.registry import reconstruct_model_object
 from ometeotl_core.model.space_relations import SpaceRelation
 from ometeotl_core.model.spaces import Space
+from ometeotl_core.model.transition import DefaultTransitionTool, TransitionTool
 from ometeotl_core.model.world import World
 from ometeotl_core.validation import (
     LEVEL_RECOMMENDED,
@@ -141,8 +143,13 @@ class AuthorityCommandHandler:
     """Single mutation path for authoritative world updates.
 
     The handler enforces minimal structural checks and an allowlist of command
-    types. Domain admissibility validation (resources, advanced prerequisites,
-    conflict resolution) is intentionally deferred to later validation layers.
+    types. Structural commands do not check domain admissibility; the
+    ``apply_transition`` command runs the objective transition (F-38), which
+    checks admissibility, detects conflicts and applies a step atomically,
+    under the handler's lock and token. An actor submits only its own actions;
+    the system actor may submit the joint actions of every actor. The world's
+    history grows by one record per step: ``history_limit`` bounds it (the
+    dropped records are counted, never silent).
 
         Validation policy options:
         - ``validation_policy_profile`` controls default stage strictness.
@@ -172,6 +179,8 @@ class AuthorityCommandHandler:
         validation_stage_mode_overrides: Optional[Mapping[str, str]] = None,
         validation_block_on_error: bool = False,
         validation_completeness_level: str = LEVEL_RECOMMENDED,
+        transition_tool: Optional[TransitionTool] = None,
+        history_limit: Optional[int] = None,
     ) -> None:
         if audit_log_maxlen <= 0:
             raise ValueError("audit_log_maxlen must be greater than 0")
@@ -196,6 +205,17 @@ class AuthorityCommandHandler:
                 "sequence_history_max_actors"
             )
 
+        if transition_tool is not None and not isinstance(
+            transition_tool, TransitionTool
+        ):
+            raise TypeError(
+                "transition_tool must be a TransitionTool, "
+                f"got {type(transition_tool).__name__}"
+            )
+        self._transition_tool: TransitionTool = (
+            transition_tool if transition_tool is not None else DefaultTransitionTool()
+        )
+
         self.world = world
         self._authority_token = secrets.token_hex(32)
         self._command_handlers: dict[str, CommandHandler] = {
@@ -204,6 +224,7 @@ class AuthorityCommandHandler:
             "place_object": self._handle_place_object,
             "register_object": self._handle_register_object,
             "unregister_object": self._handle_unregister_object,
+            "apply_transition": self._handle_apply_transition,
         }
         if custom_command_handlers:
             self._command_handlers.update(custom_command_handlers)
@@ -267,6 +288,16 @@ class AuthorityCommandHandler:
             )
         # Lock activation is the final init step to avoid partial-init lock side effects.
         self.world.enable_authority_mode(self._authority_token)
+        if history_limit is not None:
+            # A world driven step by step keeps every record unless bounded;
+            # the records dropped are counted in the export (F-39).
+            try:
+                self.world.set_history_limit(
+                    history_limit, authority_token=self._authority_token
+                )
+            except (TypeError, ValueError):
+                self.world.disable_authority_mode(self._authority_token)
+                raise
 
     @property
     def audit_log(self) -> list[AuditEntry]:
@@ -623,6 +654,40 @@ class AuthorityCommandHandler:
         world.unregister_object(object_id, authority_token=authority_token)
         self._active_tracked_actor_ids.discard(object_id)
         return {"object_id": object_id}
+
+    def _handle_apply_transition(
+        self,
+        command: CommandEnvelope,
+        world: World,
+        authority_token: str,
+    ) -> JsonMap:
+        """Apply one step of joint actions (F-38); the result says what happened.
+
+        The command is accepted once processed, whether the step was applied
+        or not: a step that fails leaves the world unchanged and its result
+        (``applied: false``, ``failure``) says why.
+        """
+        payload = self._require_payload_fields(command.payload, ("actions",))
+        raw_actions = payload["actions"]
+        if not isinstance(raw_actions, list):
+            raise TypeError(
+                "Payload field 'actions' must be a list of action payloads, "
+                f"got {type(raw_actions).__name__}"
+            )
+        actions = [Action.from_dict(raw_action) for raw_action in raw_actions]
+        if command.actor_id != self.SYSTEM_ACTOR_ID:
+            foreign = sorted(
+                action.id for action in actions if action.actor_id != command.actor_id
+            )
+            if foreign:
+                raise ValueError(
+                    f"Actor {command.actor_id!r} may only submit its own actions; "
+                    f"not {foreign}"
+                )
+        result = self._transition_tool.apply(
+            world, actions, authority_token=authority_token
+        )
+        return result.to_dict()
 
     @staticmethod
     def _require_payload_fields(
