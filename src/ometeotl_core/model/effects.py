@@ -16,17 +16,33 @@ stocks are injected, so this module knows neither a ``Perception`` nor a
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Any, Callable, Container, Mapping, NamedTuple, Optional, Protocol
+from dataclasses import dataclass, field
+from typing import (
+    Any,
+    Callable,
+    Container,
+    Iterable,
+    Mapping,
+    NamedTuple,
+    Optional,
+    Protocol,
+)
 
 from .actions import Action, ResourceEffect
-from .base import JsonMap, ObjectId, _deep_plain_copy, _require_finite
+from .actors import Actor
+from .base import JsonMap, ModelObject, ObjectId, _deep_plain_copy, _require_finite
+from .registry import reconstruct_model_object
+from .resources import Resource
+from .spaces import Space
 
 DELTA_MEMBERSHIP_REMOVE = "membership_remove"
 DELTA_MEMBERSHIP_ADD = "membership_add"
 DELTA_STOCK = "stock_delta"
 DELTA_CONTEXT_UPDATE = "context_update"
 DELTA_OBJECT_STATE = "object_state_update"
+DELTA_OBJECT_CREATE = "object_create"
+DELTA_COMPONENT_LINK_REMOVE = "component_link_remove"
+DELTA_COMPONENT_LINK_ADD = "component_link_add"
 
 VALID_DELTA_KINDS: frozenset[str] = frozenset(
     {
@@ -35,12 +51,21 @@ VALID_DELTA_KINDS: frozenset[str] = frozenset(
         DELTA_STOCK,
         DELTA_CONTEXT_UPDATE,
         DELTA_OBJECT_STATE,
+        DELTA_OBJECT_CREATE,
+        DELTA_COMPONENT_LINK_REMOVE,
+        DELTA_COMPONENT_LINK_ADD,
     }
+)
+
+_COMPONENT_LINK_KINDS = frozenset(
+    {DELTA_COMPONENT_LINK_REMOVE, DELTA_COMPONENT_LINK_ADD}
 )
 
 #: Keys of ``Action.state_changes`` this layer gives a meaning to.
 CONTEXT_UPDATES_KEY = "context_updates"
 OBJECT_STATE_UPDATES_KEY = "object_state_updates"
+CREATED_OBJECTS_KEY = "created_objects"
+COMPONENT_LINKS_KEY = "component_links"
 
 #: Effect type of the plan built from an action's ``state_changes``.
 STATE_CHANGES_EFFECT_TYPE = "state_changes"
@@ -59,7 +84,11 @@ class EffectDelta:
     ``context_update`` uses ``updates`` (ordered key/value pairs).
     ``object_state_update`` uses ``resource_id`` (the object whose ``state`` is
     written) and ``updates``: each top-level key is set to its value, no key is
-    ever deleted.
+    ever deleted. ``object_create`` uses ``resource_id`` (the new id),
+    ``created`` (the object, rebuilt and checked once, when planned) and
+    ``updates`` (its canonical payload, for reading). ``component_link_add``
+    / ``component_link_remove`` use ``resource_id`` (the composite actor) and
+    ``related_id`` (the component).
 
     ``after_removal`` marks a ``membership_add`` that only applies when the
     ``membership_remove`` before it, in the same plan, removed something: an
@@ -67,7 +96,10 @@ class EffectDelta:
 
     A delta owns its values: context updates are deep-copied from the action
     when planned, so editing the action afterwards does not change the plan.
-    A delta that carries mapping values is therefore not hashable.
+    A delta that carries mapping values is therefore not hashable. The
+    ``created`` object is the one the world registers when the step commits:
+    every reader of the plan gets that object, not a copy, and must not edit
+    it. It takes no part in comparisons: ``updates`` says what it is.
     """
 
     kind: str
@@ -77,6 +109,8 @@ class EffectDelta:
     quantity: float = 0.0
     updates: tuple[tuple[str, Any], ...] = ()
     after_removal: bool = False
+    related_id: Optional[ObjectId] = None
+    created: Optional[ModelObject] = field(default=None, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         if self.kind not in VALID_DELTA_KINDS:
@@ -87,6 +121,21 @@ class EffectDelta:
             _require_delta_string(self.resource_id, self.kind, "resource_id")
             for key, _value in self.updates:
                 _require_delta_string(key, self.kind, "update key")
+            return
+        if self.kind == DELTA_OBJECT_CREATE:
+            _require_delta_string(self.resource_id, self.kind, "resource_id")
+            if not isinstance(self.created, ModelObject) or (
+                self.created.id != self.resource_id
+            ):
+                raise ValueError(
+                    f"A {self.kind} delta carries the object {self.resource_id!r}"
+                )
+            return
+        if self.kind in _COMPONENT_LINK_KINDS:
+            _require_delta_string(self.resource_id, self.kind, "resource_id")
+            _require_delta_string(self.related_id, self.kind, "related_id")
+            if self.resource_id == self.related_id:
+                raise ValueError(f"A {self.kind} delta joins two different actors")
             return
         _require_delta_string(self.resource_id, self.kind, "resource_id")
         if self.kind == DELTA_STOCK:
@@ -162,6 +211,20 @@ class DeltaApplier(Protocol):
         ``object_state_updates`` yields such a delta; an applier without this
         method gets a ``TypeError`` for it, never a write passed over.
         """
+
+    def create_object(self, delta: EffectDelta) -> bool:
+        """Create the object the delta's payload describes; False if the
+        target cannot hold objects (it reports the creation as not applied).
+
+        Added with object creation (AM-6), like the two methods below; an
+        applier without them gets a ``TypeError`` for such a delta.
+        """
+
+    def remove_component_link(self, delta: EffectDelta) -> int:
+        """Remove the component link; return how many links were removed."""
+
+    def add_component_link(self, delta: EffectDelta) -> bool:
+        """Add the component link; return False when it was already present."""
 
 
 def resolve_known_space_id(
@@ -296,9 +359,128 @@ def _object_state_deltas(raw: Any) -> list[EffectDelta]:
     return deltas
 
 
+def is_stock_resource_object(obj: Any) -> bool:
+    """Whether *obj* is a stock: a ``Resource`` whose ``resource_mode`` is stock."""
+    return isinstance(obj, Resource) and obj.resource_mode == "stock"
+
+
+def rebuild_created_object(payload: Mapping[str, Any], where: str) -> ModelObject:
+    """Rebuild a created object by the rules of an import (F-40).
+
+    The registry's reconstruction (``from_dict`` rules: ``TypeError`` /
+    ``ValueError`` only). A space is refused: ``created_objects`` holds
+    objects. So is an actor that carries ``component`` relations: a link
+    between actors is declared in ``component_links``, where the composition
+    rules apply. Another object keeps its ``component`` relations, as an
+    import would; the step still refuses one that closes a cycle.
+    """
+    if not isinstance(payload, Mapping):
+        raise TypeError(f"{where} must be a mapping, got {type(payload).__name__}")
+    obj = reconstruct_model_object(payload)
+    if isinstance(obj, Space):
+        raise ValueError(f"{where} is a space: {CREATED_OBJECTS_KEY} holds objects")
+    if isinstance(obj, Actor) and obj.relations.get("component"):
+        raise ValueError(
+            f"{where} is an actor that carries component links: declare them in "
+            f"{COMPONENT_LINKS_KEY!r}"
+        )
+    return obj
+
+
+def _created_object_deltas(raw: Any) -> list[EffectDelta]:
+    """One ``object_create`` delta per created object, by id.
+
+    ``raw`` is a list of complete payloads; each is rebuilt now, so a payload
+    no import would accept is refused when the action is planned.
+    """
+    where = f"state_changes[{CREATED_OBJECTS_KEY!r}]"
+    if not isinstance(raw, (list, tuple)):
+        raise TypeError(f"{where} must be a list, got {type(raw).__name__}")
+    created: dict[str, ModelObject] = {}
+    for index, payload in enumerate(raw):
+        obj = rebuild_created_object(payload, f"{where}[{index}]")
+        if obj.id in created:
+            raise ValueError(f"{where} creates {obj.id!r} twice")
+        created[obj.id] = obj
+    return [
+        EffectDelta(
+            kind=DELTA_OBJECT_CREATE,
+            resource_id=object_id,
+            updates=tuple(sorted(created[object_id].to_dict().items())),
+            created=created[object_id],
+        )
+        for object_id in sorted(created)
+    ]
+
+
+def _component_link_pairs(raw: Any, where: str) -> set[tuple[str, str]]:
+    """The ``[composite, component]`` pairs of one list of ``component_links``."""
+    if not isinstance(raw, (list, tuple)):
+        raise TypeError(f"{where} must be a list, got {type(raw).__name__}")
+    pairs = set()
+    for index, pair in enumerate(raw):
+        if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+            raise TypeError(f"{where}[{index}] must be a [composite, component] pair")
+        composite, component = pair
+        _require_delta_string(composite, COMPONENT_LINKS_KEY, "composite id")
+        _require_delta_string(component, COMPONENT_LINKS_KEY, "component id")
+        pairs.add((composite, component))
+    return pairs
+
+
+def _component_link_deltas(raw: Any) -> list[EffectDelta]:
+    """The removals, then the additions, of ``component_links``, each sorted.
+
+    ``raw`` is ``{"add": [[composite, component], ...], "remove": [...]}``. A
+    link both added and removed by one action says nothing: it is refused.
+    """
+    where = f"state_changes[{COMPONENT_LINKS_KEY!r}]"
+    if not isinstance(raw, Mapping):
+        raise TypeError(f"{where} must be a mapping, got {type(raw).__name__}")
+    unknown = sorted(str(key) for key in raw if key not in ("add", "remove"))
+    if unknown:
+        raise ValueError(f"{where} has unknown keys {unknown}: only 'add', 'remove'")
+    added = _component_link_pairs(raw.get("add", ()), f"{where}['add']")
+    removed = _component_link_pairs(raw.get("remove", ()), f"{where}['remove']")
+    both = sorted(added & removed)
+    if both:
+        raise ValueError(f"{where} both adds and removes {both}")
+    return [
+        *(
+            EffectDelta(DELTA_COMPONENT_LINK_REMOVE, resource_id=a, related_id=b)
+            for a, b in sorted(removed)
+        ),
+        *(
+            EffectDelta(DELTA_COMPONENT_LINK_ADD, resource_id=a, related_id=b)
+            for a, b in sorted(added)
+        ),
+    ]
+
+
+def created_objects(plans: Iterable[EffectPlan]) -> dict[str, ModelObject]:
+    """The objects the ``object_create`` deltas of *plans* create, by id.
+
+    The objects the deltas carry, not copies: none is rebuilt.
+    """
+    return {
+        str(delta.resource_id): delta.created
+        for plan in plans
+        for delta in plan.deltas
+        if delta.kind == DELTA_OBJECT_CREATE
+    }
+
+
 def _state_changes_plan(action: Action) -> EffectPlan:
-    context_updates = action.state_changes.get(CONTEXT_UPDATES_KEY)
+    """The ``state_changes`` plan of *action*.
+
+    Creations come first, so the rest of the action can write, place and link
+    what it creates; then the context update, the object state writes, the
+    component link removals and additions.
+    """
     deltas: list[EffectDelta] = []
+    if CREATED_OBJECTS_KEY in action.state_changes:
+        deltas.extend(_created_object_deltas(action.state_changes[CREATED_OBJECTS_KEY]))
+    context_updates = action.state_changes.get(CONTEXT_UPDATES_KEY)
     if isinstance(context_updates, Mapping):
         deltas.append(
             EffectDelta(
@@ -312,6 +494,8 @@ def _state_changes_plan(action: Action) -> EffectPlan:
         deltas.extend(
             _object_state_deltas(action.state_changes[OBJECT_STATE_UPDATES_KEY])
         )
+    if COMPONENT_LINKS_KEY in action.state_changes:
+        deltas.extend(_component_link_deltas(action.state_changes[COMPONENT_LINKS_KEY]))
     return EffectPlan(
         effect_index=None,
         effect_type=STATE_CHANGES_EFFECT_TYPE,
@@ -335,22 +519,32 @@ def plan_action_effects(
 
     The ``state_changes`` plan (when the action has state changes) comes first,
     then one plan per resource effect in declaration order. Effect types this
-    layer does not know are skipped and leave no trace.
+    layer does not know are skipped and leave no trace. An object the action
+    creates is known to its own resource effects: a created stock resource is
+    a stock (F-38: the other actions of the step do not see it).
 
     Raises:
         TypeError / ValueError: If ``state_changes`` declares object state
-            updates that are not ``{object_id: {key: value}}`` with non-empty
-            string ids and keys.
+            updates, created objects or component links it cannot plan: not
+            ``{object_id: {key: value}}``, a payload no import would accept
+            (or a space), not ``{"add": [[composite, component]], "remove":
+            [...]}``.
     """
     plans: list[EffectPlan] = []
     if action.state_changes:
         plans.append(_state_changes_plan(action))
+    created = created_objects(plans)
+
+    def stock(resource_id: ObjectId) -> bool:
+        if resource_id in created:
+            return is_stock_resource_object(created[resource_id])
+        return bool(is_stock_resource(resource_id))
 
     for idx, effect in enumerate(action.resource_effects):
         semantics = _SEMANTICS.get(effect.effect_type)
         if semantics is None:
             continue
-        is_stock = bool(is_stock_resource(effect.resource_id))
+        is_stock = stock(effect.resource_id)
         source_space_id = resolve_known_space_id(
             known_space_ids, effect.source_id, fallback_space_id=action.space_id
         )
@@ -436,15 +630,26 @@ _SEMANTICS: dict[str, _EffectSemantics] = {
 }
 
 
-def _object_state_writer(applier: DeltaApplier) -> Callable[[EffectDelta], None]:
-    """The applier's ``update_object_state``; one written before AM-5 raises."""
-    writer = getattr(applier, "update_object_state", None)
-    if not callable(writer):
+#: The applier method of each delta kind added after the first four (AM-5,
+#: AM-6): an applier written before them has no such method.
+_LATER_APPLIER_METHODS = {
+    DELTA_OBJECT_STATE: "update_object_state",
+    DELTA_OBJECT_CREATE: "create_object",
+    DELTA_COMPONENT_LINK_REMOVE: "remove_component_link",
+    DELTA_COMPONENT_LINK_ADD: "add_component_link",
+}
+
+
+def _later_applier_method(applier: DeltaApplier, kind: str) -> Callable[..., Any]:
+    """The applier's method for a later delta kind; a missing one raises."""
+    name = _LATER_APPLIER_METHODS[kind]
+    method = getattr(applier, name, None)
+    if not callable(method):
         raise TypeError(
-            f"{type(applier).__name__} cannot apply an object state write: "
-            "it has no update_object_state method (DeltaApplier, F-40)"
+            f"{type(applier).__name__} cannot apply a {kind} delta: "
+            f"it has no {name} method (DeltaApplier, F-40)"
         )
-    return writer
+    return method
 
 
 def apply_effect_plan(plan: EffectPlan, applier: DeltaApplier) -> EffectOutcome:
@@ -454,10 +659,16 @@ def apply_effect_plan(plan: EffectPlan, applier: DeltaApplier) -> EffectOutcome:
     ``after_removal`` is skipped (and counts as not added) unless the removal
     just before it removed at least one membership. The removed count of the
     outcome adds up every removal of the plan.
+
+    A ``state_changes`` plan is applied when one of its deltas changed the
+    target: a context or state write always does; a creation, a link
+    addition or a link removal does when the applier says so (a target that
+    holds no objects reports a creation as not applied).
     """
     removed = 0
     last_removed = 0
     added = False
+    changed = False
     for delta in plan.deltas:
         if delta.kind == DELTA_MEMBERSHIP_REMOVE:
             last_removed = applier.remove_membership(delta)
@@ -468,11 +679,13 @@ def apply_effect_plan(plan: EffectPlan, applier: DeltaApplier) -> EffectOutcome:
             added = applier.add_membership(delta)
         elif delta.kind == DELTA_STOCK:
             applier.apply_stock_delta(delta)
-        elif delta.kind == DELTA_OBJECT_STATE:
-            _object_state_writer(applier)(delta)
-        else:
+        elif delta.kind == DELTA_CONTEXT_UPDATE:
             applier.update_context(delta)
+            changed = True
+        else:
+            result = _later_applier_method(applier, delta.kind)(delta)
+            changed = changed or delta.kind == DELTA_OBJECT_STATE or bool(result)
 
     if plan.effect_type == STATE_CHANGES_EFFECT_TYPE:
-        return EffectOutcome(None, bool(plan.deltas), {})
+        return EffectOutcome(None, changed, {})
     return _SEMANTICS[plan.effect_type].outcome(plan, removed, added)

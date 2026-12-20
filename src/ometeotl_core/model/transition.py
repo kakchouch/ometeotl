@@ -10,17 +10,24 @@ real :class:`~ometeotl_core.model.world.World` (F-38):
    undetermined (``None``) both reject it, with the admissibility result;
 3. an injected :class:`~ometeotl_core.model.conflicts.ConflictDetector`
    finds the conflicts among the admitted actions; the write collisions (two
-   actions writing one key of an object's state or of the world's context)
-   are always added, whatever the detector;
+   actions writing one key of an object's state or of the world's context,
+   creating one id, adding and removing one component link) are always
+   added, whatever the detector;
 4. an injected :class:`~ometeotl_core.model.conflicts.ConflictPolicy`
    rejects actions and may add resolution actions, which must be admissible
    and are not submitted to the detector again (one resolution round); a
    decision that keeps two writers of one key fails the step, unless a
    resolution action writes that key (it is applied last, so it prevails);
+   two actions creating one id always fail it;
 5. the effects of the remaining actions, then of the resolution actions, are
    applied through the single effect semantics (F-40) to a simulation of the
-   world; if the whole step holds (no stock below zero), it is written to the
-   world and recorded in its history, which advances the clock (F-39).
+   world; if the whole step holds (no stock below zero, no component link
+   closing a cycle), it is written to the world and recorded in its history,
+   which advances the clock (F-39).
+
+Every action is planned against the world as the step began: an object an
+action creates exists for that action's own later effects, and for the next
+steps, not for the other actions of the step.
 
 All of the step or nothing: a step that cannot be applied in full leaves the
 world unchanged, and its :class:`TransitionResult` says why. In authority mode
@@ -40,6 +47,11 @@ from types import MappingProxyType
 from typing import Any, Iterable, Mapping, Optional, Sequence
 
 from .actions import Action
+from .actors import (
+    component_ids,
+    component_path_exists,
+    require_component_link,
+)
 from .admissibility import (
     COEXISTENCE_CHECKS,
     PREREQUISITE_CAPABILITY,
@@ -58,8 +70,10 @@ from .admissibility import (
 )
 from .base import (
     JsonMap,
+    ModelObject,
     ObjectId,
     _canonical_json_map,
+    _edit_relation_ids,
     _optional_field,
     _optional_mapping_from_data,
     _plain_json_mapping,
@@ -72,6 +86,7 @@ from .base import (
 )
 from .conflicts import (
     WRITE_COLLISION,
+    WRITE_TARGET_CREATED_ID,
     Conflict,
     ConflictDetector,
     ConflictPolicy,
@@ -84,14 +99,17 @@ from .conflicts import (
     written_keys,
 )
 from .effects import (
+    DELTA_COMPONENT_LINK_ADD,
+    DELTA_COMPONENT_LINK_REMOVE,
     DELTA_OBJECT_STATE,
     EffectDelta,
     EffectPlan,
     apply_effect_plan,
+    created_objects,
+    is_stock_resource_object,
     plan_action_effects,
 )
 from .history import RecordedAction, RejectedAction, ResolutionOrigin, TransitionRecord
-from .resources import Resource
 from .spaces import SpaceObjectMembership
 from .world import World
 
@@ -129,8 +147,7 @@ def plan_world_effects(action: Action, world: World) -> tuple[EffectPlan, ...]:
     """
 
     def is_stock_resource(resource_id: ObjectId) -> bool:
-        resource = world.model_registry.get(resource_id)
-        return isinstance(resource, Resource) and resource.resource_mode == "stock"
+        return is_stock_resource_object(world.model_registry.get(resource_id))
 
     return plan_action_effects(
         action,
@@ -295,10 +312,11 @@ class _StepFailure(Exception):
 class _WorldSimulation:
     """Applies effect deltas to a copy of the world's state, then commits.
 
-    Memberships, stock quantities, context and object states are simulated,
-    so a step that turns out impossible (a stock below zero) changes nothing.
-    Commit then replays the writes on the world, with the token; every check
-    has already passed, so it does not fail halfway.
+    Memberships, stock quantities, context, object states, created objects
+    and component links are simulated, so a step that turns out impossible (a
+    stock below zero, a component cycle) changes nothing. Commit then replays
+    the writes on the world, with the token; every check has already passed,
+    so it does not fail halfway.
     """
 
     def __init__(self, world: World) -> None:
@@ -312,6 +330,23 @@ class _WorldSimulation:
         self._stock_before: dict[str, float] = {}
         self._context: dict[str, Any] = {}
         self._object_state: dict[str, dict[str, Any]] = {}
+        self._created: dict[str, ModelObject] = {}
+        self._links: dict[tuple[str, str], bool] = {}
+
+    def _object(self, object_id: str) -> Optional[ModelObject]:
+        """An object the step creates, else one of the world's registry."""
+        if object_id in self._created:
+            return self._created[object_id]
+        return self._world.model_registry.get(object_id)
+
+    def _linked(self, composite_id: str, component_id: str) -> bool:
+        """Whether the link holds in the simulated world."""
+        if (composite_id, component_id) in self._links:
+            return self._links[(composite_id, component_id)]
+        composite = self._object(composite_id)
+        return composite is not None and component_id in composite.relations.get(
+            "component", ()
+        )
 
     # DeltaApplier ---------------------------------------------------------
 
@@ -337,7 +372,7 @@ class _WorldSimulation:
         """Accumulate the signed quantity on the simulated stock."""
         resource_id = str(delta.resource_id)
         if resource_id not in self._stock:
-            resource = self._world.model_registry.get(resource_id)
+            resource = self._object(resource_id)
             try:
                 before = resource.quantity  # type: ignore[union-attr]
             except (AttributeError, TypeError, ValueError) as exc:
@@ -364,15 +399,41 @@ class _WorldSimulation:
             dict(delta.updates)
         )
 
+    def create_object(self, delta: EffectDelta) -> bool:
+        """Hold the object the delta creates until commit.
+
+        Two creations of one id never reach this point: the step fails first.
+        """
+        self._created[str(delta.resource_id)] = delta.created
+        return True
+
+    def remove_component_link(self, delta: EffectDelta) -> int:
+        """Remove the link if the simulated world holds it."""
+        link = (str(delta.resource_id), str(delta.related_id))
+        if not self._linked(*link):
+            return 0
+        self._links[link] = False
+        return 1
+
+    def add_component_link(self, delta: EffectDelta) -> bool:
+        """Add the link unless it is already held; cycles are checked later."""
+        link = (str(delta.resource_id), str(delta.related_id))
+        if self._linked(*link):
+            return False
+        self._links[link] = True
+        return True
+
     # ----------------------------------------------------------------------
 
     def check(self) -> None:
         """Refuse the step if commit could not write every value.
 
         Every value commit writes is checked here, before the first write: a
-        stock below zero or beyond float range (``inf``), or a state write
-        that is not plain JSON, fails the step, so commit cannot stop halfway.
+        stock below zero or beyond float range (``inf``), a state write that
+        is not plain JSON, or a component link that closes a cycle fails the
+        step, so commit cannot stop halfway.
         """
+        self._check_component_cycles()
         for object_id, updates in sorted(self._object_state.items()):
             try:
                 _plain_json_mapping(updates, f"State updates of {object_id!r}")
@@ -407,8 +468,47 @@ class _WorldSimulation:
                 {"stocks": negative},
             )
 
+    def _components(self, object_id: str) -> list[str]:
+        """The component ids of an object in the simulated world."""
+        ids = list(component_ids(self._object(object_id)))
+        for (composite_id, component_id), linked in self._links.items():
+            if composite_id == object_id:
+                _edit_relation_ids(ids, component_id, add=linked)
+        return ids
+
+    def _check_component_cycles(self) -> None:
+        """Refuse a step that closes a cycle of component links (A-7).
+
+        The graph is the one ``World.set_component_link`` checks at commit:
+        the ``component`` relations of every object, whatever its type, after
+        the step. Only a cycle through a link the step adds (declared, or
+        carried by an object it creates) is refused: one the world already
+        holds is not the step's doing.
+        """
+        added = {link for link, linked in self._links.items() if linked}
+        for object_id, obj in self._created.items():
+            added.update((object_id, child) for child in component_ids(obj))
+        for composite_id, component_id in sorted(added):
+            if component_path_exists(component_id, composite_id, self._components):
+                raise _StepFailure(
+                    "COMPONENT-CYCLE",
+                    f"The step's component links would close a cycle: "
+                    f"{composite_id!r} would be a component of itself through "
+                    f"{component_id!r}",
+                    {"composite_id": composite_id, "component_id": component_id},
+                )
+
     def commit(self, authority_token: Optional[str]) -> None:
-        """Write the simulated changes to the world."""
+        """Write the simulated changes to the world.
+
+        Created objects are registered first, so the writes that follow can
+        reach them; component links are removed before any is added, so an
+        exchange of two links is never a cycle halfway through.
+        """
+        for object_id in sorted(self._created):
+            self._world.register_object(
+                self._created[object_id], authority_token=authority_token
+            )
         graph = self._world.space_object_graph
         for operation, (object_id, space_id, role) in self._membership_writes:
             membership = SpaceObjectMembership(
@@ -432,6 +532,15 @@ class _WorldSimulation:
             self._world.set_object_state(
                 object_id, updates, authority_token=authority_token
             )
+        for linked in (False, True):
+            for (composite_id, component_id), state in sorted(self._links.items()):
+                if state is linked:
+                    self._world.set_component_link(
+                        composite_id,
+                        component_id,
+                        linked,
+                        authority_token=authority_token,
+                    )
 
 
 @dataclass
@@ -844,20 +953,41 @@ def _canonical_actions(actions: Iterable[Action]) -> list[Action]:
 def _checked_plans(action: Action, world: World) -> tuple[EffectPlan, ...]:
     """Plan an action against the world; an effect that cannot plan raises.
 
-    ``TypeError`` / ``ValueError`` (an empty resource id, a state write to an
-    object the world does not hold) reject the action, or fail the step for a
-    resolution action.
+    ``TypeError`` / ``ValueError`` reject the action, or fail the step for a
+    resolution action: an empty resource id, the creation of an id the world
+    holds, a state write to an object neither the world nor the action holds,
+    a component link the composition rules refuse. The action sees the world
+    as the step began, and what it creates itself (F-38).
     """
     plans = plan_world_effects(action, world)
+    created = created_objects(plans)
+    for object_id in sorted(created):
+        if world.state_owner(object_id) is not None:
+            raise ValueError(f"it creates {object_id!r}, which the world holds")
+
+    def lookup(object_id: ObjectId) -> Optional[ModelObject]:
+        if object_id in created:
+            return created[object_id]
+        return world.model_registry.get(object_id)
+
     for plan in plans:
         for delta in plan.deltas:
+            object_id = str(delta.resource_id)
             if (
                 delta.kind == DELTA_OBJECT_STATE
-                and world.state_owner(str(delta.resource_id)) is None
+                and object_id not in created
+                and world.state_owner(object_id) is None
             ):
                 raise ValueError(
-                    f"it writes the state of {delta.resource_id!r}, "
+                    f"it writes the state of {object_id!r}, "
                     "which the world does not hold"
+                )
+            if delta.kind in (DELTA_COMPONENT_LINK_ADD, DELTA_COMPONENT_LINK_REMOVE):
+                require_component_link(
+                    object_id,
+                    str(delta.related_id),
+                    lookup,
+                    adding=delta.kind == DELTA_COMPONENT_LINK_ADD,
                 )
     return plans
 
@@ -875,9 +1005,11 @@ def _require_settled_writes(
 ) -> None:
     """Refuse a decision that leaves a write collision to the order of actions.
 
-    Two resolution actions may not write one key. Two applied declared
-    actions may, only if a resolution action writes that key too: it is
-    applied last, so the policy has said which value holds (F-38).
+    Two resolution actions may not write one key. Two applied actions may
+    write one key only if a resolution action writes it too: it is applied
+    last, so the policy has said which value holds (F-38). No two applied
+    actions, declared or added, may create one id: the second creation has
+    nothing to prevail over.
     """
     resolution_actions = [resolution.action for resolution in resolutions]
     clashing = find_write_collisions(resolution_actions, resolution_plans)
@@ -887,6 +1019,19 @@ def _require_settled_writes(
             "Two resolution actions write the same key: "
             + "; ".join(conflict.message for conflict in clashing),
             {"collisions": [conflict.to_dict() for conflict in clashing]},
+        )
+    everyone = [*applied, *resolution_actions]
+    created_twice = [
+        conflict
+        for conflict in find_write_collisions(everyone, {**plans, **resolution_plans})
+        if conflict.details.get("target") == WRITE_TARGET_CREATED_ID
+    ]
+    if created_twice:
+        raise _StepFailure(
+            "POLICY-INVALID",
+            "The conflict policy keeps actions that create the same id: "
+            + "; ".join(conflict.message for conflict in created_twice),
+            {"collisions": [conflict.to_dict() for conflict in created_twice]},
         )
     settled = written_keys(
         plan for action in resolution_actions for plan in resolution_plans[action.id]

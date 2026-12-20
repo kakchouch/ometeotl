@@ -5,6 +5,7 @@ import pytest
 from ometeotl_core.generic.authority import AuthorityCommandHandler, CommandEnvelope
 from ometeotl_core.model import (
     Action,
+    Actor,
     ConflictPolicy,
     DefaultTransitionTool,
     PolicyDecision,
@@ -214,3 +215,22 @@ def test_a_step_writes_object_state_through_the_boundary(handler):
     assert handler.world.state_owner("alice").state == {"hp": 3}
     with pytest.raises(PermissionError):
         handler.world.set_object_state("alice", {"hp": 4})
+
+
+def test_a_step_creates_an_object_through_the_boundary(handler):
+    """AM-6: a creation goes through the command; the new object is guarded."""
+    action = Action(
+        id="a1",
+        actor_id="alice",
+        world_id="w",
+        space_id="s1",
+        state_changes={"created_objects": [Actor(id="scout").to_dict()]},
+    ).to_dict()
+
+    result = handler.submit(command("c1", "alice", [action]))
+
+    assert TransitionResult.from_dict(result.applied).applied
+    scout = handler.world.model_registry.get("scout")
+    assert scout == Actor(id="scout")
+    with pytest.raises(PermissionError):
+        scout.state["hp"] = 1

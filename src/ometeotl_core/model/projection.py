@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Optional
 
 from .actions import Action
+from .actors import component_path_exists
 from .base import (
     JsonMap,
     ObjectId,
@@ -28,11 +29,14 @@ from .base import (
     _str_from_data,
 )
 from .effects import (
+    DELTA_COMPONENT_LINK_ADD,
+    DELTA_COMPONENT_LINK_REMOVE,
     STATE_CHANGES_EFFECT_TYPE,
     EffectDelta,
     EffectPlan,
     apply_effect_plan,
     effect_membership_role,
+    is_stock_resource_object,
     plan_action_effects,
 )
 from .perception import (
@@ -196,6 +200,8 @@ def _evaluate_projection_requirements(
             }
         )
 
+    assumption_payloads.extend(_component_link_assumptions(action, plans))
+
     if plan_error is not None:
         assumption_payloads.append(
             {
@@ -216,6 +222,52 @@ def _evaluate_projection_requirements(
     }
 
 
+def _component_link_assumptions(
+    action: Action, plans: Iterable[EffectPlan]
+) -> list[dict[str, Any]]:
+    """One unresolved assumption per component link the action declares.
+
+    The transition refuses a link whose composite is not an actor, and an
+    addition whose component is not an actor or whose composite is not in
+    ``composite`` mode (A-7). A perception holds no actors, so the projection
+    cannot tell: the rule is left to the step, and said so.
+    """
+    assumptions = []
+    for plan in plans:
+        for delta in plan.deltas:
+            if delta.kind not in (
+                DELTA_COMPONENT_LINK_ADD,
+                DELTA_COMPONENT_LINK_REMOVE,
+            ):
+                continue
+            composite_id, component_id = str(delta.resource_id), str(delta.related_id)
+            assumptions.append(
+                {
+                    "assumption_id": (
+                        f"{action.id}:{delta.kind}:{composite_id}->{component_id}"
+                    ),
+                    "assumption_type": "component_link",
+                    "description": (
+                        "Both ends are actors and the composite takes components."
+                        if delta.kind == DELTA_COMPONENT_LINK_ADD
+                        else "The composite is an actor."
+                    ),
+                    "subject_id": composite_id,
+                    "satisfied": None,
+                    "rationale": (
+                        "A perception holds no actors: the composition rules are "
+                        "checked when the step applies the link."
+                    ),
+                    "metadata": {
+                        "composite_id": composite_id,
+                        "component_id": component_id,
+                        "delta_kind": delta.kind,
+                    },
+                }
+            )
+    return assumptions
+
+
 def _plan_against_perception(
     action: Action,
     perception: Perception,
@@ -223,14 +275,12 @@ def _plan_against_perception(
 ) -> tuple[EffectPlan, ...]:
     """Plan the action's effects against what the perception knows."""
 
-    def is_stock_resource(resource_id: ObjectId) -> bool:
-        resource_obj = resource_index.get(resource_id)
-        return resource_obj is not None and resource_obj.resource_mode == "stock"
-
     return plan_action_effects(
         action,
         known_space_ids=perception.perceived_spaces,
-        is_stock_resource=is_stock_resource,
+        is_stock_resource=lambda resource_id: is_stock_resource_object(
+            resource_index.get(resource_id)
+        ),
     )
 
 
@@ -567,11 +617,17 @@ def _apply_projected_stock_delta(
 
 
 class _PerceptionDeltaApplier:
-    """Applies effect deltas to a projected perception (the subjective target)."""
+    """Applies effect deltas to a projected perception (the subjective target).
+
+    A created object and a component link are reported one by one in
+    ``changes``: the perception cannot hold an object, so its creation is
+    reported as not projected, never dropped (F-40).
+    """
 
     def __init__(self, perception: Perception, action: Action) -> None:
         self._perception = perception
         self._action = action
+        self.changes: list[ProjectedPerceptionChange] = []
 
     def remove_membership(self, delta: EffectDelta) -> int:
         """Remove the perceived memberships the delta names."""
@@ -623,6 +679,91 @@ class _PerceptionDeltaApplier:
         entry.update(_deep_plain_copy(dict(delta.updates), "object_state_updates"))
         self._perception.context["projected_object_state"] = _canonical_json_map(
             projected
+        )
+
+    def create_object(self, delta: EffectDelta) -> bool:
+        """Report the creation as not projected: a perception holds no object."""
+        object_id = str(delta.resource_id)
+        self.changes.append(
+            ProjectedPerceptionChange(
+                change_id=f"{self._action.id}:object_added:{object_id}",
+                change_type="object_added",
+                subject_id=object_id,
+                applied=False,
+                metadata={
+                    "reason": "a perception holds no objects: the creation is "
+                    "not projected; its memberships and component links are"
+                },
+            )
+        )
+        return False
+
+    def remove_component_link(self, delta: EffectDelta) -> int:
+        """Remove the perceived link and report it."""
+        removed = _remove_projected_component_link(
+            self._perception,
+            composite_id=str(delta.resource_id),
+            component_id=str(delta.related_id),
+        )
+        self._report_link("component_removed", delta, removed > 0)
+        return removed
+
+    def _perceived_components(self, object_id: ObjectId) -> list[ObjectId]:
+        return [
+            link.component_id
+            for link in self._perception.perceived_component_links
+            if link.composite_id == object_id
+        ]
+
+    def add_component_link(self, delta: EffectDelta) -> bool:
+        """Append the projected link and report it.
+
+        A link that closes a cycle of the perceived links is not projected:
+        the transition would refuse it (A-7). The other composition rules
+        need actors, which a perception does not hold; they are an
+        assumption of the projection.
+        """
+        composite_id, component_id = str(delta.resource_id), str(delta.related_id)
+        if component_path_exists(
+            component_id, composite_id, self._perceived_components
+        ):
+            self._report_link(
+                "component_added",
+                delta,
+                False,
+                reason="it would close a cycle of the perceived component links",
+            )
+            return False
+        added = _append_projected_component_link(
+            self._perception,
+            composite_id=str(delta.resource_id),
+            component_id=str(delta.related_id),
+            generating_action_id=self._action.id,
+        )
+        self._report_link("component_added", delta, added)
+        return added
+
+    def _report_link(
+        self,
+        change_type: str,
+        delta: EffectDelta,
+        applied: bool,
+        reason: Optional[str] = None,
+    ) -> None:
+        composite_id, component_id = str(delta.resource_id), str(delta.related_id)
+        metadata: JsonMap = {"composite_id": composite_id, "component_id": component_id}
+        if reason is not None:
+            metadata["reason"] = reason
+        self.changes.append(
+            ProjectedPerceptionChange(
+                change_id=(
+                    f"{self._action.id}:{change_type}:{composite_id}->{component_id}"
+                ),
+                change_type=change_type,
+                subject_id=composite_id,
+                applied=applied,
+                metadata=metadata,
+            )
         )
 
 
@@ -685,6 +826,7 @@ def _build_projected_perception_state(
             )
         )
 
+    changes.extend(applier.changes)
     return ProjectedPerceptionState(
         source_perception_id=perception.id,
         generating_action_id=action.id,

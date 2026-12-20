@@ -16,7 +16,8 @@ detector again, so a step has exactly one resolution round.
 
 Write collisions are not a rule of a domain but an ambiguity of the step: two
 actions that write the same key of one object's state, or of the world's
-context. :func:`find_write_collisions` finds them, and the transition always
+context, create the same id, or add and remove the same component link.
+:func:`find_write_collisions` finds them, and the transition always
 adds them to the detector's conflicts, under the code :data:`WRITE_COLLISION`,
 whatever detector is injected. Settling them is the policy's decision, so it
 stays explicit and replaceable; the transition only refuses a decision that
@@ -43,11 +44,15 @@ from .base import (
     _required_string,
 )
 from .effects import (
+    DELTA_COMPONENT_LINK_ADD,
+    DELTA_COMPONENT_LINK_REMOVE,
     DELTA_CONTEXT_UPDATE,
     DELTA_MEMBERSHIP_REMOVE,
+    DELTA_OBJECT_CREATE,
     DELTA_OBJECT_STATE,
     DELTA_STOCK,
     EffectPlan,
+    created_objects,
 )
 from .resources import Resource
 from .world import World
@@ -289,29 +294,72 @@ class ConflictPolicy(ABC):
 #: Code of the conflicts the transition reports for two writes of one key.
 WRITE_COLLISION = "WRITE-COLLISION"
 
-#: Targets of a written key: the world's context, or the state of an object.
+#: Targets of a written key: the world's context, the state of an object, an
+#: id an action creates, a component link.
 WRITE_TARGET_CONTEXT = "context"
 WRITE_TARGET_OBJECT_STATE = "object_state"
+WRITE_TARGET_CREATED_ID = "created_id"
+WRITE_TARGET_COMPONENT_LINK = "component_link"
 
-#: A written key: (target, object id or ``None`` for the context, key).
+#: A written key: (target, object id or ``None``, key). The object id is
+#: ``None`` for the context and for a created id (the key is the id); for a
+#: component link it is the composite and the key is the component.
 WrittenKey = tuple[str, Optional[str], str]
+
+
+def _writes(plans: Iterable[EffectPlan]) -> dict[WrittenKey, set[str]]:
+    """What the deltas of *plans* do to each key they write.
+
+    A component link is added or removed: two actions collide on it only if
+    one adds what the other removes. Any other key is written, and two
+    writers collide.
+    """
+    writes: dict[WrittenKey, set[str]] = defaultdict(set)
+    for plan in plans:
+        for delta in plan.deltas:
+            if delta.kind == DELTA_CONTEXT_UPDATE:
+                for key, _ in delta.updates:
+                    writes[(WRITE_TARGET_CONTEXT, None, str(key))].add("write")
+            elif delta.kind == DELTA_OBJECT_STATE:
+                for key, _ in delta.updates:
+                    target = (WRITE_TARGET_OBJECT_STATE, str(delta.resource_id), key)
+                    writes[target].add("write")
+            elif delta.kind == DELTA_OBJECT_CREATE:
+                writes[(WRITE_TARGET_CREATED_ID, None, str(delta.resource_id))].add(
+                    "create"
+                )
+            elif delta.kind in (DELTA_COMPONENT_LINK_ADD, DELTA_COMPONENT_LINK_REMOVE):
+                link = (
+                    WRITE_TARGET_COMPONENT_LINK,
+                    str(delta.resource_id),
+                    str(delta.related_id),
+                )
+                writes[link].add(
+                    "add" if delta.kind == DELTA_COMPONENT_LINK_ADD else "remove"
+                )
+    return writes
 
 
 def written_keys(plans: Iterable[EffectPlan]) -> set[WrittenKey]:
     """The keys the deltas of *plans* write (F-38), as :data:`WrittenKey`."""
-    keys: set[WrittenKey] = set()
-    for plan in plans:
-        for delta in plan.deltas:
-            if delta.kind == DELTA_CONTEXT_UPDATE:
-                keys.update(
-                    (WRITE_TARGET_CONTEXT, None, str(key)) for key, _ in delta.updates
-                )
-            elif delta.kind == DELTA_OBJECT_STATE:
-                keys.update(
-                    (WRITE_TARGET_OBJECT_STATE, str(delta.resource_id), key)
-                    for key, _ in delta.updates
-                )
-    return keys
+    return set(_writes(plans))
+
+
+def _collision_message(key: WrittenKey, count: int) -> str:
+    target, object_id, name = key
+    if target == WRITE_TARGET_CREATED_ID:
+        return f"{count} actions create id {name!r}"
+    if target == WRITE_TARGET_COMPONENT_LINK:
+        return (
+            f"{count} actions add and remove the component link "
+            f"{object_id!r} -> {name!r}"
+        )
+    where = (
+        "the world's context"
+        if object_id is None
+        else f"the state of object {object_id!r}"
+    )
+    return f"{count} actions write key {name!r} of {where}"
 
 
 def _key_order(key: WrittenKey) -> tuple[str, str, str]:
@@ -332,38 +380,48 @@ def find_write_collisions(
 ) -> tuple[Conflict, ...]:
     """One :data:`WRITE_COLLISION` conflict per key two or more actions write.
 
-    Sorted by key; each conflict names every action writing the key and holds
-    the key in its details (``target``, ``object_id``, ``key``).
+    Two actions writing one key of a state or of the context, or creating one
+    id, collide; on a component link, only an addition and a removal do (two
+    additions agree). Sorted by key; each conflict names every action writing
+    the key and holds the key in its details (``target``, ``object_id``,
+    ``key``).
     """
     writers: dict[WrittenKey, set[str]] = defaultdict(set)
+    operations: dict[WrittenKey, set[str]] = defaultdict(set)
     for action in actions:
-        for key in written_keys(plans.get(action.id, ())):
+        for key, done in _writes(plans.get(action.id, ())).items():
             writers[key].add(action.id)
+            operations[key].update(done)
     conflicts = []
     for key in sorted(writers, key=_key_order):
         action_ids = writers[key]
         if len(action_ids) < 2:
             continue
+        if key[0] == WRITE_TARGET_COMPONENT_LINK and len(operations[key]) < 2:
+            continue
         target, object_id, name = key
-        where = (
-            "the world's context"
-            if object_id is None
-            else f"the state of object {object_id!r}"
-        )
         conflicts.append(
             Conflict(
                 WRITE_COLLISION,
                 tuple(action_ids),
-                f"{len(action_ids)} actions write key {name!r} of {where}",
+                _collision_message(key, len(action_ids)),
                 {"target": target, "object_id": object_id, "key": name},
             )
         )
     return tuple(conflicts)
 
 
-def _stock_available(world: World, resource_id: str) -> float:
-    """The stored quantity of a stock resource (``Resource.quantity``)."""
-    resource = world.model_registry.get(resource_id)
+def _stock_available(
+    world: World, resource_id: str, created: Mapping[str, Any]
+) -> float:
+    """The stored quantity of a stock resource (``Resource.quantity``).
+
+    A resource an action of the step creates is read from its payload: only
+    that action can take from it (F-38).
+    """
+    resource = created.get(resource_id)
+    if resource is None:
+        resource = world.model_registry.get(resource_id)
     if not isinstance(resource, Resource):
         raise ValueError(f"{resource_id!r} is not a registered resource")
     return resource.quantity
@@ -406,21 +464,26 @@ class ResourceOverConsumptionDetector(ConflictDetector):
                             str(delta.role),
                         )
                         removals[key].add(action.id)
+        created = created_objects(
+            plan for action in actions for plan in plans.get(action.id, ())
+        )
         return (
-            *self._stock_conflicts(world, taken),
+            *self._stock_conflicts(world, taken, created),
             *self._membership_conflicts(world, removals),
         )
 
     @staticmethod
     def _stock_conflicts(
-        world: World, taken: Mapping[str, Mapping[str, float]]
+        world: World,
+        taken: Mapping[str, Mapping[str, float]],
+        created: Mapping[str, Any],
     ) -> list[Conflict]:
         conflicts = []
         for resource_id in sorted(taken):
             amounts = taken[resource_id]
             demanded = sum(amounts[action_id] for action_id in sorted(amounts))
             try:
-                available = _stock_available(world, resource_id)
+                available = _stock_available(world, resource_id, created)
             except (TypeError, ValueError) as exc:
                 conflicts.append(
                     Conflict(

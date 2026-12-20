@@ -139,6 +139,37 @@ def _write_past_guard(container: Any, key: str, value: Any) -> None:
         container[key] = value
 
 
+def _delete_past_guard(container: Any, key: str) -> None:
+    """Delete ``container[key]`` without going through its guard.
+
+    Same rule as :func:`_write_past_guard`: only for an owner that has just
+    checked its authority token.
+    """
+    if isinstance(container, GuardedJsonDict):
+        dict.__delitem__(container, key)
+    else:
+        del container[key]
+
+
+def _edit_relation_ids(ids: List[ObjectId], target_id: ObjectId, *, add: bool) -> bool:
+    """Add *target_id* to the relation list *ids* or remove it, in place.
+
+    The one rule for a relation list: an id appears once, and an added id
+    goes in sorted position (relations export sorted). Returns whether the
+    list changed. Deleting a key left empty is the caller's: the owner
+    decides whether the write goes through its guard.
+    """
+    if add:
+        if target_id in ids:
+            return False
+        bisect.insort(ids, target_id)
+        return True
+    if target_id not in ids:
+        return False
+    ids.remove(target_id)
+    return True
+
+
 def _deep_plain_copy(value: Any, where: str = "value", _depth: int = 1) -> Any:
     """Return an independent copy made of plain dicts and lists.
 
@@ -1169,18 +1200,13 @@ class ModelObject:
             raise ValueError("Target ID cannot be empty")
 
         if rel_name not in self.relations:
+            if not add:
+                return
             self.relations[rel_name] = []
-
         rel_list: List[ObjectId] = self.relations[rel_name]
-        if add:
-            pos = bisect.bisect_left(rel_list, target_id)
-            if pos >= len(rel_list) or rel_list[pos] != target_id:
-                bisect.insort(rel_list, target_id)
-        else:
-            if target_id in rel_list:
-                rel_list.remove(target_id)
-                if not rel_list:
-                    del self.relations[rel_name]
+        _edit_relation_ids(rel_list, target_id, add=add)
+        if not rel_list:
+            del self.relations[rel_name]
 
     def set_attribute(self, key: str, value: Any) -> None:
         """Set an attribute on the object."""

@@ -19,13 +19,16 @@ import hmac
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Optional
 
+from .actors import detect_composition_cycle, require_component_link
 from .base import (
     JsonMap,
     ModelObject,
     ObjectId,
     _base_kwargs_from_typed_payload,
     _context_payload,
+    _delete_past_guard,
     _dict_from_data,
+    _edit_relation_ids,
     _finite_float,
     _generate_from_context,
     _optional_field,
@@ -371,6 +374,43 @@ class World(Space):
             _require_text(key, f"State key of {object_id!r}")
         for key, value in plain.items():
             _write_past_guard(owner.state, key, value)
+
+    def set_component_link(
+        self,
+        composite_id: ObjectId,
+        component_id: ObjectId,
+        linked: bool,
+        authority_token: Optional[str] = None,
+    ) -> None:
+        """Add (*linked*) or remove the component link between two actors.
+
+        A link is added only between two registered actors, to a
+        ``composite`` one, and never one that closes a cycle (A-7); a link is
+        removed from a registered actor, whatever its component has become.
+        Adding a link already there, or removing one that is not, changes
+        nothing. In authority mode it needs the token; it is the only way to
+        change an actor's component links then.
+
+        Raises:
+            PermissionError: In authority mode, without the token.
+            ValueError: If the link breaks a composition rule.
+        """
+        self._assert_mutation_allowed(authority_token)
+        registry = self.model_registry
+        require_component_link(composite_id, component_id, registry.get, adding=linked)
+        relations = registry.get(composite_id).relations
+        ids = list(relations.get("component", ()))
+        if not _edit_relation_ids(ids, component_id, add=linked):
+            return
+        if linked and detect_composition_cycle(composite_id, component_id, registry):
+            raise ValueError(
+                f"Linking {component_id!r} as a component of {composite_id!r} "
+                "would close a cycle"
+            )
+        if ids:
+            _write_past_guard(relations, "component", ids)
+        else:
+            _delete_past_guard(relations, "component")
 
     # --- Clock and history (F-39) -------------------------------------------
 

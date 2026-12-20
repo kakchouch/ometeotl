@@ -30,7 +30,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, List, Mapping
+from typing import TYPE_CHECKING, Any, Callable, Iterable, List, Mapping, Optional
 
 from .base import (
     ObjectId,
@@ -248,6 +248,40 @@ class Actor(GenericObject):
 # ---------------------------------------------------------------------------
 
 
+def component_ids(obj: Any) -> tuple[ObjectId, ...]:
+    """The ids *obj* lists as its components; none for a missing object."""
+    if obj is None:
+        return ()
+    return tuple(obj.relations.get("component", ()))
+
+
+def component_path_exists(
+    start_id: ObjectId,
+    target_id: ObjectId,
+    components: Callable[[ObjectId], Iterable[ObjectId]],
+) -> bool:
+    """Whether *target_id* is reached from *start_id* along component links.
+
+    ``components(object_id)`` gives the component ids of an object, whatever
+    its type: the composition graph follows every object's ``component``
+    relations (A-7). Breadth-first with a visited set, so a cycle elsewhere in
+    the graph does not loop; *start_id* itself counts as reached.
+    """
+    visited: set[ObjectId] = set()
+    queue: deque[ObjectId] = deque([start_id])
+    while queue:
+        current_id = queue.popleft()
+        if current_id == target_id:
+            return True
+        if current_id in visited:
+            continue
+        visited.add(current_id)
+        queue.extend(
+            child_id for child_id in components(current_id) if child_id not in visited
+        )
+    return False
+
+
 def detect_composition_cycle(
     actor_id: ObjectId,
     candidate_id: ObjectId,
@@ -256,8 +290,10 @@ def detect_composition_cycle(
     """Return True if adding *candidate_id* as a component of *actor_id* would
     create a cycle in the component graph.
 
-    Uses BFS over the candidate's component subtree. If *actor_id* is
-    reachable from *candidate_id*, a cycle would result.
+    A cycle results when *actor_id* is reachable from *candidate_id* through
+    the ``component`` relations of the registered objects
+    (:func:`component_path_exists`). A cycle that does not go through the new
+    link is not reported.
 
     Args:
         actor_id: The actor that would receive the new component.
@@ -267,22 +303,44 @@ def detect_composition_cycle(
     Returns:
         True if a cycle would be introduced, False otherwise.
     """
-    visited: set[ObjectId] = set()
-    queue: deque[ObjectId] = deque([candidate_id])
-    while queue:
-        current_id = queue.popleft()
-        if current_id == actor_id:
-            return True
-        if current_id in visited:
-            continue
-        visited.add(current_id)
-        obj = registry.get(current_id)
-        if obj is None:
-            continue
-        for child_id in obj.relations.get("component", []):
-            if child_id not in visited:
-                queue.append(child_id)
-    return False
+    return component_path_exists(
+        candidate_id, actor_id, lambda object_id: component_ids(registry.get(object_id))
+    )
+
+
+def require_component_link(
+    composite_id: ObjectId,
+    component_id: ObjectId,
+    lookup: Callable[[ObjectId], Optional[Any]],
+    *,
+    adding: bool,
+) -> None:
+    """Refuse a component link the composition rules do not allow (A-7, F-40).
+
+    The two ends differ and the composite is an actor *lookup* finds. A link
+    is added only to an actor in ``composite`` mode, and only with an actor
+    as component; a removal does not look at the component, so a link to an
+    actor no longer registered can still be removed. Whether the link closes
+    a cycle depends on the whole graph and is checked by the caller.
+
+    Raises:
+        ValueError: With the rule the link breaks.
+    """
+    if composite_id == component_id:
+        raise ValueError(f"Actor {composite_id!r} cannot be a component of itself")
+    ends = (("composite", composite_id), ("component", component_id))
+    for role, object_id in ends if adding else ends[:1]:
+        if not isinstance(lookup(object_id), Actor):
+            raise ValueError(
+                f"The {role} of a component link must be an actor, "
+                f"and {object_id!r} is not one"
+            )
+    composite = lookup(composite_id)
+    if adding and not composite.is_composite:
+        raise ValueError(
+            f"Actor {composite_id!r} cannot take components: its composition_mode "
+            f"is {composite.composition_mode!r}, not 'composite'"
+        )
 
 
 def resolve_component_tree(
