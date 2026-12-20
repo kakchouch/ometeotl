@@ -245,7 +245,7 @@ Les couches suivantes restent incomplètes au regard de l'architecture cible et 
 - `src/ometeotl_foundations/agents/`, `inference/`, `perception/`, `rules/`, `stochastic/`, `temporal/` — répertoires stub scaffoldés (`__init__.py` uniquement) ; pas encore implémentés.
 - `ometeotl_adapters/io_pydantic/`, `stochastic_numpy/`, `temporal_simpy/` — stub uniquement.
 - `examples/` à compléter avec des démonstrations de bout en bout supplémentaires (les labs 2–15 et la démo strategy game sont présents ; d'autres sont prévus).
-- F-38 et F-40 tels qu'amendés pour les boîtes à outils de domaine et l'émergence d'espaces (écritures d'état d'objet, création d'objets et d'espaces, liens de composition, relations entre espaces, collisions d'écriture) et F-43 sont spécifiés mais pas encore implémentés (`PLAN.md` 2.5–2.7, Roadmap 3).
+- F-38 et F-40 tels qu'amendés pour les boîtes à outils de domaine et l'émergence d'espaces : les écritures d'état d'objet et les collisions d'écriture sont implémentées (`PLAN.md` 2.5) ; la création d'objets et d'espaces, les liens de composition, les relations entre espaces (2.6–2.7) et F-43 (Roadmap 3) sont spécifiés mais pas encore implémentés.
 
 ### Arborescence source actuelle
 

@@ -27,10 +27,14 @@ Fields:
 An unknown `effect_type` or a non-finite `quantity` raises `ValueError` when the plan is built, before any delta reaches a target.
 
 Functions of the module:
-- `plan_action_effects(action, *, known_space_ids, is_stock_resource) -> tuple[EffectPlan, ...]`: the `state_changes` plan first (when the action has state changes), then one plan per resource effect in declaration order. Effect types the module does not know are skipped, and the indexes of the others are kept.
+- `plan_action_effects(action, *, known_space_ids, is_stock_resource) -> tuple[EffectPlan, ...]`: the `state_changes` plan first (when the action has state changes), then one plan per resource effect in declaration order. Effect types the module does not know are skipped, and the indexes of the others are kept. It raises `TypeError` / `ValueError` on a malformed `object_state_updates` (below).
 - `apply_effect_plan(plan, applier) -> EffectOutcome`: applies the deltas in order and returns `EffectOutcome(space_id, applied, metadata)`.
 - `resolve_known_space_id(known_space_ids, candidate, *, fallback_space_id)`: the candidate if known, else the fallback if known, else `None`.
-- `DeltaApplier` (protocol): `remove_membership(delta) -> int`, `add_membership(delta) -> bool`, `apply_stock_delta(delta)`, `update_context(delta)`.
+- `DeltaApplier` (protocol): `remove_membership(delta) -> int`, `add_membership(delta) -> bool`, `apply_stock_delta(delta)`, `update_context(delta)`, `update_object_state(delta)`. The last was added with object state writes (AM-5): only an action that declares `object_state_updates` yields such a delta, and an applier without the method then gets a `TypeError`, never a write passed over.
+
+The `state_changes` plan reads two keys of `Action.state_changes`; other keys give no delta:
+- `context_updates`: a mapping merged into the target's context (one `context_update` delta, first). Anything other than a mapping is ignored.
+- `object_state_updates`: `{object_id: {key: value}}`, top-level keys of each object's `state` to set (never to delete). One `object_state_update` delta per object, by object id, keys sorted. A declaration that is not a mapping (`None` included), an entry that is not a mapping or declares no key, an empty id or key raise: a state write that does not say what it writes must not pass for one that writes nothing.
 
 Semantics per effect type:
 
@@ -88,6 +92,9 @@ class Log:
 
     def update_context(self, delta):
         print("context", dict(delta.updates))
+
+    def update_object_state(self, delta):
+        print("state of", delta.resource_id, dict(delta.updates))
 
 
 for plan in plans:

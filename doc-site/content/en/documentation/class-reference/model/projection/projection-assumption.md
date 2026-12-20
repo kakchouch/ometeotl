@@ -15,8 +15,8 @@ Inheritance:
 - dataclass
 
 Parameters and fields:
-- `assumption_id: str` — unique ID within a projection; format `"{action_id}:{type}"` for actor/context/space bindings, `"{action_id}:effect:{idx}:{resource_id}:{effect_type}"` for resource effects (positional index prevents collisions for duplicate effects), `"{action_id}:prerequisite:{idx}:{prerequisite_type}:{field_name}"` for prerequisites
-- `assumption_type: str` — one of `actor_binding`, `perception_context`, `space_binding`, `resource_effect`, `prerequisite`
+- `assumption_id: str` — unique ID within a projection; format `"{action_id}:{type}"` for actor/context/space bindings and `"{action_id}:effect_declaration"`, `"{action_id}:effect:{idx}:{resource_id}:{effect_type}"` for resource effects (positional index prevents collisions for duplicate effects), `"{action_id}:prerequisite:{idx}:{prerequisite_type}:{field_name}"` for prerequisites
+- `assumption_type: str` — one of `actor_binding`, `perception_context`, `space_binding`, `resource_effect`, `prerequisite`, and `effect_declaration` (only when the action's effects cannot be planned; `satisfied=False`, the reason in `rationale`)
 - `description: str`
 - `subject_id: Optional[str]`
 - `epistemic_status: str` — default `"projected"`

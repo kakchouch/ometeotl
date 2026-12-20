@@ -243,7 +243,7 @@ The following layers remain incomplete relative to the target architecture and r
 - `src/ometeotl_foundations/agents/`, `inference/`, `perception/`, `rules/`, `stochastic/`, `temporal/` — scaffolded stub directories (`__init__.py` only); not yet implemented.
 - `ometeotl_adapters/io_pydantic/`, `stochastic_numpy/`, `temporal_simpy/` — stub only.
 - `examples/` further extended with additional end-to-end demo worlds (labs 2–15 and the strategy game demo are present; more are planned).
-- F-38 and F-40 as amended for domain toolkits and the emergence of spaces (object state writes, object and space creation, component links, space relations, write collisions) and F-43 are specified but not implemented yet (`PLAN.md` 2.5–2.7, Roadmap 3).
+- F-38 and F-40 as amended for domain toolkits and the emergence of spaces: object state writes and write collisions are implemented (`PLAN.md` 2.5); object and space creation, component links, space relations (2.6–2.7) and F-43 (Roadmap 3) are specified but not implemented yet.
 
 ### Current source layout
 

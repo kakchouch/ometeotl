@@ -24,11 +24,13 @@ Each is type-checked (`TypeError`). See [ConflictPolicy](/ometeotl/documentation
 What `apply` does:
 1. **Canonical order**: the actions are sorted by id, so the outcome never depends on submission order. Two actions with one id raise `ValueError`; an entry that is not an `Action`, or an action no export can write (the history records every action), raises `TypeError` / `ValueError` before anything is evaluated.
 2. **Authority**: in authority mode the token is checked before any work (`PermissionError`).
-3. **Admissibility** of each action at the world's clock: only an action whose verdict is `True` goes on. `False` and undetermined (`None`) both reject it with code `INADMISSIBLE` and the admissibility result in its details. An action whose effects cannot plan is rejected with `EFFECT-INVALID`.
-4. **Conflicts**: the detector reads the effect plans of the admitted actions.
-5. **Policy**, only when there are conflicts: it rejects actions (its own codes) and may add resolution actions. A resolution action must be admissible and recordable; it is not submitted to the detector again, so a step has one resolution round. It is recorded with its origin (the policy's `name` and the actions it resolves).
+3. **Admissibility** of each action at the world's clock: only an action whose verdict is `True` goes on. `False` and undetermined (`None`) both reject it with code `INADMISSIBLE` and the admissibility result in its details. An action whose effects cannot plan (a malformed `object_state_updates`, a state write to an object the world does not hold) is rejected with `EFFECT-INVALID`.
+4. **Conflicts**: the detector reads the effect plans of the admitted actions. The write collisions (two actions writing one key of an object's state or of the context) are added whatever the detector: see [ConflictPolicy](/ometeotl/documentation/class-reference/model/conflicts/conflict-policy/).
+5. **Policy**, only when there are conflicts: it rejects actions (its own codes) and may add resolution actions. A resolution action must be admissible and recordable; it is not submitted to the detector again, so a step has one resolution round. It is recorded with its origin (the policy's `name` and the actions it resolves). A decision that leaves a write collision to the order of the actions fails the step.
 6. **Application** of the remaining actions' effects, then of the resolution actions', to a simulation of the world. Every value the commit will write is checked first.
-7. **Commit and record**: memberships, stock quantities (`World.set_resource_quantity`, only for stocks that changed) and context updates (`World.update_context`) are written, then the `TransitionRecord` is appended, which advances the clock.
+7. **Commit and record**: memberships, stock quantities (`World.set_resource_quantity`, only for stocks that changed) context updates (`World.update_context`) and object state writes (`World.set_object_state`) are written, then the `TransitionRecord` is appended, which advances the clock.
+
+Object state writes (F-40, AM-5): an action declares `state_changes={"object_state_updates": {object_id: {key: value}}}`. The object is the world itself (its own id), a registered object, or a sub-space; the top-level keys are set, none is deleted, and the values are plain JSON, copied. Every action sees the world as the step began. The history stores the action, so a recorded write survives an export; there is no schema change.
 
 The record's `metadata` holds the `conflicts` and the `outcomes` (per applied effect: action, effect index and type, resource, space, `applied`, metadata).
 
@@ -38,8 +40,9 @@ All of the step or nothing: a step that cannot be applied in full leaves the wor
 |---|---|
 | `STOCK-NEGATIVE`, `STOCK-OVERFLOW` | a stock would end below zero or beyond float range |
 | `STOCK-UNREADABLE` | a stock written by the step has an unreadable quantity |
+| `STATE-INVALID` | a state value the commit would write is not plain JSON |
 | `RESOLUTION-INADMISSIBLE`, `RESOLUTION-EFFECT-INVALID` | a resolution action is not admissible, or its effects cannot plan |
-| `POLICY-ERROR`, `POLICY-INVALID` | the policy raised, or answered outside the step (an unknown or reused id, an unrecordable resolution, a resolving policy without a name) |
+| `POLICY-ERROR`, `POLICY-INVALID` | the policy raised, or answered outside the step (an unknown or reused id, an unrecordable resolution, a resolving policy without a name), or left a write collision unsettled |
 | `DETECTOR-ERROR`, `DETECTOR-INVALID` | the detector raised, or named actions outside the step |
 | `ADMISSIBILITY-ERROR` | the admissibility tool raised or did not return the action's result |
 
@@ -124,6 +127,20 @@ tool = DefaultTransitionTool(conflict_policy=FirstComes())
 result = tool.apply(world, step[:2])
 print([e.action_id for e in result.record.applied], fuel.quantity)  # ['a-fuel'] 2.0
 print(world.clock)  # 2
+
+# Object state writes: two writers of one key collide, other keys apply.
+writes = [
+    Action(id="a-hp", actor_id="alice", world_id="w", space_id="depot",
+           state_changes={"object_state_updates": {"bob": {"hp": 1}}}),
+    Action(id="b-hp", actor_id="bob", world_id="w", space_id="depot",
+           state_changes={"object_state_updates": {"bob": {"hp": 2}}}),
+    Action(id="c-owner", actor_id="bob", world_id="w", space_id="depot",
+           state_changes={"object_state_updates": {"dock": {"owner": "bob"}}}),
+]
+result = DefaultTransitionTool().apply(world, writes)
+print([e.action_id for e in result.record.applied])  # ['c-owner']
+print([c["code"] for c in result.record.metadata["conflicts"]])  # ['WRITE-COLLISION']
+print(world.get_space("dock").state)  # {'owner': 'bob'}
 ```
 
 See also:

@@ -31,7 +31,13 @@ Value types (frozen dataclasses, `to_dict` / `from_dict`, `TypeError` / `ValueEr
 - `PolicyResolution(action, resolves)`: an `Action` and the ids of the actions it settles (at least one).
 - `PolicyDecision(rejected=(), resolutions=())`: no action rejected twice, no two added actions with one id.
 
-What the transition checks in a decision: a rejected id must be an admitted action; a resolution action must not reuse an id of the step, must resolve admitted actions only, must export as JSON, and must be admissible. Otherwise the step fails and the world is unchanged.
+Write collisions (built in, F-38):
+- Two applied actions that write the same key, of one object's `state` or of the world's context, are an ambiguity of the step, not a conflict of the domain. `find_write_collisions(actions, plans)` reports one `WRITE-COLLISION` conflict (constant `WRITE_COLLISION`) per key two or more actions write, sorted by key, with the key in its details: `target` (`context` or `object_state`), `object_id` (`None` for the context), `key`. `written_keys(plans)` lists the keys some plans write; `write_collision_key(conflict)` reads the key back (`None` for another code).
+- The transition adds them to what the detector reports, so no detector can hide them. One the detector already reports (same actions, same key, whatever its message) is not repeated.
+- Settling them is the policy's decision. The default rejects every colliding action (`CONFLICT`); a policy may keep one writer, or keep several and add a resolution action that writes the key: resolutions apply after the declared actions, so its value holds.
+- Behaviour change (AM-5): two actions writing one context key in the same step used to apply in id order, the last one winning silently; they are now a write collision.
+
+What the transition checks in a decision: a rejected id must be an admitted action; a resolution action must not reuse an id of the step, must resolve admitted actions only, must export as JSON, and must be admissible; no two kept declared actions write one key unless a resolution action writes it too, and no two resolution actions write one key. Otherwise the step fails and the world is unchanged.
 
 Example: see [DefaultTransitionTool](/ometeotl/documentation/class-reference/model/transition/default-transition-tool/).
 
