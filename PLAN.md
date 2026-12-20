@@ -27,7 +27,7 @@ Every task carries a difficulty, a model and an effort level.
 | # | Roadmap | Status | Date |
 |---|---|---|---|
 | 1 | [Spec TODO priorities](#roadmap-1--spec-todo-priorities) | in progress | 2026-12-06 |
-| 2 | [Objective transition](#roadmap-2--objective-transition) | in progress (2.0–2.4 done; 2.5–2.7: amendments AM-5…AM-7) | 2026-12-20 |
+| 2 | [Objective transition](#roadmap-2--objective-transition) | in progress (2.0–2.5 done; 2.6–2.7: amendments AM-6, AM-7) | 2026-12-20 |
 | 3 | [Strategy-game toolkit (`foundations/strategy_games`)](#roadmap-3--strategy-game-toolkit-foundationsstrategy_games) | validated (design, after 2.7) | 2026-12-20 |
 | — | [Future roadmaps (backlog)](#future-roadmaps-backlog) | proposed | 2026-11-14 |
 
@@ -249,7 +249,7 @@ conflict (rejected by the default policy).
 | 2.2 | Objective admissibility (read-only) — **done 2026-12-15** | ●●●○○ (a silent pass on an unknown prerequisite is the risk) | `claude-sonnet-5-5` | `xhigh` |
 | 2.3 | Clock and history on `World` — **done 2026-12-15** | ●●●●○ (`schema_version` bump and import compatibility are irreversible) | `claude-opus-5-5` | `xhigh` |
 | 2.4 | `TransitionTool.apply` + `ConflictPolicy` + authority command — **done 2026-12-16** | ●●●●● (public API, atomicity, authority lock, determinism) | `claude-opus-5-5` | `xhigh` |
-| 2.5 | AM-5: object state writes + write collisions (state and context) | ●●●●○ (collisions must be found whatever detector is injected) | `claude-opus-5-5` | `xhigh` |
+| 2.5 | AM-5: object state writes + write collisions (state and context) — **done 2026-12-20** (one review round) | ●●●●○ (collisions must be found whatever detector is injected) | `claude-opus-5-5` | `xhigh` |
 | 2.6 | AM-6: object creation + `component` links | ●●●●○ (a created object is hostile data; a joint cycle must fail the whole step) | `claude-opus-5-5` | `xhigh` |
 | 2.7 | AM-7: space creation + space relations | ●●●●○ (planning must know the spaces an action creates; relation rules on the joint result) | `claude-opus-5-5` | `xhigh` |
 
@@ -326,7 +326,7 @@ Add to `specs_EN.md` (then `specs_FR.md`), and update "Current repository state"
   authority_token)` commits them. A write to an object the world does not hold rejects the
   action (its effects cannot apply).
 - Write collisions (same object and key, same world-context key) are computed by the tool
-  itself and added to the detector's conflicts with their own named kind (`write_collision`),
+  itself and added to the detector's conflicts with their own named kind (`WRITE-COLLISION`),
   so a policy can tell them apart. `RejectConflictsPolicy` rejects every colliding action
   (documented); a replacement policy may keep one writer or add a resolution action. A decision
   that keeps two colliding writers, or two resolution actions writing the same key, fails the
