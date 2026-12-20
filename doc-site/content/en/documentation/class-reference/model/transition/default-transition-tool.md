@@ -24,13 +24,20 @@ Each is type-checked (`TypeError`). See [ConflictPolicy](/ometeotl/documentation
 What `apply` does:
 1. **Canonical order**: the actions are sorted by id, so the outcome never depends on submission order. Two actions with one id raise `ValueError`; an entry that is not an `Action`, or an action no export can write (the history records every action), raises `TypeError` / `ValueError` before anything is evaluated.
 2. **Authority**: in authority mode the token is checked before any work (`PermissionError`).
-3. **Admissibility** of each action at the world's clock: only an action whose verdict is `True` goes on. `False` and undetermined (`None`) both reject it with code `INADMISSIBLE` and the admissibility result in its details. An action whose effects cannot plan (a malformed `object_state_updates`, a state write to an object the world does not hold) is rejected with `EFFECT-INVALID`.
-4. **Conflicts**: the detector reads the effect plans of the admitted actions. The write collisions (two actions writing one key of an object's state or of the context) are added whatever the detector: see [ConflictPolicy](/ometeotl/documentation/class-reference/model/conflicts/conflict-policy/).
-5. **Policy**, only when there are conflicts: it rejects actions (its own codes) and may add resolution actions. A resolution action must be admissible and recordable; it is not submitted to the detector again, so a step has one resolution round. It is recorded with its origin (the policy's `name` and the actions it resolves). A decision that leaves a write collision to the order of the actions fails the step.
-6. **Application** of the remaining actions' effects, then of the resolution actions', to a simulation of the world. Every value the commit will write is checked first.
-7. **Commit and record**: memberships, stock quantities (`World.set_resource_quantity`, only for stocks that changed) context updates (`World.update_context`) and object state writes (`World.set_object_state`) are written, then the `TransitionRecord` is appended, which advances the clock.
+3. **Admissibility** of each action at the world's clock: only an action whose verdict is `True` goes on. `False` and undetermined (`None`) both reject it with code `INADMISSIBLE` and the admissibility result in its details. An action whose effects cannot plan is rejected with `EFFECT-INVALID`: a malformed `object_state_updates`, a state write to an object neither the world nor the action holds, a created payload no import would accept or under an id the world holds, a component link the composition rules refuse.
+4. **Conflicts**: the detector reads the effect plans of the admitted actions. The write collisions (two actions writing one key of an object's state or of the context, creating one id, or one adding and one removing the same component link) are added whatever the detector: see [ConflictPolicy](/ometeotl/documentation/class-reference/model/conflicts/conflict-policy/).
+5. **Policy**, only when there are conflicts: it rejects actions (its own codes) and may add resolution actions. A resolution action must be admissible and recordable; it is not submitted to the detector again, so a step has one resolution round. It is recorded with its origin (the policy's `name` and the actions it resolves). A decision that leaves a write collision to the order of the actions fails the step, and so does one that applies two creations of one id, declared or added.
+6. **Application** of the remaining actions' effects, then of the resolution actions', to a simulation of the world. Every value the commit will write is checked first, and so is the composition graph: a component link the step adds must close no cycle.
+7. **Commit and record**, in this order: the created objects are registered (they get the world's mutation guard), then memberships, stock quantities (`World.set_resource_quantity`, only for stocks that changed), context updates (`World.update_context`), object state writes (`World.set_object_state`), component link removals, then additions (`World.set_component_link`); then the `TransitionRecord` is appended, which advances the clock. Removals come before additions, so an action may reverse a link without a cycle halfway through.
 
 Object state writes (F-40, AM-5): an action declares `state_changes={"object_state_updates": {object_id: {key: value}}}`. The object is the world itself (its own id), a registered object, or a sub-space; the top-level keys are set, none is deleted, and the values are plain JSON, copied. Every action sees the world as the step began. The history stores the action, so a recorded write survives an export; there is no schema change.
+
+Object creation and component links (F-40, AM-6): an action declares `state_changes={"created_objects": [payload, ...], "component_links": {"add": [[composite, component]], "remove": [...]}}` (see [EffectPlan](/ometeotl/documentation/class-reference/model/effects/effect-plan/) for the declaration rules).
+- A created object is a complete payload (actor, resource, generic object), rebuilt by the rules of an import, under an id the world does not hold (no object, sub-space or the world itself). A space is refused (AM-7). No delta deletes an object.
+- The action that creates an object may place it (a `produce` into a space), write its state, link it, and consume from it when it is a stock. The other actions of the step plan against the world as the step began: they do not see it, and a write to it or a link to it rejects them.
+- A link is added between two actors, to one in `composite` mode; a removal only needs the composite to be an actor, so a link to an actor no longer registered can still be removed. Adding a link already there, or removing one that is not, changes nothing.
+- The composition graph is the `component` relations of every object, whatever its type, after the step. A link the step adds, declared or carried by a created non-actor object, must close no cycle, checked on the joint result: two links that are each fine alone may fail the step together (`COMPONENT-CYCLE`). A cycle the world already holds, which no added link goes through, does not block the step.
+- The history stores the action, payloads included, so a created object survives an export of the world and of its history.
 
 The record's `metadata` holds the `conflicts` and the `outcomes` (per applied effect: action, effect index and type, resource, space, `applied`, metadata).
 
@@ -41,6 +48,7 @@ All of the step or nothing: a step that cannot be applied in full leaves the wor
 | `STOCK-NEGATIVE`, `STOCK-OVERFLOW` | a stock would end below zero or beyond float range |
 | `STOCK-UNREADABLE` | a stock written by the step has an unreadable quantity |
 | `STATE-INVALID` | a state value the commit would write is not plain JSON |
+| `COMPONENT-CYCLE` | a component link the step adds closes a cycle; the details name the link (`composite_id`, `component_id`) |
 | `RESOLUTION-INADMISSIBLE`, `RESOLUTION-EFFECT-INVALID` | a resolution action is not admissible, or its effects cannot plan |
 | `POLICY-ERROR`, `POLICY-INVALID` | the policy raised, or answered outside the step (an unknown or reused id, an unrecordable resolution, a resolving policy without a name), or left a write collision unsettled |
 | `DETECTOR-ERROR`, `DETECTOR-INVALID` | the detector raised, or named actions outside the step |
@@ -141,6 +149,47 @@ result = DefaultTransitionTool().apply(world, writes)
 print([e.action_id for e in result.record.applied])  # ['c-owner']
 print([c["code"] for c in result.record.metadata["conflicts"]])  # ['WRITE-COLLISION']
 print(world.get_space("dock").state)  # {'owner': 'bob'}
+
+# Creation and links: what an action creates, it may place, write, link, consume.
+army = Actor(id="army")
+army.composition_mode = "composite"
+world.add_object_to_space(army, "depot")
+ore = Resource(id="ore")
+ore.attributes.update({"resource_mode": "stock", "quantity": 5})
+raise_scout = Action(
+    id="a-raise", actor_id="alice", world_id="w", space_id="depot",
+    state_changes={
+        "created_objects": [Actor(id="scout").to_dict(), ore.to_dict()],
+        "object_state_updates": {"scout": {"hp": 3}},
+        "component_links": {"add": [["army", "scout"]]},
+    },
+    resource_effects=[
+        ResourceEffect("scout", "produce", target_id="dock"),
+        ResourceEffect("ore", "consume", 2),
+    ],
+)
+result = DefaultTransitionTool().apply(world, [raise_scout])
+print(result.applied, world.model_registry.get("scout").state)  # True {'hp': 3}
+print(world.model_registry.get("army").relations["component"])  # ['scout']
+print(world.model_registry.get("ore").quantity)  # 3.0
+
+# Two links that close a cycle together fail the whole step.
+navy = Actor(id="navy")
+navy.composition_mode = "composite"
+world.add_object_to_space(navy, "depot")
+
+
+def link(action_id, actor_id, composite_id, component_id):
+    return Action(
+        id=action_id, actor_id=actor_id, world_id="w", space_id="depot",
+        state_changes={"component_links": {"add": [[composite_id, component_id]]}},
+    )
+
+
+result = DefaultTransitionTool().apply(
+    world, [link("a-link", "alice", "army", "navy"), link("b-link", "bob", "navy", "army")]
+)
+print(result.failure.code, world.model_registry.get("navy").relations)  # COMPONENT-CYCLE {}
 ```
 
 See also:

@@ -36,7 +36,8 @@ Methods:
 - `from_dict(data) -> ProjectedPerceptionChange`
 
 Notes:
-- `component_added` and `component_removed` describe projected changes to perceived actor composition, not mutations of the ontological world model.
+- `component_added` and `component_removed` describe projected changes to perceived actor composition, not mutations of the ontological world model. Their metadata names `composite_id` and `component_id`, and a `reason` when the link is not projected (it would close a cycle of the perceived links).
+- `object_added` reports an object the action creates; it is never applied (a perception holds no objects), the reason in its metadata.
 
 Example:
 
