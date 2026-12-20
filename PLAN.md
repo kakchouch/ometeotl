@@ -27,8 +27,8 @@ Every task carries a difficulty, a model and an effort level.
 | # | Roadmap | Status | Date |
 |---|---|---|---|
 | 1 | [Spec TODO priorities](#roadmap-1--spec-todo-priorities) | in progress | 2026-12-06 |
-| 2 | [Objective transition](#roadmap-2--objective-transition) | done (2.0–2.4; amendments AM-1…AM-4 included) | 2026-12-16 |
-| 3 | [Strategy-game toolkit (`foundations/strategy_games`)](#roadmap-3--strategy-game-toolkit-foundationsstrategy_games) | validated (design, after Roadmap 2) | 2026-12-13 |
+| 2 | [Objective transition](#roadmap-2--objective-transition) | in progress (2.0–2.4 done; 2.5–2.7: amendments AM-5…AM-7) | 2026-12-20 |
+| 3 | [Strategy-game toolkit (`foundations/strategy_games`)](#roadmap-3--strategy-game-toolkit-foundationsstrategy_games) | validated (design, after 2.7) | 2026-12-20 |
 | — | [Future roadmaps (backlog)](#future-roadmaps-backlog) | proposed | 2026-11-14 |
 
 ---
@@ -216,6 +216,30 @@ settled as follows, and written into F-37…F-40 by task 2.0:
 | AM-4: registry scope | one registry per tool instance, never global | F-37 |
 | Roadmap 2 as a whole: reality read by evaluators (P-5, A-10) | objective admissibility states the world's rules; actors' decisions keep depending on their perception | F-37 |
 
+### Amendments AM-5…AM-7 (proposed and validated 2026-12-20)
+
+Found while preparing task 3.0: the transition delivered by 2.4 writes only memberships, stock
+quantities and the world's context (a shallow merge, with no conflict when two actions write
+the same key). The toolkit could then not, through `TransitionTool`, record research or
+queues, create a unit or form an army, and would have to keep that state elsewhere: the drift
+Roadmap 3 exists to prevent. Option kept: amend the core with neutral deltas rather than
+work around it in the toolkit (unit pools, armies as abstract spaces, queues in the context).
+Review of that proposal added AM-7: the emergence of spaces is in the spec (A-19, A-3) apart
+from any game, and a step could not create a space either.
+
+| # | Amendment | Why | Lands in |
+|---|---|---|---|
+| AM-5 | An effect sets top-level keys of a registered object's `state`; two applied actions writing the same key of one object's state **or of the world's context** are a write collision, always reported to the policy, whatever detector is injected, as conflicts of an explicitly named kind; settling them is the policy's explicit, replaceable decision (default: reject every colliding action; a decision that keeps two colliding writers fails the step); a resolution's write prevails over a declared one | research progress, queues, hit points live in the world (F-43); a step must never settle a collision by the order of its actions | 2.5 |
+| AM-6 | An effect creates an object (actor, resource, generic object; complete payload, import rules, new id) and adds / removes `component` links (no cycle, joint check at the end of the step); no delta deletes an object | units are produced, armies are formed and split, inside the atomic step and its history (A-7, A-8) | 2.6 |
+| AM-7 | An effect creates a space (complete payload, import rules, new id) and adds / removes space relations (the rules of each relation type, checked on the joint result); an action may place objects in a space it creates; no delta deletes a space | new spaces may emerge (A-19) and exist in time (A-3), in any domain: a founded city, a new market, a new legal jurisdiction | 2.7 |
+
+Written into F-38 / F-40, with the new F-43 (stateless domain toolkits), by task 3.0. AM-5
+supports A-16 (a write collision is a conflict born of coexistence) and F-6; AM-6 supports
+A-7, A-8 and A-18; AM-7 supports A-3 and A-19. No schema change: the declarations live in `Action.state_changes`, already
+serialized, and the history stores action payloads. Behaviour change to accept: two actions
+writing the same world-context key in one step, silently last-writer-wins until now, become a
+conflict (rejected by the default policy).
+
 ### Tasks
 
 | # | Task | Difficulty | Model | Effort |
@@ -225,6 +249,9 @@ settled as follows, and written into F-37…F-40 by task 2.0:
 | 2.2 | Objective admissibility (read-only) — **done 2026-12-15** | ●●●○○ (a silent pass on an unknown prerequisite is the risk) | `claude-sonnet-5-5` | `xhigh` |
 | 2.3 | Clock and history on `World` — **done 2026-12-15** | ●●●●○ (`schema_version` bump and import compatibility are irreversible) | `claude-opus-5-5` | `xhigh` |
 | 2.4 | `TransitionTool.apply` + `ConflictPolicy` + authority command — **done 2026-12-16** | ●●●●● (public API, atomicity, authority lock, determinism) | `claude-opus-5-5` | `xhigh` |
+| 2.5 | AM-5: object state writes + write collisions (state and context) | ●●●●○ (collisions must be found whatever detector is injected) | `claude-opus-5-5` | `xhigh` |
+| 2.6 | AM-6: object creation + `component` links | ●●●●○ (a created object is hostile data; a joint cycle must fail the whole step) | `claude-opus-5-5` | `xhigh` |
+| 2.7 | AM-7: space creation + space relations | ●●●●○ (planning must know the spaces an action creates; relation rules on the joint result) | `claude-opus-5-5` | `xhigh` |
 
 Each task ships with tests, then `$PY -m black src tests` and `bash tools/check.sh` green,
 then stops for validation.
@@ -290,6 +317,62 @@ Add to `specs_EN.md` (then `specs_FR.md`), and update "Current repository state"
   default; custom policy applied; atomicity (failure → world unchanged); determinism (same
   input → same result, input order irrelevant); authority path audited; layer boundaries intact.
 
+#### 2.5 — AM-5: object state writes and write collisions
+
+- Declaration: `state_changes["object_state_updates"] = {object_id: {key: value}}`; new delta
+  kind `object_state_update` in `effects.py` (canonical order: object id, then key; values
+  deep-copied and JSON-safe).
+- Transition: the simulation keeps the writes; `World.set_object_state(object_id, updates,
+  authority_token)` commits them. A write to an object the world does not hold rejects the
+  action (its effects cannot apply).
+- Write collisions (same object and key, same world-context key) are computed by the tool
+  itself and added to the detector's conflicts with their own named kind (`write_collision`),
+  so a policy can tell them apart. `RejectConflictsPolicy` rejects every colliding action
+  (documented); a replacement policy may keep one writer or add a resolution action. A decision
+  that keeps two colliding writers, or two resolution actions writing the same key, fails the
+  step (`POLICY-INVALID`).
+- Projection: state writes go into the projected context, as stocks do.
+- **Verify:** collisions reported with a custom detector that reports nothing; a custom
+  policy that keeps one writer; a policy that keeps both fails the step; resolution prevails; atomicity; determinism under permutation; authority token; the context-collision
+  behaviour change covered by a test.
+
+#### 2.6 — AM-6: object creation and component links
+
+- Declarations: `state_changes["created_objects"] = [payload, ...]` and
+  `state_changes["component_links"] = {"add": [[composite, component], ...], "remove": [...]}`;
+  new delta kinds in `effects.py`; creations first in the plan.
+- A payload is rebuilt by the registry's reconstruction (`from_dict` rules, `TypeError` /
+  `ValueError` only); the id must be new to the world and to the step; a space goes through
+  2.7. A created object gets the world's mutation guard on commit.
+- A link needs a `composite` actor; the component graph after the step must stay acyclic
+  (checked once on the simulated result; a cycle fails the step).
+- Collisions: the same id created twice, the same link added and removed.
+- Projection: a creation is reported as not projected; the links become projected
+  `PerceivedComponentLink`s; memberships of the created object are carried.
+- **Verify:** hostile payloads (wrong types, `NaN`, existing id, a space); creation then
+  placement in one action; another action of the step cannot see the created object; joint
+  cycle; JSON roundtrip of a world after creation; authority token.
+
+#### 2.7 — AM-7: space creation and space relations
+
+- Declarations: `state_changes["created_spaces"] = [payload, ...]` and
+  `state_changes["space_relations"] = {"add": [relation, ...], "remove": [...]}` (relation
+  payloads as `SpaceRelation.to_dict`); new delta kinds in `effects.py`.
+- A space payload is rebuilt by `Space.from_dict`; its id must be new to the world (spaces and
+  objects) and to the step; committed through `World.add_space`, which binds the guard.
+- Planning: the known spaces of an action include the spaces it creates, so its membership
+  effects can target them; the other actions of the step do not see them.
+- Relations: the rules of `SpaceRelationGraph._checked_relation` (known type, reflexivity,
+  antisymmetry) applied once to the simulated result; a violation fails the step. One rule
+  implementation, reused, not copied.
+- Collisions: the same space id created twice (also against an object id), the same relation
+  added and removed.
+- Projection: a created space becomes a projected `PerceivedSpace`, a relation a projected
+  `PerceivedRelation`.
+- **Verify:** hostile payloads; creation then placement in one action; an unknown relation type;
+  antisymmetry broken jointly by two actions; JSON roundtrip; LLM view lists the new space;
+  authority token.
+
 ### Files concerned
 
 `specs_EN.md`, `specs_FR.md`; `src/ometeotl_core/model/effects.py` (new), `transition.py` (new),
@@ -306,7 +389,7 @@ Surprise metric, phase orchestration, domain rules, lab migration, GDL export (s
 
 ## Roadmap 3 — Strategy-game toolkit (`foundations/strategy_games`)
 
-**Status:** validated (design) · **Date:** 2026-12-13 · **Depends on:** Roadmap 2, amendments AM-1…AM-4 included
+**Status:** validated (design) · **Date:** 2026-12-13, realigned 2026-12-20 · **Depends on:** Roadmap 2, amendments AM-1…AM-7 included
 
 ### Origin
 
@@ -323,9 +406,12 @@ kept **next to** the `World` (two topologies, two registries) drifts apart silen
 only `TransitionTool` writes.** No toolkit object holds game state of its own:
 - control / presence: `SpaceObjectMembership` with a `role` (`"controls"`, `"occupies"`);
 - stocks: `Resource.quantity` (task 2.4);
-- research, queues, unit statistics: namespaced keys of `Actor.state` / `attributes`
-  (`state["strategy_games"][...]`), read and validated by typed views through the payload
-  helpers of `model/base.py`;
+- research, queues, hit points: namespaced top-level keys of an object's `state`
+  (`"strategy_games.research"`, `"strategy_games.queue"`, …), written by AM-5 and read and
+  validated by typed views through the payload helpers of `model/base.py`; one key per
+  concern, so a research order and a production order of the same actor never collide;
+- static unit profiles: `attributes` (never written during play);
+- new units and armies: created and linked by AM-6;
 - time: `World.clock` (task 2.3).
 
 Serialization, history, authority mode, perception and LLM views then come for free, and the
@@ -351,7 +437,7 @@ drift of lab12 cannot happen.
 | Module | Content |
 |---|---|
 | `time_model.py` | `TimeModel` (frozen): `mode` `"turn"` / `"fixed_step"`, finite `tick_duration > 0`; converts `World.clock` ↔ game time; speeds expressed per tick |
-| `namespace.py` | single reader / writer of the `state["strategy_games"]` keys: key names and payload validation in one place |
+| `namespace.py` | single reader / writer of the `"strategy_games.*"` state keys: key names and payload validation in one place |
 | `territory.py` | `ControlView` (who controls which space, from memberships), `frontier`, `border_spaces`, `hop_distances(graph, sources, max_hops, passable)` (deterministic BFS over the `Graph` protocol); RTS proximity through `SpatialMap` / an injected `SpatialIndex`; `control_actions` builders |
 | `economy.py` | `ProductionRule` (yield per controlled space or per actor), `UpkeepRule`, `StockCap`, `ProductionQueue` view; `economy_actions(world, actor_id) -> list[Action]` (produce / consume) |
 | `tech_tree.py` | `TechNode`, `TechTree` (validated DAG: unknown prerequisite, cycle, duplicate → `ValueError`; deterministic topological order), `ResearchState` view, `available_techs`, `research_actions`, `TechPrerequisiteEvaluator` (`"tech"`, AM-4) |
@@ -365,7 +451,7 @@ drift of lab12 cannot happen.
 
 | # | Task | Difficulty | Model | Effort |
 |---|---|---|---|---|
-| 3.0 | Spec + text: spec state / layout / TODO, the "World is the only authority" rule, `CLAUDE.md` repository state | ●●●○○ (fixes the public contract) | `claude-opus-5-5` | `high` |
+| 3.0 | Spec + text: F-38 / F-40 amendments (AM-5, AM-6), F-43 ("World is the only authority", foundation dependencies), spec state / TODO, `CLAUDE.md` — **done 2026-12-20** | ●●●○○ (fixes the public contract) | `claude-opus-5-5` | `high` |
 | 3.1 | `time_model.py`, `namespace.py`, `territory.py` (views, BFS, frontier, control builders) | ●●●○○ | `claude-sonnet-5-5` | `high` |
 | 3.2 | `tech_tree.py` + `TechPrerequisiteEvaluator` | ●●○○○ | `claude-sonnet-5-5` | `high` |
 | 3.3 | `economy.py` (production, upkeep, cap, queues) | ●●●○○ | `claude-sonnet-5-5` | `high` |
@@ -382,7 +468,7 @@ then stops for validation.
 ### Verification
 
 - Edge cases: cyclic or unknown tech prerequisites; empty map; actor without territory;
-  zero-strength combat; ties resolved deterministically; hostile `state["strategy_games"]`
+  zero-strength combat; ties resolved deterministically; hostile `"strategy_games.*"` state
   payloads (wrong types, `NaN`, `"1.5"` strings) → `ValueError` / `TypeError`.
 - Determinism (F-6): any permutation of actions or actors gives the same result; the same seed
   gives the same game.
