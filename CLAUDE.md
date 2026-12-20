@@ -61,7 +61,8 @@ This is the constraint that drives all others: it decides what each file is allo
 ```
 
 - **Domain behaviour lives in `ometeotl_core/model/`.** The other core subpackages are generic infrastructure and computation (validation, IO, generation, game projection, runtime/authority, type handling). Do not move domain rules into them, and do not move infrastructure into `model/`.
-- **Foundations depend on `ometeotl_core.model` only** (observed today; keep it that way unless the spec says otherwise).
+- **Foundations depend on the core and on the protocols of other foundations, never on an adapter** (F-43). `spatial` and `networks` use `ometeotl_core.model` only; `strategy_games` (Roadmap 3) will also use `ometeotl_core.game` and the `networks` / `spatial` protocols. A wider dependency needs a spec change first.
+- **A domain toolkit holds no state of its own** (F-43): it reads views of the `World` and builds `Action`s, and only `TransitionTool` writes. A second copy of the game state next to the world drifts silently (lab12 audit).
 - **The protocols are defined by what the inner layer needs, never by what a library can do.** If a protocol starts exposing a Shapely or NetworkX concept, that library dictates the shape of the whole project.
 - **Libraries are injected, not imported.** Foundations receive a `SpatialBackend` / `GraphBackend` instance and deserializers are passed to `from_dict`; they never import an adapter.
 
