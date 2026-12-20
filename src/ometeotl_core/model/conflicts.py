@@ -13,6 +13,14 @@ transition tool, so the core imposes no rule of its own (P-1, A-23):
 A policy may also add resolution actions, which the transition applies in the
 same step after checking their admissibility; they are not submitted to the
 detector again, so a step has exactly one resolution round.
+
+Write collisions are not a rule of a domain but an ambiguity of the step: two
+actions that write the same key of one object's state, or of the world's
+context. :func:`find_write_collisions` finds them, and the transition always
+adds them to the detector's conflicts, under the code :data:`WRITE_COLLISION`,
+whatever detector is injected. Settling them is the policy's decision, so it
+stays explicit and replaceable; the transition only refuses a decision that
+leaves the last writer to the order of the actions.
 """
 
 from __future__ import annotations
@@ -20,7 +28,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import Any, Mapping, Sequence
+from typing import Any, Iterable, Mapping, Optional, Sequence
 
 from .actions import Action
 from .base import (
@@ -34,7 +42,13 @@ from .base import (
     _required_field,
     _required_string,
 )
-from .effects import DELTA_MEMBERSHIP_REMOVE, DELTA_STOCK, EffectPlan
+from .effects import (
+    DELTA_CONTEXT_UPDATE,
+    DELTA_MEMBERSHIP_REMOVE,
+    DELTA_OBJECT_STATE,
+    DELTA_STOCK,
+    EffectPlan,
+)
 from .resources import Resource
 from .world import World
 
@@ -270,6 +284,81 @@ class ConflictPolicy(ABC):
         world: World,
     ) -> PolicyDecision:
         """Decide on *conflicts* among the admitted *actions*; reads *world* only."""
+
+
+#: Code of the conflicts the transition reports for two writes of one key.
+WRITE_COLLISION = "WRITE-COLLISION"
+
+#: Targets of a written key: the world's context, or the state of an object.
+WRITE_TARGET_CONTEXT = "context"
+WRITE_TARGET_OBJECT_STATE = "object_state"
+
+#: A written key: (target, object id or ``None`` for the context, key).
+WrittenKey = tuple[str, Optional[str], str]
+
+
+def written_keys(plans: Iterable[EffectPlan]) -> set[WrittenKey]:
+    """The keys the deltas of *plans* write (F-38), as :data:`WrittenKey`."""
+    keys: set[WrittenKey] = set()
+    for plan in plans:
+        for delta in plan.deltas:
+            if delta.kind == DELTA_CONTEXT_UPDATE:
+                keys.update(
+                    (WRITE_TARGET_CONTEXT, None, str(key)) for key, _ in delta.updates
+                )
+            elif delta.kind == DELTA_OBJECT_STATE:
+                keys.update(
+                    (WRITE_TARGET_OBJECT_STATE, str(delta.resource_id), key)
+                    for key, _ in delta.updates
+                )
+    return keys
+
+
+def _key_order(key: WrittenKey) -> tuple[str, str, str]:
+    target, object_id, name = key
+    return (target, object_id or "", name)
+
+
+def write_collision_key(conflict: Conflict) -> Optional[WrittenKey]:
+    """The key a :data:`WRITE_COLLISION` conflict is about, else ``None``."""
+    if conflict.code != WRITE_COLLISION:
+        return None
+    details = conflict.details
+    return (details.get("target"), details.get("object_id"), details.get("key"))
+
+
+def find_write_collisions(
+    actions: Sequence[Action], plans: Mapping[str, Sequence[EffectPlan]]
+) -> tuple[Conflict, ...]:
+    """One :data:`WRITE_COLLISION` conflict per key two or more actions write.
+
+    Sorted by key; each conflict names every action writing the key and holds
+    the key in its details (``target``, ``object_id``, ``key``).
+    """
+    writers: dict[WrittenKey, set[str]] = defaultdict(set)
+    for action in actions:
+        for key in written_keys(plans.get(action.id, ())):
+            writers[key].add(action.id)
+    conflicts = []
+    for key in sorted(writers, key=_key_order):
+        action_ids = writers[key]
+        if len(action_ids) < 2:
+            continue
+        target, object_id, name = key
+        where = (
+            "the world's context"
+            if object_id is None
+            else f"the state of object {object_id!r}"
+        )
+        conflicts.append(
+            Conflict(
+                WRITE_COLLISION,
+                tuple(action_ids),
+                f"{len(action_ids)} actions write key {name!r} of {where}",
+                {"target": target, "object_id": object_id, "key": name},
+            )
+        )
+    return tuple(conflicts)
 
 
 def _stock_available(world: World, resource_id: str) -> float:

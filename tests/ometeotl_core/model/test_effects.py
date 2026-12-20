@@ -77,6 +77,10 @@ class _Recorder:
         """Record a context update."""
         self.calls.append(("context", delta.updates))
 
+    def update_object_state(self, delta):
+        """Record an object state update."""
+        self.calls.append(("object_state", delta.resource_id, delta.updates))
+
 
 def test_resolve_known_space_id_candidate_fallback_none():
     """Candidate wins if known, then the fallback, else None."""

@@ -9,10 +9,14 @@ real :class:`~ometeotl_core.model.world.World` (F-38):
    only an action whose verdict is ``True`` goes on: ``False`` and
    undetermined (``None``) both reject it, with the admissibility result;
 3. an injected :class:`~ometeotl_core.model.conflicts.ConflictDetector`
-   finds the conflicts among the admitted actions;
+   finds the conflicts among the admitted actions; the write collisions (two
+   actions writing one key of an object's state or of the world's context)
+   are always added, whatever the detector;
 4. an injected :class:`~ometeotl_core.model.conflicts.ConflictPolicy`
    rejects actions and may add resolution actions, which must be admissible
-   and are not submitted to the detector again (one resolution round);
+   and are not submitted to the detector again (one resolution round); a
+   decision that keeps two writers of one key fails the step, unless a
+   resolution action writes that key (it is applied last, so it prevails);
 5. the effects of the remaining actions, then of the resolution actions, are
    applied through the single effect semantics (F-40) to a simulation of the
    world; if the whole step holds (no stock below zero), it is written to the
@@ -67,6 +71,7 @@ from .base import (
     _required_string,
 )
 from .conflicts import (
+    WRITE_COLLISION,
     Conflict,
     ConflictDetector,
     ConflictPolicy,
@@ -74,8 +79,12 @@ from .conflicts import (
     PolicyResolution,
     RejectConflictsPolicy,
     ResourceOverConsumptionDetector,
+    find_write_collisions,
+    write_collision_key,
+    written_keys,
 )
 from .effects import (
+    DELTA_OBJECT_STATE,
     EffectDelta,
     EffectPlan,
     apply_effect_plan,
@@ -286,10 +295,10 @@ class _StepFailure(Exception):
 class _WorldSimulation:
     """Applies effect deltas to a copy of the world's state, then commits.
 
-    Memberships, stock quantities and context are simulated, so a step that
-    turns out impossible (a stock below zero) changes nothing. Commit then
-    replays the writes on the world, with the token; every check has already
-    passed, so it does not fail halfway.
+    Memberships, stock quantities, context and object states are simulated,
+    so a step that turns out impossible (a stock below zero) changes nothing.
+    Commit then replays the writes on the world, with the token; every check
+    has already passed, so it does not fail halfway.
     """
 
     def __init__(self, world: World) -> None:
@@ -302,6 +311,7 @@ class _WorldSimulation:
         self._stock: dict[str, float] = {}
         self._stock_before: dict[str, float] = {}
         self._context: dict[str, Any] = {}
+        self._object_state: dict[str, dict[str, Any]] = {}
 
     # DeltaApplier ---------------------------------------------------------
 
@@ -344,15 +354,34 @@ class _WorldSimulation:
         """Merge the updates into the simulated context."""
         self._context.update(dict(delta.updates))
 
+    def update_object_state(self, delta: EffectDelta) -> None:
+        """Set the keys in the simulated state of the object; a later write wins.
+
+        Two declared writers of one key never reach this point (the step
+        fails first); a resolution action, applied last, overwrites.
+        """
+        self._object_state.setdefault(str(delta.resource_id), {}).update(
+            dict(delta.updates)
+        )
+
     # ----------------------------------------------------------------------
 
     def check(self) -> None:
-        """Refuse the step if a stock would not be a quantity commit can write.
+        """Refuse the step if commit could not write every value.
 
         Every value commit writes is checked here, before the first write: a
-        stock below zero or beyond float range (``inf``) fails the step, so
-        commit cannot stop halfway.
+        stock below zero or beyond float range (``inf``), or a state write
+        that is not plain JSON, fails the step, so commit cannot stop halfway.
         """
+        for object_id, updates in sorted(self._object_state.items()):
+            try:
+                _plain_json_mapping(updates, f"State updates of {object_id!r}")
+            except (TypeError, ValueError) as exc:
+                raise _StepFailure(
+                    "STATE-INVALID",
+                    f"The state of {object_id!r} cannot be written: {exc}",
+                    {"object_id": object_id},
+                ) from exc
         overflow = {
             resource_id: str(quantity)
             for resource_id, quantity in sorted(self._stock.items())
@@ -399,6 +428,10 @@ class _WorldSimulation:
             )
         if self._context:
             self._world.update_context(self._context, authority_token=authority_token)
+        for object_id, updates in sorted(self._object_state.items()):
+            self._world.set_object_state(
+                object_id, updates, authority_token=authority_token
+            )
 
 
 @dataclass
@@ -550,6 +583,9 @@ class DefaultTransitionTool(TransitionTool):
             decision, admitted, ordered, state.rejected
         )
         resolution_plans = self._admit_resolutions(state.resolutions, world)
+        _require_settled_writes(
+            state.applied, plans, state.resolutions, resolution_plans
+        )
         for action in state.applied:
             for plan in plans[action.id]:
                 state.outcomes.append(_outcome_entry(action, plan, state.simulation))
@@ -618,7 +654,14 @@ class DefaultTransitionTool(TransitionTool):
         admitted: Sequence[Action],
         plans: Mapping[str, tuple[EffectPlan, ...]],
     ) -> tuple[Conflict, ...]:
-        """Run the injected detector; a failure or a wrong answer stops the step."""
+        """Run the injected detector, then add the write collisions.
+
+        The collisions are added whatever the detector, so a step never
+        settles them through the order of its actions (F-38); one the
+        detector already reported (same actions, same key in its details,
+        whatever its message) is not repeated. A failure or a wrong answer
+        of the detector stops the step.
+        """
         try:
             found = tuple(
                 self._detector.detect(world, tuple(admitted), MappingProxyType(plans))
@@ -639,7 +682,11 @@ class DefaultTransitionTool(TransitionTool):
                     "The conflict detector returned something other than conflicts "
                     "among the admitted actions",
                 )
-        return found
+        reported = {_collision_identity(c) for c in found if c.code == WRITE_COLLISION}
+        collisions = find_write_collisions(admitted, plans)
+        return found + tuple(
+            c for c in collisions if _collision_identity(c) not in reported
+        )
 
     def _decide(
         self,
@@ -797,10 +844,66 @@ def _canonical_actions(actions: Iterable[Action]) -> list[Action]:
 def _checked_plans(action: Action, world: World) -> tuple[EffectPlan, ...]:
     """Plan an action against the world; an effect that cannot plan raises.
 
-    ``TypeError`` / ``ValueError`` (an empty resource id, say) reject the
-    action, or fail the step for a resolution action.
+    ``TypeError`` / ``ValueError`` (an empty resource id, a state write to an
+    object the world does not hold) reject the action, or fail the step for a
+    resolution action.
     """
-    return plan_world_effects(action, world)
+    plans = plan_world_effects(action, world)
+    for plan in plans:
+        for delta in plan.deltas:
+            if (
+                delta.kind == DELTA_OBJECT_STATE
+                and world.state_owner(str(delta.resource_id)) is None
+            ):
+                raise ValueError(
+                    f"it writes the state of {delta.resource_id!r}, "
+                    "which the world does not hold"
+                )
+    return plans
+
+
+def _collision_identity(conflict: Conflict) -> tuple[Any, ...]:
+    """What makes two write collisions the same one: actions and key."""
+    return (frozenset(conflict.action_ids), write_collision_key(conflict))
+
+
+def _require_settled_writes(
+    applied: Sequence[Action],
+    plans: Mapping[str, tuple[EffectPlan, ...]],
+    resolutions: Sequence[PolicyResolution],
+    resolution_plans: Mapping[str, tuple[EffectPlan, ...]],
+) -> None:
+    """Refuse a decision that leaves a write collision to the order of actions.
+
+    Two resolution actions may not write one key. Two applied declared
+    actions may, only if a resolution action writes that key too: it is
+    applied last, so the policy has said which value holds (F-38).
+    """
+    resolution_actions = [resolution.action for resolution in resolutions]
+    clashing = find_write_collisions(resolution_actions, resolution_plans)
+    if clashing:
+        raise _StepFailure(
+            "POLICY-INVALID",
+            "Two resolution actions write the same key: "
+            + "; ".join(conflict.message for conflict in clashing),
+            {"collisions": [conflict.to_dict() for conflict in clashing]},
+        )
+    settled = written_keys(
+        plan for action in resolution_actions for plan in resolution_plans[action.id]
+    )
+    unsettled = [
+        conflict
+        for conflict in find_write_collisions(applied, plans)
+        if write_collision_key(conflict) not in settled
+    ]
+    if unsettled:
+        raise _StepFailure(
+            "POLICY-INVALID",
+            "The conflict policy keeps actions that write the same key, and no "
+            "resolution action settles it: "
+            + "; ".join(conflict.message for conflict in unsettled),
+            {"collisions": [conflict.to_dict() for conflict in unsettled]},
+        )
 
 
 def _inadmissible(action: Action, result: ActionAdmissibilityResult) -> RejectedAction:

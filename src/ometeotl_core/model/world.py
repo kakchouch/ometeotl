@@ -31,6 +31,7 @@ from .base import (
     _optional_field,
     _plain_json_mapping,
     _require_non_empty,
+    _require_text,
     _write_past_guard,
 )
 from .history import TransitionRecord, WorldHistory
@@ -328,6 +329,48 @@ class World(Space):
         self._assert_mutation_allowed(authority_token)
         for key, value in _plain_json_mapping(updates, "context updates").items():
             _write_past_guard(self.context, key, value)
+
+    def state_owner(self, object_id: ObjectId) -> Optional[ModelObject]:
+        """The object whose ``state`` a write to *object_id* targets, or None.
+
+        The world itself for its own id, else a registered object, else one of
+        the world's sub-spaces: all are objects the world holds (F-40).
+        """
+        if object_id == self.id:
+            return self
+        owner = self.model_registry.get(object_id)
+        if owner is None:
+            owner = self.get_space(object_id)
+        return owner
+
+    def set_object_state(
+        self,
+        object_id: ObjectId,
+        updates: Mapping[str, Any],
+        authority_token: Optional[str] = None,
+    ) -> None:
+        """Set top-level keys of the ``state`` of an object the world holds.
+
+        The values are copied; no key is deleted. Everything is checked before
+        the first key is written. In authority mode it needs the token; it is
+        the only way to change a held object's state then, since the state
+        refuses a direct edit.
+
+        Raises:
+            PermissionError: In authority mode, without the token.
+            ValueError: If *object_id* is neither the world, a registered
+                object nor a sub-space, or a key is empty.
+            TypeError / ValueError: If *updates* is not a mapping of plain JSON.
+        """
+        self._assert_mutation_allowed(authority_token)
+        owner = self.state_owner(object_id)
+        if owner is None:
+            raise ValueError(f"The world holds no object {object_id!r}")
+        plain = _plain_json_mapping(updates, f"State updates of {object_id!r}")
+        for key in plain:
+            _require_text(key, f"State key of {object_id!r}")
+        for key, value in plain.items():
+            _write_past_guard(owner.state, key, value)
 
     # --- Clock and history (F-39) -------------------------------------------
 

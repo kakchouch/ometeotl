@@ -72,12 +72,19 @@ def _evaluate_projection_requirements(
 
     Whether a consumed or transferred resource is where the effect takes it
     from is read from the effect plan (F-40), so this check and the projected
-    change resolve the same source space, role and stock mode.
+    change resolve the same source space, role and stock mode. Effects that
+    cannot be planned (a malformed ``object_state_updates``) add an
+    unsatisfied ``effect_declaration`` assumption and are reported as
+    ``plan_error``.
     """
+    plan_error: Optional[str] = None
+    try:
+        plans = _plan_against_perception(action, perception, resource_index)
+    except (TypeError, ValueError) as exc:
+        plans = ()
+        plan_error = str(exc)
     plans_by_index = {
-        plan.effect_index: plan
-        for plan in _plan_against_perception(action, perception, resource_index)
-        if plan.effect_index is not None
+        plan.effect_index: plan for plan in plans if plan.effect_index is not None
     }
     actor_match = action.actor_id == perception.actor_id
 
@@ -125,7 +132,7 @@ def _evaluate_projection_requirements(
             "transfer",
         }
         resource_available = effect.resource_id in resource_index
-        if effect_requires_resource and resource_available:
+        if effect_requires_resource and resource_available and idx in plans_by_index:
             resource_available = _source_holds_resource(
                 perception, effect, plans_by_index[idx]
             )
@@ -189,9 +196,22 @@ def _evaluate_projection_requirements(
             }
         )
 
+    if plan_error is not None:
+        assumption_payloads.append(
+            {
+                "assumption_id": f"{action.id}:effect_declaration",
+                "assumption_type": "effect_declaration",
+                "description": "Action effects are declared in a plannable form.",
+                "subject_id": action.id,
+                "satisfied": False,
+                "rationale": plan_error,
+            }
+        )
+
     return {
         "actor_match": actor_match,
         "missing_required_resources": missing_required_resources,
+        "plan_error": plan_error,
         "assumption_payloads": assumption_payloads,
     }
 
@@ -585,6 +605,26 @@ class _PerceptionDeltaApplier:
             _deep_plain_copy(dict(delta.updates), "context_updates")
         )
 
+    def update_object_state(self, delta: EffectDelta) -> None:
+        """Carry the state write in the projected context, as stocks are.
+
+        A perception holds no object states: the projected values go under
+        ``projected_object_state``, keyed by object id, then by state key.
+        """
+        current = self._perception.context.get("projected_object_state")
+        projected = (
+            _deep_plain_copy(dict(current), "projected_object_state")
+            if isinstance(current, Mapping)
+            else {}
+        )
+        entry = projected.get(str(delta.resource_id))
+        if not isinstance(entry, dict):
+            entry = projected[str(delta.resource_id)] = {}
+        entry.update(_deep_plain_copy(dict(delta.updates), "object_state_updates"))
+        self._perception.context["projected_object_state"] = _canonical_json_map(
+            projected
+        )
+
 
 def _build_projected_perception_state(
     action: Action,
@@ -841,6 +881,14 @@ class DefaultProjectionTool(ProjectionTool):
         *,
         resources: Iterable[Resource] = (),
     ) -> ActionProjection:
+        """Project one action against the perception.
+
+        ``blocked`` (no projected state) when the action is another actor's,
+        or when its effects cannot be planned: a malformed
+        ``object_state_updates`` is reported by an unsatisfied
+        ``effect_declaration`` assumption, not raised, so one bad action does
+        not stop a batch.
+        """
         resource_index = {resource.id: resource for resource in resources}
         evaluation = _evaluate_projection_requirements(
             action,
@@ -853,13 +901,13 @@ class DefaultProjectionTool(ProjectionTool):
         ]
 
         status = "projected"
-        if not evaluation["actor_match"]:
+        if not evaluation["actor_match"] or evaluation["plan_error"] is not None:
             status = "blocked"
         elif evaluation["missing_required_resources"]:
             status = "partial"
 
         projected_state = None
-        if evaluation["actor_match"]:
+        if status != "blocked":
             projected_state = _build_projected_perception_state(
                 action, perception, resource_index
             )

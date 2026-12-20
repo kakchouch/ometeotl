@@ -26,6 +26,7 @@ DELTA_MEMBERSHIP_REMOVE = "membership_remove"
 DELTA_MEMBERSHIP_ADD = "membership_add"
 DELTA_STOCK = "stock_delta"
 DELTA_CONTEXT_UPDATE = "context_update"
+DELTA_OBJECT_STATE = "object_state_update"
 
 VALID_DELTA_KINDS: frozenset[str] = frozenset(
     {
@@ -33,8 +34,13 @@ VALID_DELTA_KINDS: frozenset[str] = frozenset(
         DELTA_MEMBERSHIP_ADD,
         DELTA_STOCK,
         DELTA_CONTEXT_UPDATE,
+        DELTA_OBJECT_STATE,
     }
 )
+
+#: Keys of ``Action.state_changes`` this layer gives a meaning to.
+CONTEXT_UPDATES_KEY = "context_updates"
+OBJECT_STATE_UPDATES_KEY = "object_state_updates"
 
 #: Effect type of the plan built from an action's ``state_changes``.
 STATE_CHANGES_EFFECT_TYPE = "state_changes"
@@ -51,6 +57,9 @@ class EffectDelta:
     ``space_id`` and ``role``. ``stock_delta`` uses ``resource_id`` and the
     signed ``quantity``; stock is keyed by resource, not by space.
     ``context_update`` uses ``updates`` (ordered key/value pairs).
+    ``object_state_update`` uses ``resource_id`` (the object whose ``state`` is
+    written) and ``updates``: each top-level key is set to its value, no key is
+    ever deleted.
 
     ``after_removal`` marks a ``membership_add`` that only applies when the
     ``membership_remove`` before it, in the same plan, removed something: an
@@ -73,6 +82,11 @@ class EffectDelta:
         if self.kind not in VALID_DELTA_KINDS:
             raise ValueError(f"Unknown effect delta kind: {self.kind}")
         if self.kind == DELTA_CONTEXT_UPDATE:
+            return
+        if self.kind == DELTA_OBJECT_STATE:
+            _require_delta_string(self.resource_id, self.kind, "resource_id")
+            for key, _value in self.updates:
+                _require_delta_string(key, self.kind, "update key")
             return
         _require_delta_string(self.resource_id, self.kind, "resource_id")
         if self.kind == DELTA_STOCK:
@@ -140,6 +154,14 @@ class DeltaApplier(Protocol):
 
     def update_context(self, delta: EffectDelta) -> None:
         """Merge the delta's updates into the target context."""
+
+    def update_object_state(self, delta: EffectDelta) -> None:
+        """Set the delta's keys in the state of the object it names.
+
+        Added with object state writes (AM-5). Only an action declaring
+        ``object_state_updates`` yields such a delta; an applier without this
+        method gets a ``TypeError`` for it, never a write passed over.
+        """
 
 
 def resolve_known_space_id(
@@ -237,17 +259,58 @@ def _transfer_deltas(
     )
 
 
+def _object_state_deltas(raw: Any) -> list[EffectDelta]:
+    """One ``object_state_update`` delta per object, by object id, keys sorted.
+
+    ``raw`` is ``{object_id: {key: value}}``. Unlike a malformed context
+    update, a malformed declaration raises: an object state write that does
+    not say what it writes must not pass for one that writes nothing. So
+    does an object entry with no key, whose object would otherwise never be
+    checked.
+    """
+    where = f"state_changes[{OBJECT_STATE_UPDATES_KEY!r}]"
+    if not isinstance(raw, Mapping):
+        raise TypeError(f"{where} must be a mapping, got {type(raw).__name__}")
+    for object_id in raw:
+        _require_delta_string(object_id, DELTA_OBJECT_STATE, "object id")
+    deltas = []
+    for object_id in sorted(raw):
+        updates = raw[object_id]
+        if not isinstance(updates, Mapping):
+            raise TypeError(
+                f"{where}[{object_id!r}] must be a mapping, "
+                f"got {type(updates).__name__}"
+            )
+        if not updates:
+            raise ValueError(f"{where}[{object_id!r}] declares no key")
+        for key in updates:
+            _require_delta_string(key, DELTA_OBJECT_STATE, "update key")
+        copied = _deep_plain_copy(dict(updates), f"{where}[{object_id!r}]")
+        deltas.append(
+            EffectDelta(
+                kind=DELTA_OBJECT_STATE,
+                resource_id=object_id,
+                updates=tuple(sorted(copied.items())),
+            )
+        )
+    return deltas
+
+
 def _state_changes_plan(action: Action) -> EffectPlan:
-    context_updates = action.state_changes.get("context_updates")
-    deltas: tuple[EffectDelta, ...] = ()
+    context_updates = action.state_changes.get(CONTEXT_UPDATES_KEY)
+    deltas: list[EffectDelta] = []
     if isinstance(context_updates, Mapping):
-        deltas = (
+        deltas.append(
             EffectDelta(
                 kind=DELTA_CONTEXT_UPDATE,
                 updates=tuple(
-                    _deep_plain_copy(dict(context_updates), "context_updates").items()
+                    _deep_plain_copy(dict(context_updates), CONTEXT_UPDATES_KEY).items()
                 ),
-            ),
+            )
+        )
+    if OBJECT_STATE_UPDATES_KEY in action.state_changes:
+        deltas.extend(
+            _object_state_deltas(action.state_changes[OBJECT_STATE_UPDATES_KEY])
         )
     return EffectPlan(
         effect_index=None,
@@ -258,7 +321,7 @@ def _state_changes_plan(action: Action) -> EffectPlan:
         space_id=None,
         source_space_id=None,
         target_space_id=None,
-        deltas=deltas,
+        deltas=tuple(deltas),
     )
 
 
@@ -273,6 +336,11 @@ def plan_action_effects(
     The ``state_changes`` plan (when the action has state changes) comes first,
     then one plan per resource effect in declaration order. Effect types this
     layer does not know are skipped and leave no trace.
+
+    Raises:
+        TypeError / ValueError: If ``state_changes`` declares object state
+            updates that are not ``{object_id: {key: value}}`` with non-empty
+            string ids and keys.
     """
     plans: list[EffectPlan] = []
     if action.state_changes:
@@ -368,6 +436,17 @@ _SEMANTICS: dict[str, _EffectSemantics] = {
 }
 
 
+def _object_state_writer(applier: DeltaApplier) -> Callable[[EffectDelta], None]:
+    """The applier's ``update_object_state``; one written before AM-5 raises."""
+    writer = getattr(applier, "update_object_state", None)
+    if not callable(writer):
+        raise TypeError(
+            f"{type(applier).__name__} cannot apply an object state write: "
+            "it has no update_object_state method (DeltaApplier, F-40)"
+        )
+    return writer
+
+
 def apply_effect_plan(plan: EffectPlan, applier: DeltaApplier) -> EffectOutcome:
     """Apply a plan's deltas in order through ``applier`` and read its outcome.
 
@@ -389,6 +468,8 @@ def apply_effect_plan(plan: EffectPlan, applier: DeltaApplier) -> EffectOutcome:
             added = applier.add_membership(delta)
         elif delta.kind == DELTA_STOCK:
             applier.apply_stock_delta(delta)
+        elif delta.kind == DELTA_OBJECT_STATE:
+            _object_state_writer(applier)(delta)
         else:
             applier.update_context(delta)
 

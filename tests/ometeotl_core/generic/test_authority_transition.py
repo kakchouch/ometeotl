@@ -196,3 +196,21 @@ def test_a_bad_history_limit_leaves_the_world_unlocked(limit, error):
         AuthorityCommandHandler(world, history_limit=limit)
     world.record_step(TransitionRecord(0))
     assert world.clock == 1
+
+
+def test_a_step_writes_object_state_through_the_boundary(handler):
+    """AM-5: a state write goes through the command, under the lock and token."""
+    action = Action(
+        id="a1",
+        actor_id="alice",
+        world_id="w",
+        space_id="s1",
+        state_changes={"object_state_updates": {"alice": {"hp": 3}}},
+    ).to_dict()
+
+    result = handler.submit(command("c1", "alice", [action]))
+
+    assert TransitionResult.from_dict(result.applied).applied
+    assert handler.world.state_owner("alice").state == {"hp": 3}
+    with pytest.raises(PermissionError):
+        handler.world.set_object_state("alice", {"hp": 4})
