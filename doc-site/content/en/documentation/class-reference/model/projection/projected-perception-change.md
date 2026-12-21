@@ -30,6 +30,9 @@ Known `change_type` values:
 - `object_removed`
 - `component_added`
 - `component_removed`
+- `space_added`
+- `space_relation_added`
+- `space_relation_removed`
 
 Methods:
 - `to_dict() -> dict`
@@ -38,6 +41,7 @@ Methods:
 Notes:
 - `component_added` and `component_removed` describe projected changes to perceived actor composition, not mutations of the ontological world model. Their metadata names `composite_id` and `component_id`, and a `reason` when the link is not projected (it would close a cycle of the perceived links).
 - `object_added` reports an object the action creates; it is never applied (a perception holds no objects), the reason in its metadata.
+- `space_added` reports a space the action creates, projected as a `PerceivedSpace`; it is not applied when the perception already holds that id. `space_relation_added` and `space_relation_removed` carry the relation in their metadata, and a `reason` when an addition breaks the rules of its type against the perceived relations.
 
 Example:
 

@@ -233,7 +233,7 @@ Les tests locaux révèlent que l'architecture actuelle est trop abstraite pour 
     - Aller-retour complet de la génération dans `tests/ometeotl_core/integration/test_generation_roundtrip.py` : contexte → pipeline (validé, enregistré) → JSON / YAML → `world_from_*` → `to_llm_view()` → `parse_serialized_payload`, le chemin du modèle de langage avec un générateur de texte factice, ainsi que les réponses hostiles et les exports falsifiés.
     - Base actuelle : `3732` tests collectés.
 20. **Transition objective** (F-37…F-40, `PLAN.md` Roadmap 2) dans `src/ometeotl_core/model/` :
-    - `effects.py` : la sémantique unique des effets (action → deltas neutres ordonnés aux espaces résolus ; un delta d'appartenance porte le rôle de l'effet, `occupies` par défaut), partagée par la projection et la transition.
+    - `effects.py` : la sémantique unique des effets (action → deltas neutres ordonnés aux espaces résolus ; un delta d'appartenance porte le rôle de l'effet, `occupies` par défaut), partagée par la projection et la transition. Telle qu'amendée pour les boîtes à outils de domaine et l'émergence d'espaces, un effet écrit aussi l'état d'un objet, crée des objets et des espaces, ajoute ou retire des liens de composition et des relations entre espaces (AM-5…AM-7, `PLAN.md` 2.5–2.7) ; la transition signale les collisions d'écriture à la politique, quel que soit le détecteur injecté.
     - `admissibility.py` : `DefaultActionAdmissibilityTool` évalue une action par rapport au monde réel : coexistence temporelle et spatiale via les validateurs (un acteur qui ne déclare aucune validité existe à tout instant), prérequis via un registre d'évaluateurs propre à chaque outil (cœur : `resource`, `capability`), verdicts à trois états.
     - `history.py` : `World.history` porte l'horloge et les `TransitionRecord` figés (schéma 1.1 ; un monde 1.0 s'importe avec une horloge à 0) ; un historique borné compte ce qu'il supprime.
     - `conflicts.py` et `transition.py` : `DefaultTransitionTool` applique un pas de façon atomique (ordre canonique, seules les actions admissibles, `ConflictDetector` / `ConflictPolicy` injectés, un seul tour de résolution, simulation puis écriture, enregistrement) ; la commande d'autorité `apply_transition` l'exécute sous le verrou et le jeton.
@@ -245,7 +245,7 @@ Les couches suivantes restent incomplètes au regard de l'architecture cible et 
 - `src/ometeotl_foundations/agents/`, `inference/`, `perception/`, `rules/`, `stochastic/`, `temporal/` — répertoires stub scaffoldés (`__init__.py` uniquement) ; pas encore implémentés.
 - `ometeotl_adapters/io_pydantic/`, `stochastic_numpy/`, `temporal_simpy/` — stub uniquement.
 - `examples/` à compléter avec des démonstrations de bout en bout supplémentaires (les labs 2–15 et la démo strategy game sont présents ; d'autres sont prévus).
-- F-38 et F-40 tels qu'amendés pour les boîtes à outils de domaine et l'émergence d'espaces : les écritures d'état d'objet et les collisions d'écriture (`PLAN.md` 2.5), la création d'objets et les liens de composition (2.6) sont implémentés ; la création d'espaces, les relations entre espaces (2.7) et F-43 (Roadmap 3) sont spécifiés mais pas encore implémentés.
+- F-43 (boîtes à outils de domaine, `PLAN.md` Roadmap 3) : spécifié mais pas encore implémenté ; les écritures de transition dont il a besoin (F-38, F-40 tels qu'amendés) sont implémentées.
 
 ### Arborescence source actuelle
 
@@ -386,7 +386,7 @@ La V1 est validée sur la chaîne complète : ontologie, perception, projection,
 4. Étendre la couche game au-delà des primitives actuelles d’utilité/ranking avec les concepts de solution ordinaux de F-41 et F-42 (dominance, équilibres de Nash purs, maxmin, optimalité de Pareto ; `PLAN.md` 1.4). Les stratégies mixtes sont laissées à un adaptateur. *Fait (`PLAN.md` 1.4) : les quatre concepts sont implémentés dans `NormalFormAnalyzer`, et chaque `to_dict()` de la couche game est une surface d’artefacts d’audit (`exports/game/to_dict/`).*
 5. Étendre `examples/` avec des démonstrations de bout en bout supplémentaires au-delà de la série de labs existante.
 6. Fait : la transition objective de F-37…F-40 (`PLAN.md`, Roadmap 2), voir le point 20 ci-dessus.
-7. Étendre la transition objective avec les écritures dont ont besoin une boîte à outils de domaine et l'émergence d'espaces (F-38, F-40 : état d'objet, création d'objets et d'espaces, liens de composition, relations entre espaces, collisions d'écriture ; `PLAN.md` 2.5–2.7), puis livrer la boîte à outils de jeu de stratégie `ometeotl_foundations/strategy_games/` selon F-43 (`PLAN.md` Roadmap 3).
+7. Livrer la boîte à outils de jeu de stratégie `ometeotl_foundations/strategy_games/` selon F-43 (`PLAN.md` Roadmap 3). Fait au préalable : les écritures dont ont besoin une boîte à outils de domaine et l'émergence d'espaces dans la transition objective (F-38, F-40 : état d'objet, création d'objets et d'espaces, liens de composition, relations entre espaces, collisions d'écriture ; `PLAN.md` 2.5–2.7).
 
 ## Status
 Le document `specs_EN.md` est la source de vérité pour l'architecture et le comportement du module.

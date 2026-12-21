@@ -231,7 +231,7 @@ The project delivers a broad functional V1 core. All layers from model through v
     - Full generation roundtrip in `tests/ometeotl_core/integration/test_generation_roundtrip.py`: context → pipeline (validated, registered) → JSON / YAML → `world_from_*` → `to_llm_view()` → `parse_serialized_payload`, the language-model path with a fake text generator, and hostile responses and tampered exports.
     - Current baseline: `3732` collected tests.
 20. **Objective transition** (F-37…F-40, `PLAN.md` Roadmap 2) in `src/ometeotl_core/model/`:
-    - `effects.py`: the single effect semantics (action → ordered neutral deltas with resolved space ids; a membership delta carries the effect's role, `occupies` by default), shared by projection and transition.
+    - `effects.py`: the single effect semantics (action → ordered neutral deltas with resolved space ids; a membership delta carries the effect's role, `occupies` by default), shared by projection and transition. As amended for domain toolkits and the emergence of spaces, an effect also writes object state, creates objects and spaces, and adds or removes component links and space relations (AM-5…AM-7, `PLAN.md` 2.5–2.7); the transition reports write collisions to the policy whatever detector is injected.
     - `admissibility.py`: `DefaultActionAdmissibilityTool` evaluates an action against the real world: temporal and spatial coexistence through the validators (an actor that declares no validity exists at any time), prerequisites through a per-tool evaluator registry (core: `resource`, `capability`), tri-state verdicts.
     - `history.py`: `World.history` holds the clock and the frozen `TransitionRecord`s (schema 1.1; a 1.0 world imports with clock 0); a bounded history counts what it drops.
     - `conflicts.py` and `transition.py`: `DefaultTransitionTool` applies one step atomically (canonical order, only admissible actions, injected `ConflictDetector` / `ConflictPolicy`, one resolution round, simulation then commit, record); the authority command `apply_transition` runs it under the lock and the token.
@@ -243,7 +243,7 @@ The following layers remain incomplete relative to the target architecture and r
 - `src/ometeotl_foundations/agents/`, `inference/`, `perception/`, `rules/`, `stochastic/`, `temporal/` — scaffolded stub directories (`__init__.py` only); not yet implemented.
 - `ometeotl_adapters/io_pydantic/`, `stochastic_numpy/`, `temporal_simpy/` — stub only.
 - `examples/` further extended with additional end-to-end demo worlds (labs 2–15 and the strategy game demo are present; more are planned).
-- F-38 and F-40 as amended for domain toolkits and the emergence of spaces: object state writes and write collisions (`PLAN.md` 2.5), object creation and component links (2.6) are implemented; space creation, space relations (2.7) and F-43 (Roadmap 3) are specified but not implemented yet.
+- F-43 (domain toolkits, `PLAN.md` Roadmap 3): specified but not implemented yet; the transition writes it needs (F-38, F-40 as amended) are implemented.
 
 ### Current source layout
 
@@ -384,7 +384,7 @@ V1 is validated on the full chain: ontology, perception, projection, strategy, t
 4. Extend the game layer beyond the current utility/ranking primitives with the ordinal solution concepts of F-41 and F-42 (dominance, pure Nash equilibria, maxmin, Pareto optimality; `PLAN.md` 1.4). Mixed strategies are left to an adapter. *Done (`PLAN.md` 1.4): all four concepts are implemented in `NormalFormAnalyzer`, and every `to_dict()` of the game layer is an audit-artifact surface (`exports/game/to_dict/`).*
 5. Extend `examples/` with additional end-to-end demo worlds beyond the existing lab series.
 6. Done: the objective transition of F-37…F-40 (`PLAN.md`, Roadmap 2), see item 20 above.
-7. Extend the objective transition with the writes a domain toolkit and the emergence of spaces need (F-38, F-40: object state, object and space creation, component links, space relations, write collisions; `PLAN.md` 2.5–2.7), then deliver the strategy-game toolkit `ometeotl_foundations/strategy_games/` under F-43 (`PLAN.md` Roadmap 3).
+7. Deliver the strategy-game toolkit `ometeotl_foundations/strategy_games/` under F-43 (`PLAN.md` Roadmap 3). Done first: the writes a domain toolkit and the emergence of spaces need in the objective transition (F-38, F-40: object state, object and space creation, component links, space relations, write collisions; `PLAN.md` 2.5–2.7).
 
 
 ## Status
