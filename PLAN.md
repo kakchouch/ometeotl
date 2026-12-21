@@ -27,7 +27,7 @@ Every task carries a difficulty, a model and an effort level.
 | # | Roadmap | Status | Date |
 |---|---|---|---|
 | 1 | [Spec TODO priorities](#roadmap-1--spec-todo-priorities) | in progress | 2026-12-06 |
-| 2 | [Objective transition](#roadmap-2--objective-transition) | in progress (2.0–2.6 done; 2.7: amendment AM-7) | 2026-12-20 |
+| 2 | [Objective transition](#roadmap-2--objective-transition) | done (2.0–2.7) | 2026-12-21 |
 | 3 | [Strategy-game toolkit (`foundations/strategy_games`)](#roadmap-3--strategy-game-toolkit-foundationsstrategy_games) | validated (design, after 2.7) | 2026-12-20 |
 | — | [Future roadmaps (backlog)](#future-roadmaps-backlog) | proposed | 2026-11-14 |
 
@@ -146,7 +146,7 @@ incomplete or inconsistent matrix refused with `ValueError`.
 
 ## Roadmap 2 — Objective transition
 
-**Status:** validated (design only, not scheduled) · **Date:** 2026-11-14
+**Status:** done (2.0–2.7, 2026-12-21) · **Date:** 2026-11-14
 
 ### Origin
 
@@ -251,7 +251,7 @@ conflict (rejected by the default policy).
 | 2.4 | `TransitionTool.apply` + `ConflictPolicy` + authority command — **done 2026-12-16** | ●●●●● (public API, atomicity, authority lock, determinism) | `claude-opus-5-5` | `xhigh` |
 | 2.5 | AM-5: object state writes + write collisions (state and context) — **done 2026-12-20** (one review round) | ●●●●○ (collisions must be found whatever detector is injected) | `claude-opus-5-5` | `xhigh` |
 | 2.6 | AM-6: object creation + `component` links — **done 2026-12-20** (one review round) | ●●●●○ (a created object is hostile data; a joint cycle must fail the whole step) | `claude-opus-5-5` | `xhigh` |
-| 2.7 | AM-7: space creation + space relations | ●●●●○ (planning must know the spaces an action creates; relation rules on the joint result) | `claude-opus-5-5` | `xhigh` |
+| 2.7 | AM-7: space creation + space relations — **done 2026-12-21** (one review round) | ●●●●○ (planning must know the spaces an action creates; relation rules on the joint result) | `claude-opus-5-5` | `xhigh` |
 
 Each task ships with tests, then `$PY -m black src tests` and `bash tools/check.sh` green,
 then stops for validation.
