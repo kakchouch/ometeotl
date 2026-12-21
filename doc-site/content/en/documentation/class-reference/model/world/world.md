@@ -48,6 +48,7 @@ Notes:
 - `unregister_object` releases the object's mutation guard, so a removed object no longer references the world and can be edited again. An object that is also one of the world's sub-spaces stays guarded.
 - The export carries a `history` block (`clock`, `max_records`, `dropped_records`, `records`). A world written in schema 1.0 has none and imports with clock 0 and an empty history.
 - A deep copy of a world-owned object, of the registry or of one graph does not carry the world with it: the copy is detached and editable. A deep copy of the whole world keeps its graphs guarded by the copied world.
+- A world can be pickled. The unpickled world guards its registry, graphs and objects again, and is independent of the original. A world in authority mode refuses to be pickled (`TypeError`): the pickle would carry its authority token. Disable authority mode first, or export the world (`world_to_json`). An object, the registry or a graph pickled alone leaves the world behind.
 - `==` compares content: fields, sub-spaces, placements, space relations, registered objects and the history. The authority state (`_authority_mode_enabled`, `_authority_token`) is runtime access control, not exported and left out of equality, so a world read back with `world_from_json` / `world_from_yaml` equals the original, in authority mode or not.
 
 Example:

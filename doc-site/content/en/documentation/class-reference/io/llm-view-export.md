@@ -19,7 +19,7 @@ This export path implements the dedicated LLM/SLM view requirement (F-5) while p
 ### `world_to_llm_view(world, include_provenance=False)`
 Exports a world-focused LLM payload with:
 - base object shape (`id`, `type`, optional sections)
-- `reality` block
+- `reality` block; `include_provenance` (and `include_context` on an `LLMViewContext`) shows the world's own provenance (and context), as on any other object
 - `members`: sorted id lists of `actors`, `spaces` and `resources`. The spaces are the registered ones and the sub-spaces of the world's space graph, each listed once
 - `placements`: one `{space_id, object_id, role}` entry per object placed in a space, sorted by space, object and role
 - `space_relations`: one `{source_space_id, target_space_id, relation_type}` entry per space-to-space relation, sorted the same way

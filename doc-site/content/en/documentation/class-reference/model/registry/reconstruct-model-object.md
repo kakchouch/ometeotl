@@ -63,4 +63,3 @@ obj2 = reconstruct_model_object(
 
 See also:
 - [WorldModelRegistry](/ometeotl/documentation/class-reference/model/registry/world-model-registry/)
-- [MinimalModelRegistry](/ometeotl/documentation/class-reference/model/registry/minimal-model-registry/)

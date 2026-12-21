@@ -40,6 +40,8 @@ Deserialization contract:
 Copying:
 - `copy.deepcopy(obj)` does not follow the mutation guard. The guard is a bound method of the owning `World`, so following it would copy the whole world. The copy is detached and editable, unless the owner is copied in the same operation, in which case the copy is bound to the copied owner.
 - A subclass that overrides `__deepcopy__` must call `super().__deepcopy__(memo)`.
+- `pickle` follows the same rule: an object pickled alone leaves its world behind (the pickle holds neither the world nor its token) and is unpickled detached and editable. Pickled with its world, it is guarded again by the unpickled world.
+- `copy.copy(obj)` keeps its usual meaning: the copy shares the object's containers and its guard.
 
 Equality:
 - `==` compares content: every dataclass field except the mutation guard (`compare=False`). The guard records who owns the object, not what it holds, so `Actor(id="a") == Actor(id="a")`, and an object restored by `from_dict` equals the original whether or not a world owns either of them.

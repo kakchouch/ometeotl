@@ -123,7 +123,6 @@ Repository source:
 ### Model/registry.py
 - [reconstruct_model_object](/ometeotl/documentation/class-reference/model/registry/reconstruct-model-object/)
 - [WorldModelRegistry](/ometeotl/documentation/class-reference/model/registry/world-model-registry/)
-- [MinimalModelRegistry](/ometeotl/documentation/class-reference/model/registry/minimal-model-registry/)
 
 ### Model/world.py
 - [World](/ometeotl/documentation/class-reference/model/world/world/)

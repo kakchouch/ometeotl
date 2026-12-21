@@ -22,6 +22,7 @@ Methods:
 - `set_mutation_guard(...)`, `is_guarded_by(mutation_guard) -> bool`
 - guarded mutators: `__setitem__`, `__delitem__`, `clear`, `pop(key, *default)`, `popitem`, `setdefault`, `update`, `|=`
 - `__deepcopy__(...)` — returns a plain `dict`; the copy is not guarded
+- pickling — pickles as a plain `dict`, without the guard (a guard is a bound method of its owner, often a whole world)
 
 Example:
 

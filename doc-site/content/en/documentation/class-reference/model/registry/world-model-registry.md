@@ -49,5 +49,3 @@ data = registry.to_dict()
 registry2 = WorldModelRegistry.from_dict(data)
 ```
 
-See also:
-- [MinimalModelRegistry](/ometeotl/documentation/class-reference/model/registry/minimal-model-registry/)

@@ -30,6 +30,7 @@ Constructor parameters:
 - `validation_completeness_level: str`
 - `transition_tool: Optional[TransitionTool]`: runs `apply_transition` (default [DefaultTransitionTool](/ometeotl/documentation/class-reference/model/transition/default-transition-tool/))
 - `history_limit: Optional[int]`: bounds the world's history (the dropped records are counted in the export); a refused bound raises and leaves the world unlocked
+- `allow_actor_steps: bool = False`: whether an actor other than the system may close a step with `apply_transition` (turn-based play). Must be a `bool` (`TypeError` otherwise, and the world stays unlocked)
 
 Methods:
 - submit(command: [CommandEnvelope](/ometeotl/documentation/class-reference/generic/command-envelope/)) -> [CommandResult](/ometeotl/documentation/class-reference/generic/command-result/)
@@ -39,7 +40,9 @@ Methods:
 
 `apply_transition` (allowlisted by default):
 - Payload `{"actions": [action payloads]}`. It runs the objective transition (F-38) under the handler's lock and token, and answers with the `TransitionResult.to_dict()` in `applied`.
-- An actor submits only its own actions; the system actor (`system`) may submit the joint actions of every actor. A foreign action rejects the command.
+- A step holds the joint actions of every actor, so by default only the system actor (`system`) closes one. Any other actor's command is rejected with the reason `Only the system actor may apply a transition (allow_actor_steps is off)`, before its payload is read; the rejection consumes no sequence number. Otherwise one actor could close steps alone, keep every other actor's actions out of them, and advance the clock and grow the history at will.
+- The system actor may close an empty step: time passes, the clock advances and the step is recorded.
+- With `allow_actor_steps=True`, an actor may also close a step, with its own actions only and at least one of them: a foreign action, or an empty list, rejects the command.
 - A step that fails is still an accepted command: the world is unchanged and the result says why (`applied: false`, `failure`). A malformed payload is a rejected command, never an exception.
 - The world's history grows by one record per step; set `history_limit` for a long-running world.
 

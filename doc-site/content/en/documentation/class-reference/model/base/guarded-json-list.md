@@ -22,6 +22,7 @@ Methods:
 - `set_mutation_guard(...)`, `is_guarded_by(mutation_guard) -> bool`
 - guarded mutators: `append`, `clear`, `extend`, `insert`, `pop`, `remove`, `reverse`, `sort`, `__setitem__`, `__delitem__`, `+=`, `*=`
 - `__deepcopy__(...)` — returns a plain `list`; the copy is not guarded
+- pickling — pickles as a plain `list`, without the guard (a guard is a bound method of its owner, often a whole world)
 
 Example:
 
