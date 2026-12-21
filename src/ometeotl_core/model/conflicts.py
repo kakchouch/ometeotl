@@ -16,7 +16,9 @@ detector again, so a step has exactly one resolution round.
 
 Write collisions are not a rule of a domain but an ambiguity of the step: two
 actions that write the same key of one object's state, or of the world's
-context, create the same id, or add and remove the same component link.
+context, create the same id (an object or a space), add and remove the same
+component link or space relation, or add one space relation with two
+different metadata.
 :func:`find_write_collisions` finds them, and the transition always
 adds them to the detector's conflicts, under the code :data:`WRITE_COLLISION`,
 whatever detector is injected. Settling them is the policy's decision, so it
@@ -26,6 +28,7 @@ leaves the last writer to the order of the actions.
 
 from __future__ import annotations
 
+import json
 from abc import ABC, abstractmethod
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -50,6 +53,9 @@ from .effects import (
     DELTA_MEMBERSHIP_REMOVE,
     DELTA_OBJECT_CREATE,
     DELTA_OBJECT_STATE,
+    DELTA_SPACE_CREATE,
+    DELTA_SPACE_RELATION_ADD,
+    DELTA_SPACE_RELATION_REMOVE,
     DELTA_STOCK,
     EffectPlan,
     created_objects,
@@ -295,23 +301,31 @@ class ConflictPolicy(ABC):
 WRITE_COLLISION = "WRITE-COLLISION"
 
 #: Targets of a written key: the world's context, the state of an object, an
-#: id an action creates, a component link.
+#: id an action creates (object or space), a component link, a space relation.
 WRITE_TARGET_CONTEXT = "context"
 WRITE_TARGET_OBJECT_STATE = "object_state"
 WRITE_TARGET_CREATED_ID = "created_id"
 WRITE_TARGET_COMPONENT_LINK = "component_link"
+WRITE_TARGET_SPACE_RELATION = "space_relation"
 
 #: A written key: (target, object id or ``None``, key). The object id is
 #: ``None`` for the context and for a created id (the key is the id); for a
-#: component link it is the composite and the key is the component.
+#: component link it is the composite and the key is the component; for a
+#: space relation it is the source space and the key is
+#: ``"<relation type>:<target space>"`` (a known type holds no colon).
 WrittenKey = tuple[str, Optional[str], str]
+
+#: Targets whose keys are added and removed rather than written: two
+#: additions that agree do not collide.
+_LINK_TARGETS = frozenset({WRITE_TARGET_COMPONENT_LINK, WRITE_TARGET_SPACE_RELATION})
 
 
 def _writes(plans: Iterable[EffectPlan]) -> dict[WrittenKey, set[str]]:
     """What the deltas of *plans* do to each key they write.
 
-    A component link is added or removed: two actions collide on it only if
-    one adds what the other removes. Any other key is written, and two
+    A component link or a space relation is added or removed: two actions
+    collide on it only if one adds what the other removes, or if they add
+    one relation with different metadata. Any other key is written, and two
     writers collide.
     """
     writes: dict[WrittenKey, set[str]] = defaultdict(set)
@@ -324,9 +338,20 @@ def _writes(plans: Iterable[EffectPlan]) -> dict[WrittenKey, set[str]]:
                 for key, _ in delta.updates:
                     target = (WRITE_TARGET_OBJECT_STATE, str(delta.resource_id), key)
                     writes[target].add("write")
-            elif delta.kind == DELTA_OBJECT_CREATE:
+            elif delta.kind in (DELTA_OBJECT_CREATE, DELTA_SPACE_CREATE):
                 writes[(WRITE_TARGET_CREATED_ID, None, str(delta.resource_id))].add(
                     "create"
+                )
+            elif delta.kind in (DELTA_SPACE_RELATION_ADD, DELTA_SPACE_RELATION_REMOVE):
+                relation = (
+                    WRITE_TARGET_SPACE_RELATION,
+                    str(delta.resource_id),
+                    f"{delta.relation_type}:{delta.related_id}",
+                )
+                writes[relation].add(
+                    "add " + json.dumps(dict(delta.updates), sort_keys=True)
+                    if delta.kind == DELTA_SPACE_RELATION_ADD
+                    else "remove"
                 )
             elif delta.kind in (DELTA_COMPONENT_LINK_ADD, DELTA_COMPONENT_LINK_REMOVE):
                 link = (
@@ -353,6 +378,12 @@ def _collision_message(key: WrittenKey, count: int) -> str:
         return (
             f"{count} actions add and remove the component link "
             f"{object_id!r} -> {name!r}"
+        )
+    if target == WRITE_TARGET_SPACE_RELATION:
+        relation_type, _, target_space = name.partition(":")
+        return (
+            f"{count} actions add and remove, or add differently, the "
+            f"{relation_type!r} relation {object_id!r} -> {target_space!r}"
         )
     where = (
         "the world's context"
@@ -381,10 +412,11 @@ def find_write_collisions(
     """One :data:`WRITE_COLLISION` conflict per key two or more actions write.
 
     Two actions writing one key of a state or of the context, or creating one
-    id, collide; on a component link, only an addition and a removal do (two
-    additions agree). Sorted by key; each conflict names every action writing
-    the key and holds the key in its details (``target``, ``object_id``,
-    ``key``).
+    id, collide; on a component link or a space relation, only an addition
+    and a removal do, or two additions of one relation with different
+    metadata (two equal additions agree). Sorted by key; each conflict names
+    every action writing the key and holds the key in its details
+    (``target``, ``object_id``, ``key``).
     """
     writers: dict[WrittenKey, set[str]] = defaultdict(set)
     operations: dict[WrittenKey, set[str]] = defaultdict(set)
@@ -397,7 +429,7 @@ def find_write_collisions(
         action_ids = writers[key]
         if len(action_ids) < 2:
             continue
-        if key[0] == WRITE_TARGET_COMPONENT_LINK and len(operations[key]) < 2:
+        if key[0] in _LINK_TARGETS and len(operations[key]) < 2:
             continue
         target, object_id, name = key
         conflicts.append(

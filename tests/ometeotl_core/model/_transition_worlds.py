@@ -4,6 +4,8 @@ from ometeotl_core.model import (
     Action,
     ActionPrerequisite,
     Actor,
+    ConflictPolicy,
+    PolicyDecision,
     Resource,
     ResourceEffect,
     Space,
@@ -78,3 +80,24 @@ def holders(world, space_id, role="occupies"):
         for membership in world.space_object_graph.object_memberships
         if membership.space_id == space_id and membership.role == role
     )
+
+
+class KeepEveryone(ConflictPolicy):
+    """Rejects nothing and adds nothing: leaves collisions to the order."""
+
+    def resolve(self, conflicts, actions, world):
+        return PolicyDecision()
+
+
+class Settle(ConflictPolicy):
+    """Keeps every action and adds the given resolution actions."""
+
+    def __init__(self, *resolutions):
+        self._resolutions = resolutions
+
+    @property
+    def name(self):
+        return "settle"
+
+    def resolve(self, conflicts, actions, world):
+        return PolicyDecision(resolutions=self._resolutions)

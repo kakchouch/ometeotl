@@ -11,8 +11,8 @@ real :class:`~ometeotl_core.model.world.World` (F-38):
 3. an injected :class:`~ometeotl_core.model.conflicts.ConflictDetector`
    finds the conflicts among the admitted actions; the write collisions (two
    actions writing one key of an object's state or of the world's context,
-   creating one id, adding and removing one component link) are always
-   added, whatever the detector;
+   creating one id, adding and removing one component link or space
+   relation) are always added, whatever the detector;
 4. an injected :class:`~ometeotl_core.model.conflicts.ConflictPolicy`
    rejects actions and may add resolution actions, which must be admissible
    and are not submitted to the detector again (one resolution round); a
@@ -22,12 +22,13 @@ real :class:`~ometeotl_core.model.world.World` (F-38):
 5. the effects of the remaining actions, then of the resolution actions, are
    applied through the single effect semantics (F-40) to a simulation of the
    world; if the whole step holds (no stock below zero, no component link
-   closing a cycle), it is written to the world and recorded in its history,
-   which advances the clock (F-39).
+   closing a cycle, no space relation breaking the rules of its type), it is
+   written to the world and recorded in its history, which advances the
+   clock (F-39).
 
-Every action is planned against the world as the step began: an object an
-action creates exists for that action's own later effects, and for the next
-steps, not for the other actions of the step.
+Every action is planned against the world as the step began: an object or a
+space an action creates exists for that action's own later effects, and for
+the next steps, not for the other actions of the step.
 
 All of the step or nothing: a step that cannot be applied in full leaves the
 world unchanged, and its :class:`TransitionResult` says why. In authority mode
@@ -102,15 +103,24 @@ from .effects import (
     DELTA_COMPONENT_LINK_ADD,
     DELTA_COMPONENT_LINK_REMOVE,
     DELTA_OBJECT_STATE,
+    DELTA_SPACE_RELATION_ADD,
+    DELTA_SPACE_RELATION_REMOVE,
     EffectDelta,
     EffectPlan,
     apply_effect_plan,
     created_objects,
+    created_spaces,
     is_stock_resource_object,
     plan_action_effects,
+    space_relation_of,
 )
 from .history import RecordedAction, RejectedAction, ResolutionOrigin, TransitionRecord
-from .spaces import SpaceObjectMembership
+from .space_relations import (
+    SpaceRelation,
+    checked_space_relation,
+    space_relation_key,
+)
+from .spaces import Space, SpaceObjectMembership
 from .world import World
 
 __all__ = [
@@ -332,6 +342,26 @@ class _WorldSimulation:
         self._object_state: dict[str, dict[str, Any]] = {}
         self._created: dict[str, ModelObject] = {}
         self._links: dict[tuple[str, str], bool] = {}
+        self._created_spaces: dict[str, Space] = {}
+        # Each space relation the step touches, by key: what it ends as
+        # (``None``: removed).
+        self._space_relations: dict[tuple[str, str, str], Optional[SpaceRelation]] = {}
+
+    def _world_relation(self, key: tuple[str, str, str]) -> Optional[SpaceRelation]:
+        """The relation the world holds under *key*, if any."""
+        source_id, target_id, relation_type = key
+        for relation in self._world.space_relation_graph.relations_from(
+            source_id, relation_type
+        ):
+            if relation.target_space_id == target_id:
+                return relation
+        return None
+
+    def _relation(self, key: tuple[str, str, str]) -> Optional[SpaceRelation]:
+        """The relation the simulated world holds under *key*, if any."""
+        if key in self._space_relations:
+            return self._space_relations[key]
+        return self._world_relation(key)
 
     def _object(self, object_id: str) -> Optional[ModelObject]:
         """An object the step creates, else one of the world's registry."""
@@ -423,6 +453,35 @@ class _WorldSimulation:
         self._links[link] = True
         return True
 
+    def create_space(self, delta: EffectDelta) -> bool:
+        """Hold the space the delta creates until commit."""
+        self._created_spaces[str(delta.resource_id)] = delta.created
+        return True
+
+    def remove_space_relation(self, delta: EffectDelta) -> int:
+        """Remove the relation if the simulated world holds it."""
+        key = space_relation_key(space_relation_of(delta))
+        if self._relation(key) is None:
+            return 0
+        self._space_relations[key] = None
+        return 1
+
+    def add_space_relation(self, delta: EffectDelta) -> bool:
+        """Add the relation; the rules of its type are checked later.
+
+        A relation the world held before the step stays as it is, as
+        ``World.add_space_relation`` keeps it. One an earlier action of the
+        step added is replaced: a resolution action, applied last, prevails
+        (two declared additions that differ never reach this point).
+        """
+        relation = space_relation_of(delta)
+        key = space_relation_key(relation)
+        held = self._relation(key)
+        if held == relation or (held is not None and key not in self._space_relations):
+            return False
+        self._space_relations[key] = relation
+        return True
+
     # ----------------------------------------------------------------------
 
     def check(self) -> None:
@@ -434,6 +493,7 @@ class _WorldSimulation:
         step, so commit cannot stop halfway.
         """
         self._check_component_cycles()
+        self._check_space_relations()
         for object_id, updates in sorted(self._object_state.items()):
             try:
                 _plain_json_mapping(updates, f"State updates of {object_id!r}")
@@ -498,16 +558,49 @@ class _WorldSimulation:
                     {"composite_id": composite_id, "component_id": component_id},
                 )
 
+    def _check_space_relations(self) -> None:
+        """Refuse a step whose added space relations break their type's rules.
+
+        The rules of the world's space relation graph
+        (:func:`checked_space_relation`), applied once to the relations the
+        world holds after the step: an antisymmetric relation may not coexist
+        with its inverse, whichever actions added the two.
+        """
+        added = {
+            key: relation
+            for key, relation in self._space_relations.items()
+            if relation is not None
+        }
+        if not added:
+            return
+        removed = {
+            key for key, relation in self._space_relations.items() if relation is None
+        }
+        try:
+            _require_coexisting_relations(self._world, removed, added)
+        except _RelationBreach as breach:
+            raise _StepFailure(
+                "SPACE-RELATION-INVALID",
+                f"The step's space relations break the rules of their type: "
+                f"{breach}",
+                {"relation": breach.relation.to_dict()},
+            ) from breach
+
     def commit(self, authority_token: Optional[str]) -> None:
         """Write the simulated changes to the world.
 
-        Created objects are registered first, so the writes that follow can
-        reach them; component links are removed before any is added, so an
-        exchange of two links is never a cycle halfway through.
+        Created objects are registered and created spaces added first, so
+        the writes that follow can reach them; component links and space
+        relations are removed before any is added, so an exchange is never a
+        cycle or an antisymmetry breach halfway through.
         """
         for object_id in sorted(self._created):
             self._world.register_object(
                 self._created[object_id], authority_token=authority_token
+            )
+        for space_id in sorted(self._created_spaces):
+            self._world.add_space(
+                self._created_spaces[space_id], authority_token=authority_token
             )
         graph = self._world.space_object_graph
         for operation, (object_id, space_id, role) in self._membership_writes:
@@ -541,6 +634,22 @@ class _WorldSimulation:
                         linked,
                         authority_token=authority_token,
                     )
+        self._commit_space_relations(authority_token)
+
+    def _commit_space_relations(self, authority_token: Optional[str]) -> None:
+        """Remove every relation the step ends or replaces, then add the new."""
+        changed = {
+            key: (self._world_relation(key), relation)
+            for key, relation in sorted(self._space_relations.items())
+        }
+        for key, (before, after) in changed.items():
+            if before is not None and before != after:
+                self._world.space_relation_graph.remove_relation(
+                    *key, authority_token=authority_token
+                )
+        for before, after in changed.values():
+            if after is not None and before != after:
+                self._world.add_space_relation(after, authority_token=authority_token)
 
 
 @dataclass
@@ -956,12 +1065,15 @@ def _checked_plans(action: Action, world: World) -> tuple[EffectPlan, ...]:
     ``TypeError`` / ``ValueError`` reject the action, or fail the step for a
     resolution action: an empty resource id, the creation of an id the world
     holds, a state write to an object neither the world nor the action holds,
-    a component link the composition rules refuse. The action sees the world
-    as the step began, and what it creates itself (F-38).
+    a component link the composition rules refuse, a space relation added
+    between spaces neither the world nor the action holds, or that breaks the
+    rules of its type against the world's relations. The action sees
+    the world as the step began, and what it creates itself (F-38).
     """
     plans = plan_world_effects(action, world)
     created = created_objects(plans)
-    for object_id in sorted(created):
+    spaces = created_spaces(plans)
+    for object_id in sorted({*created, *spaces}):
         if world.state_owner(object_id) is not None:
             raise ValueError(f"it creates {object_id!r}, which the world holds")
 
@@ -976,6 +1088,7 @@ def _checked_plans(action: Action, world: World) -> tuple[EffectPlan, ...]:
             if (
                 delta.kind == DELTA_OBJECT_STATE
                 and object_id not in created
+                and object_id not in spaces
                 and world.state_owner(object_id) is None
             ):
                 raise ValueError(
@@ -989,7 +1102,70 @@ def _checked_plans(action: Action, world: World) -> tuple[EffectPlan, ...]:
                     lookup,
                     adding=delta.kind == DELTA_COMPONENT_LINK_ADD,
                 )
+            if delta.kind == DELTA_SPACE_RELATION_ADD:
+                for space_id in (object_id, str(delta.related_id)):
+                    if space_id not in spaces and world.get_space(space_id) is None:
+                        raise ValueError(
+                            f"it relates space {space_id!r}, which neither the "
+                            "world nor the action holds"
+                        )
+    _require_coexisting_relations(world, *_relation_changes(plans))
     return plans
+
+
+def _relation_changes(
+    plans: Iterable[EffectPlan],
+) -> tuple[set[tuple[str, str, str]], dict[tuple[str, str, str], SpaceRelation]]:
+    """The keys of the space relations *plans* remove, and those they add."""
+    removed: set[tuple[str, str, str]] = set()
+    added: dict[tuple[str, str, str], SpaceRelation] = {}
+    for plan in plans:
+        for delta in plan.deltas:
+            if delta.kind in (DELTA_SPACE_RELATION_ADD, DELTA_SPACE_RELATION_REMOVE):
+                relation = space_relation_of(delta)
+                if delta.kind == DELTA_SPACE_RELATION_ADD:
+                    added[space_relation_key(relation)] = relation
+                else:
+                    removed.add(space_relation_key(relation))
+    return removed, added
+
+
+class _RelationBreach(ValueError):
+    """A space relation that breaks the rules of its type; names it."""
+
+    def __init__(self, relation: SpaceRelation, message: str) -> None:
+        super().__init__(message)
+        self.relation = relation
+
+
+def _require_coexisting_relations(
+    world: World,
+    removed: set[tuple[str, str, str]],
+    added: Mapping[tuple[str, str, str], SpaceRelation],
+) -> None:
+    """Refuse added space relations that break their type's rules once the
+    world's relations are *removed* and *added* (F-38).
+
+    The rules of the world's space relation graph
+    (:func:`checked_space_relation`), applied to the relations the world
+    holds after the change: an antisymmetric relation may not coexist with
+    its inverse. One action is checked on its own when planned; the step, on
+    the joint result.
+
+    Raises:
+        _RelationBreach: A ``ValueError`` naming the first relation, by key,
+            that breaks a rule.
+    """
+    held = {
+        space_relation_key(relation)
+        for relation in world.space_relation_graph.relations
+    }
+    after = (held - removed) | set(added)
+    for key in sorted(added):
+        try:
+            checked_space_relation(added[key], after)
+        except ValueError as exc:
+            raise _RelationBreach(added[key], str(exc)) from exc
 
 
 def _collision_identity(conflict: Conflict) -> tuple[Any, ...]:

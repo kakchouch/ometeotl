@@ -11,6 +11,8 @@ from ometeotl_core.model import (
     PolicyDecision,
     PolicyResolution,
     ResourceEffect,
+    Space,
+    SpaceRelation,
     TransitionRecord,
     TransitionResult,
 )
@@ -234,3 +236,30 @@ def test_a_step_creates_an_object_through_the_boundary(handler):
     assert scout == Actor(id="scout")
     with pytest.raises(PermissionError):
         scout.state["hp"] = 1
+
+
+def test_a_step_creates_a_space_and_relates_it_through_the_boundary(handler):
+    """AM-7: a space creation goes through the command; the new space is guarded."""
+    action = Action(
+        id="a1",
+        actor_id="alice",
+        world_id="w",
+        space_id="s1",
+        state_changes={
+            "created_spaces": [Space(id="city").to_dict()],
+            "space_relations": {
+                "add": [SpaceRelation("s1", "city", "contains_space").to_dict()]
+            },
+        },
+    ).to_dict()
+
+    result = handler.submit(command("c1", "alice", [action]))
+
+    assert TransitionResult.from_dict(result.applied).applied
+    city = handler.world.get_space("city")
+    assert city == Space(id="city")
+    assert handler.world.space_relation_graph.has_relation(
+        "s1", "city", "contains_space"
+    )
+    with pytest.raises(PermissionError):
+        city.state["pop"] = 1

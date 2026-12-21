@@ -11,7 +11,7 @@ from __future__ import annotations
 import copy
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Mapping, Optional
+from typing import Any, Iterable, Mapping, Optional, Sequence
 
 from .actions import Action
 from .actors import component_path_exists
@@ -31,21 +31,27 @@ from .base import (
 from .effects import (
     DELTA_COMPONENT_LINK_ADD,
     DELTA_COMPONENT_LINK_REMOVE,
+    DELTA_SPACE_RELATION_ADD,
     STATE_CHANGES_EFFECT_TYPE,
     EffectDelta,
     EffectPlan,
     apply_effect_plan,
+    created_spaces,
     effect_membership_role,
     is_stock_resource_object,
     plan_action_effects,
+    space_relation_of,
 )
 from .perception import (
     PerceivedComponentLink,
     PerceivedMembership,
+    PerceivedRelation,
+    PerceivedSpace,
     Perception,
     _validate_epistemic_status,
 )
 from .resources import Resource
+from .space_relations import checked_space_relation, space_relation_key
 from .spaces import SpaceObjectMembership
 
 VALID_ACTION_PROJECTION_STATUSES: frozenset[str] = frozenset(
@@ -62,6 +68,9 @@ VALID_PROJECTED_PERCEPTION_CHANGE_TYPES: frozenset[str] = frozenset(
         "object_removed",
         "component_added",
         "component_removed",
+        "space_added",
+        "space_relation_added",
+        "space_relation_removed",
     }
 )
 
@@ -201,6 +210,7 @@ def _evaluate_projection_requirements(
         )
 
     assumption_payloads.extend(_component_link_assumptions(action, plans))
+    assumption_payloads.extend(_space_relation_assumptions(action, plans, perception))
 
     if plan_error is not None:
         assumption_payloads.append(
@@ -262,6 +272,54 @@ def _component_link_assumptions(
                         "composite_id": composite_id,
                         "component_id": component_id,
                         "delta_kind": delta.kind,
+                    },
+                }
+            )
+    return assumptions
+
+
+def _space_relation_assumptions(
+    action: Action, plans: Sequence[EffectPlan], perception: Perception
+) -> list[dict[str, Any]]:
+    """One unresolved assumption per added space relation the perception
+    cannot check: one of its spaces is neither perceived nor created.
+
+    The transition adds a relation only between spaces the world holds or
+    the action creates; a space the actor does not perceive may or may not
+    exist, so the rule is left to the step, and said so.
+    """
+    created = created_spaces(plans)
+    assumptions = []
+    for plan in plans:
+        for delta in plan.deltas:
+            if delta.kind != DELTA_SPACE_RELATION_ADD:
+                continue
+            unknown = sorted(
+                space_id
+                for space_id in {str(delta.resource_id), str(delta.related_id)}
+                if space_id not in created
+                and space_id not in perception.perceived_spaces
+            )
+            if not unknown:
+                continue
+            relation = space_relation_of(delta)
+            assumptions.append(
+                {
+                    "assumption_id": (
+                        f"{action.id}:{delta.kind}:{relation.source_space_id}->"
+                        f"{relation.target_space_id}:{relation.relation_type}"
+                    ),
+                    "assumption_type": "space_relation",
+                    "description": "Both spaces of the relation exist.",
+                    "subject_id": relation.source_space_id,
+                    "satisfied": None,
+                    "rationale": (
+                        f"The perception holds no space {', '.join(unknown)}: the "
+                        "transition checks the spaces when the step applies."
+                    ),
+                    "metadata": {
+                        "relation": relation.to_dict(),
+                        "unperceived_space_ids": unknown,
                     },
                 }
             )
@@ -616,6 +674,15 @@ def _apply_projected_stock_delta(
     perception.context["projected_stock_deltas"] = _canonical_json_map(stock_deltas)
 
 
+def _perceived_relation_key(perceived: PerceivedRelation) -> tuple[str, str, str]:
+    """The canonical key of a perceived relation.
+
+    A perception built by hand, by generation or from a payload may hold a
+    symmetric relation in either direction; a delta names it canonically.
+    """
+    return space_relation_key(perceived.relation.canonicalize())
+
+
 class _PerceptionDeltaApplier:
     """Applies effect deltas to a projected perception (the subjective target).
 
@@ -707,6 +774,107 @@ class _PerceptionDeltaApplier:
         )
         self._report_link("component_removed", delta, removed > 0)
         return removed
+
+    def create_space(self, delta: EffectDelta) -> bool:
+        """Carry the created space as a projected perceived space.
+
+        A perception that already holds a space under that id keeps it: the
+        creation is reported as not projected.
+        """
+        space_id = str(delta.resource_id)
+        added = space_id not in self._perception.perceived_spaces
+        if added:
+            self._perception.perceived_spaces[space_id] = PerceivedSpace(
+                space=copy.deepcopy(delta.created),
+                epistemic_status="projected",
+                noise_metadata={"projection_action_id": self._action.id},
+            )
+        self.changes.append(
+            ProjectedPerceptionChange(
+                change_id=f"{self._action.id}:space_added:{space_id}",
+                change_type="space_added",
+                subject_id=space_id,
+                space_id=space_id,
+                applied=added,
+                metadata=(
+                    {}
+                    if added
+                    else {"reason": "the perception already holds this space id"}
+                ),
+            )
+        )
+        return added
+
+    def _perceived_relation_keys(self) -> set[tuple[str, str, str]]:
+        return {
+            _perceived_relation_key(perceived)
+            for perceived in self._perception.perceived_relations
+        }
+
+    def remove_space_relation(self, delta: EffectDelta) -> int:
+        """Remove the perceived relation and report it."""
+        key = space_relation_key(space_relation_of(delta))
+        kept = [
+            perceived
+            for perceived in self._perception.perceived_relations
+            if _perceived_relation_key(perceived) != key
+        ]
+        removed = len(self._perception.perceived_relations) - len(kept)
+        self._perception.perceived_relations = kept
+        self._report_relation("space_relation_removed", delta, removed > 0)
+        return removed
+
+    def add_space_relation(self, delta: EffectDelta) -> bool:
+        """Append the projected relation and report it.
+
+        The rules of its type are checked against the perceived relations,
+        with the rule function the world's graph uses: a relation the
+        transition would refuse is not projected.
+        """
+        relation = space_relation_of(delta)
+        known = self._perceived_relation_keys()
+        if space_relation_key(relation) in known:
+            self._report_relation("space_relation_added", delta, False)
+            return False
+        try:
+            checked_space_relation(relation, known)
+        except ValueError as exc:
+            self._report_relation("space_relation_added", delta, False, str(exc))
+            return False
+        self._perception.perceived_relations.append(
+            PerceivedRelation(
+                relation=relation,
+                epistemic_status="projected",
+                noise_metadata={"projection_action_id": self._action.id},
+            )
+        )
+        self._report_relation("space_relation_added", delta, True)
+        return True
+
+    def _report_relation(
+        self,
+        change_type: str,
+        delta: EffectDelta,
+        applied: bool,
+        reason: Optional[str] = None,
+    ) -> None:
+        relation = space_relation_of(delta)
+        metadata: JsonMap = {"relation": relation.to_dict()}
+        if reason is not None:
+            metadata["reason"] = reason
+        self.changes.append(
+            ProjectedPerceptionChange(
+                change_id=(
+                    f"{self._action.id}:{change_type}:{relation.source_space_id}->"
+                    f"{relation.target_space_id}:{relation.relation_type}"
+                ),
+                change_type=change_type,
+                subject_id=relation.source_space_id,
+                space_id=relation.target_space_id,
+                applied=applied,
+                metadata=metadata,
+            )
+        )
 
     def _perceived_components(self, object_id: ObjectId) -> list[ObjectId]:
         return [

@@ -17,12 +17,10 @@ from ometeotl_core.io.importers import world_from_json
 from ometeotl_core.model import (
     WRITE_COLLISION,
     Actor,
-    ConflictPolicy,
     DefaultProjectionTool,
     DefaultTransitionTool,
     GenericObject,
     Perception,
-    PolicyDecision,
     PolicyResolution,
     Resource,
     Space,
@@ -43,6 +41,8 @@ from ometeotl_core.model.effects import (
 from ometeotl_core.model.perception import PerceivedComponentLink, PerceivedSpace
 from tests.ometeotl_core.model._transition_worlds import (
     TOKEN,
+    KeepEveryone,
+    Settle,
     act,
     build_world,
     consume,
@@ -114,27 +114,6 @@ def stock_ore(quantity=5):
     ore = Resource(id="ore")
     ore.attributes.update({"resource_mode": "stock", "quantity": quantity})
     return ore
-
-
-class KeepEveryone(ConflictPolicy):
-    """Rejects nothing and adds nothing: leaves collisions to the order."""
-
-    def resolve(self, conflicts, actions, world):
-        return PolicyDecision()
-
-
-class Settle(ConflictPolicy):
-    """Keeps every action and adds the given resolution actions."""
-
-    def __init__(self, *resolutions):
-        self._resolutions = resolutions
-
-    @property
-    def name(self):
-        return "settle"
-
-    def resolve(self, conflicts, actions, world):
-        return PolicyDecision(resolutions=self._resolutions)
 
 
 # ---------------------------------------------------------------------------

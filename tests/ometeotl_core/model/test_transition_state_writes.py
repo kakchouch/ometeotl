@@ -40,6 +40,8 @@ from ometeotl_core.model.effects import (
 from ometeotl_core.model.transition import _StepFailure, _WorldSimulation
 from tests.ometeotl_core.model._transition_worlds import (
     TOKEN,
+    KeepEveryone,
+    Settle,
     act,
     build_world,
     consume,
@@ -96,27 +98,6 @@ class KeepFirstWriter(ConflictPolicy):
                     action_id, "LATER-WRITER", "Another action writes first"
                 )
         return PolicyDecision(rejected=tuple(rejected[i] for i in sorted(rejected)))
-
-
-class KeepEveryone(ConflictPolicy):
-    """Rejects nothing and adds nothing: leaves collisions to the order."""
-
-    def resolve(self, conflicts, actions, world):
-        return PolicyDecision()
-
-
-class Settle(ConflictPolicy):
-    """Keeps every action and adds the given resolution actions."""
-
-    def __init__(self, *resolutions):
-        self._resolutions = resolutions
-
-    @property
-    def name(self):
-        return "settle"
-
-    def resolve(self, conflicts, actions, world):
-        return PolicyDecision(resolutions=self._resolutions)
 
 
 def resolution(action, *resolves):

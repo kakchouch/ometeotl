@@ -150,6 +150,71 @@ class SpaceRelation:
         )
 
 
+def space_relation_key(relation: SpaceRelation) -> tuple[SpaceId, SpaceId, str]:
+    """What identifies a relation: ``(source, target, relation type)``.
+
+    Two relations with one key are the same relation, whatever their
+    metadata; a symmetric relation has one key once canonicalized.
+    """
+    return (
+        relation.source_space_id,
+        relation.target_space_id,
+        relation.relation_type,
+    )
+
+
+def checked_space_relation(
+    relation: SpaceRelation,
+    known_keys: Collection[tuple[SpaceId, SpaceId, str]],
+) -> SpaceRelation:
+    """Return *relation* in canonical form after enforcing the type rules.
+
+    The single implementation of the rules of a space relation graph, shared
+    by its constructor, ``add_relation`` and the objective transition (F-38,
+    F-40): the relation type must be known, a self-relation needs a reflexive
+    type, and an antisymmetric relation may not coexist with its inverse.
+    *known_keys* holds the keys of the relations it must coexist with. A
+    duplicate is not an error here: the caller decides.
+
+    Raises:
+        ValueError: If one of the rules is violated.
+    """
+    normalized_relation = relation.canonicalize()
+    relation_def = SPACE_RELATION_TYPES.get(normalized_relation.relation_type)
+
+    if relation_def is None:
+        raise ValueError(f"Unknown relation type: {normalized_relation.relation_type}")
+
+    # Enforce self-reflexivity rules based on the relation definition
+    if (
+        not relation_def.is_reflexive
+        and normalized_relation.source_space_id == normalized_relation.target_space_id
+    ):
+        raise ValueError(
+            f"Relation of type '{normalized_relation.relation_type}' is not"
+            " reflexive. Self-relations are not allowed for this relation"
+            " type."
+        )
+
+    if relation_def.is_antisymmetric:
+        inverse_key = (
+            normalized_relation.target_space_id,
+            normalized_relation.source_space_id,
+            normalized_relation.relation_type,
+        )
+        if (
+            normalized_relation.source_space_id != normalized_relation.target_space_id
+            and inverse_key in known_keys
+        ):
+            raise ValueError(
+                f"Cannot add relation '{normalized_relation.relation_type}'"
+                f" from '{normalized_relation.source_space_id}' to"
+                f" '{normalized_relation.target_space_id}' because it would"
+                " violate antisymmetry with an existing inverse relation."
+            )
+    return normalized_relation
+
+
 @dataclass
 class SpaceRelationGraph(TokenGuardedStore):
     """Represents a graph of space-to-space relations.
@@ -206,65 +271,14 @@ class SpaceRelationGraph(TokenGuardedStore):
         relation: SpaceRelation,
         known_keys: Collection[tuple[SpaceId, SpaceId, str]],
     ) -> SpaceRelation:
-        """Return *relation* in canonical form after enforcing the type rules.
-
-        The single implementation of the rules shared by the constructor and
-        ``add_relation``: the relation type must be known, a self-relation
-        needs a reflexive type, and an antisymmetric relation may not coexist
-        with its inverse. *known_keys* holds the keys of the relations already
-        accepted. A duplicate is not an error here: the caller decides.
-
-        Raises:
-            ValueError: If one of the rules is violated.
-        """
-        normalized_relation = relation.canonicalize()
-        relation_def = SPACE_RELATION_TYPES.get(normalized_relation.relation_type)
-
-        if relation_def is None:
-            raise ValueError(
-                f"Unknown relation type: {normalized_relation.relation_type}"
-            )
-
-        # Enforce self-reflexivity rules based on the relation definition
-        if (
-            not relation_def.is_reflexive
-            and normalized_relation.source_space_id
-            == normalized_relation.target_space_id
-        ):
-            raise ValueError(
-                f"Relation of type '{normalized_relation.relation_type}' is not"
-                " reflexive. Self-relations are not allowed for this relation"
-                " type."
-            )
-
-        if relation_def.is_antisymmetric:
-            inverse_key = (
-                normalized_relation.target_space_id,
-                normalized_relation.source_space_id,
-                normalized_relation.relation_type,
-            )
-            if (
-                normalized_relation.source_space_id
-                != normalized_relation.target_space_id
-                and inverse_key in known_keys
-            ):
-                raise ValueError(
-                    f"Cannot add relation '{normalized_relation.relation_type}'"
-                    f" from '{normalized_relation.source_space_id}' to"
-                    f" '{normalized_relation.target_space_id}' because it would"
-                    " violate antisymmetry with an existing inverse relation."
-                )
-        return normalized_relation
+        """The rules of :func:`checked_space_relation`, for this graph."""
+        return checked_space_relation(relation, known_keys)
 
     @staticmethod
     def _relation_key(
         relation: SpaceRelation,
     ) -> tuple[SpaceId, SpaceId, str]:
-        return (
-            relation.source_space_id,
-            relation.target_space_id,
-            relation.relation_type,
-        )
+        return space_relation_key(relation)
 
     # --- Lookup index -------------------------------------------------------
     #

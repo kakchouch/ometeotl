@@ -30,9 +30,20 @@ from typing import (
 
 from .actions import Action, ResourceEffect
 from .actors import Actor
-from .base import JsonMap, ModelObject, ObjectId, _deep_plain_copy, _require_finite
+from .base import (
+    JsonMap,
+    ModelObject,
+    ObjectId,
+    _deep_plain_copy,
+    _require_finite,
+)
 from .registry import reconstruct_model_object
 from .resources import Resource
+from .space_relations import (
+    SpaceRelation,
+    checked_space_relation,
+    space_relation_key,
+)
 from .spaces import Space
 
 DELTA_MEMBERSHIP_REMOVE = "membership_remove"
@@ -43,6 +54,9 @@ DELTA_OBJECT_STATE = "object_state_update"
 DELTA_OBJECT_CREATE = "object_create"
 DELTA_COMPONENT_LINK_REMOVE = "component_link_remove"
 DELTA_COMPONENT_LINK_ADD = "component_link_add"
+DELTA_SPACE_CREATE = "space_create"
+DELTA_SPACE_RELATION_REMOVE = "space_relation_remove"
+DELTA_SPACE_RELATION_ADD = "space_relation_add"
 
 VALID_DELTA_KINDS: frozenset[str] = frozenset(
     {
@@ -54,11 +68,17 @@ VALID_DELTA_KINDS: frozenset[str] = frozenset(
         DELTA_OBJECT_CREATE,
         DELTA_COMPONENT_LINK_REMOVE,
         DELTA_COMPONENT_LINK_ADD,
+        DELTA_SPACE_CREATE,
+        DELTA_SPACE_RELATION_REMOVE,
+        DELTA_SPACE_RELATION_ADD,
     }
 )
 
 _COMPONENT_LINK_KINDS = frozenset(
     {DELTA_COMPONENT_LINK_REMOVE, DELTA_COMPONENT_LINK_ADD}
+)
+_SPACE_RELATION_KINDS = frozenset(
+    {DELTA_SPACE_RELATION_REMOVE, DELTA_SPACE_RELATION_ADD}
 )
 
 #: Keys of ``Action.state_changes`` this layer gives a meaning to.
@@ -66,6 +86,8 @@ CONTEXT_UPDATES_KEY = "context_updates"
 OBJECT_STATE_UPDATES_KEY = "object_state_updates"
 CREATED_OBJECTS_KEY = "created_objects"
 COMPONENT_LINKS_KEY = "component_links"
+CREATED_SPACES_KEY = "created_spaces"
+SPACE_RELATIONS_KEY = "space_relations"
 
 #: Effect type of the plan built from an action's ``state_changes``.
 STATE_CHANGES_EFFECT_TYPE = "state_changes"
@@ -88,7 +110,12 @@ class EffectDelta:
     ``created`` (the object, rebuilt and checked once, when planned) and
     ``updates`` (its canonical payload, for reading). ``component_link_add``
     / ``component_link_remove`` use ``resource_id`` (the composite actor) and
-    ``related_id`` (the component).
+    ``related_id`` (the component). ``space_create`` uses ``resource_id``,
+    ``created`` (the space) and ``updates``, as ``object_create`` does.
+    ``space_relation_add`` / ``space_relation_remove`` use ``resource_id``
+    (the source space), ``related_id`` (the target space) and
+    ``relation_type``, in the canonical form of the relation; an addition
+    carries the relation's metadata in ``updates``.
 
     ``after_removal`` marks a ``membership_add`` that only applies when the
     ``membership_remove`` before it, in the same plan, removed something: an
@@ -111,6 +138,7 @@ class EffectDelta:
     after_removal: bool = False
     related_id: Optional[ObjectId] = None
     created: Optional[ModelObject] = field(default=None, compare=False, repr=False)
+    relation_type: Optional[str] = None
 
     def __post_init__(self) -> None:
         if self.kind not in VALID_DELTA_KINDS:
@@ -122,14 +150,21 @@ class EffectDelta:
             for key, _value in self.updates:
                 _require_delta_string(key, self.kind, "update key")
             return
-        if self.kind == DELTA_OBJECT_CREATE:
+        if self.kind in (DELTA_OBJECT_CREATE, DELTA_SPACE_CREATE):
             _require_delta_string(self.resource_id, self.kind, "resource_id")
-            if not isinstance(self.created, ModelObject) or (
+            kind_of = Space if self.kind == DELTA_SPACE_CREATE else ModelObject
+            if not isinstance(self.created, kind_of) or (
                 self.created.id != self.resource_id
             ):
                 raise ValueError(
-                    f"A {self.kind} delta carries the object {self.resource_id!r}"
+                    f"A {self.kind} delta carries the "
+                    f"{kind_of.__name__} {self.resource_id!r}"
                 )
+            return
+        if self.kind in _SPACE_RELATION_KINDS:
+            _require_delta_string(self.resource_id, self.kind, "resource_id")
+            _require_delta_string(self.related_id, self.kind, "related_id")
+            _require_delta_string(self.relation_type, self.kind, "relation_type")
             return
         if self.kind in _COMPONENT_LINK_KINDS:
             _require_delta_string(self.resource_id, self.kind, "resource_id")
@@ -225,6 +260,19 @@ class DeltaApplier(Protocol):
 
     def add_component_link(self, delta: EffectDelta) -> bool:
         """Add the component link; return False when it was already present."""
+
+    def create_space(self, delta: EffectDelta) -> bool:
+        """Create the space the delta carries; False if the target cannot.
+
+        Added with space creation (AM-7), like the two methods below; an
+        applier without them gets a ``TypeError`` for such a delta.
+        """
+
+    def remove_space_relation(self, delta: EffectDelta) -> int:
+        """Remove the space relation; return how many relations were removed."""
+
+    def add_space_relation(self, delta: EffectDelta) -> bool:
+        """Add the space relation; return False when nothing changed."""
 
 
 def resolve_known_space_id(
@@ -387,30 +435,146 @@ def rebuild_created_object(payload: Mapping[str, Any], where: str) -> ModelObjec
     return obj
 
 
-def _created_object_deltas(raw: Any) -> list[EffectDelta]:
-    """One ``object_create`` delta per created object, by id.
+def rebuild_created_space(payload: Mapping[str, Any], where: str) -> Space:
+    """Rebuild a created space by the rules of an import (F-40, AM-7).
+
+    The registry's reconstruction, as for a created object; the payload must
+    describe a space (``object_type`` ``space``), not a world nor any other
+    object.
+    """
+    if not isinstance(payload, Mapping):
+        raise TypeError(f"{where} must be a mapping, got {type(payload).__name__}")
+    space = reconstruct_model_object(payload)
+    if type(space) is not Space:  # pylint: disable=unidiomatic-typecheck
+        raise ValueError(
+            f"{where} is not a space: {CREATED_SPACES_KEY} holds spaces, "
+            f"got a {space.object_type!r}"
+        )
+    return space
+
+
+def _creation_deltas(
+    raw: Any, key: str, kind: str, rebuild: Callable[[Any, str], ModelObject]
+) -> list[EffectDelta]:
+    """One creation delta per payload of ``state_changes[key]``, by id.
 
     ``raw`` is a list of complete payloads; each is rebuilt now, so a payload
     no import would accept is refused when the action is planned.
     """
-    where = f"state_changes[{CREATED_OBJECTS_KEY!r}]"
+    where = f"state_changes[{key!r}]"
     if not isinstance(raw, (list, tuple)):
         raise TypeError(f"{where} must be a list, got {type(raw).__name__}")
     created: dict[str, ModelObject] = {}
     for index, payload in enumerate(raw):
-        obj = rebuild_created_object(payload, f"{where}[{index}]")
+        obj = rebuild(payload, f"{where}[{index}]")
         if obj.id in created:
             raise ValueError(f"{where} creates {obj.id!r} twice")
         created[obj.id] = obj
     return [
         EffectDelta(
-            kind=DELTA_OBJECT_CREATE,
+            kind=kind,
             resource_id=object_id,
             updates=tuple(sorted(created[object_id].to_dict().items())),
             created=created[object_id],
         )
         for object_id in sorted(created)
     ]
+
+
+def _space_relations(
+    raw: Any, where: str, *, adding: bool
+) -> dict[tuple, SpaceRelation]:
+    """The relations of one list of ``space_relations``, by canonical key.
+
+    Each entry is a ``SpaceRelation.to_dict`` payload; its type must be known
+    and a self-relation reflexive (the graph's own rule function). A relation
+    listed twice is kept once; an addition listed twice with different
+    metadata is refused, since nothing says which one the action means. The
+    additions must also coexist with each other: an action that adds a
+    relation and its forbidden inverse is refused on its own.
+    """
+    if not isinstance(raw, (list, tuple)):
+        raise TypeError(f"{where} must be a list, got {type(raw).__name__}")
+    relations: dict[tuple, SpaceRelation] = {}
+    for index, payload in enumerate(raw):
+        if not isinstance(payload, Mapping):
+            raise TypeError(
+                f"{where}[{index}] must be a mapping, got {type(payload).__name__}"
+            )
+        relation = checked_space_relation(SpaceRelation.from_dict(payload), ())
+        key = space_relation_key(relation)
+        if adding and key in relations and relations[key] != relation:
+            raise ValueError(f"{where} adds {key} twice, with different metadata")
+        relations.setdefault(key, relation)
+    if adding:
+        for relation in relations.values():
+            checked_space_relation(relation, relations.keys())
+    return relations
+
+
+def _space_relation_deltas(raw: Any) -> list[EffectDelta]:
+    """The removals, then the additions, of ``space_relations``, by key.
+
+    ``raw`` is ``{"add": [relation, ...], "remove": [relation, ...]}``. A
+    relation both added and removed by one action says nothing: it is
+    refused. Whether the additions coexist with the world's relations is
+    checked against the world (one action) and on the joint result (the
+    step).
+    """
+    where = f"state_changes[{SPACE_RELATIONS_KEY!r}]"
+    if not isinstance(raw, Mapping):
+        raise TypeError(f"{where} must be a mapping, got {type(raw).__name__}")
+    unknown = sorted(str(key) for key in raw if key not in ("add", "remove"))
+    if unknown:
+        raise ValueError(f"{where} has unknown keys {unknown}: only 'add', 'remove'")
+    added = _space_relations(raw.get("add", ()), f"{where}['add']", adding=True)
+    removed = _space_relations(
+        raw.get("remove", ()), f"{where}['remove']", adding=False
+    )
+    both = sorted(added.keys() & removed.keys())
+    if both:
+        raise ValueError(f"{where} both adds and removes {both}")
+
+    def delta(kind: str, relation: SpaceRelation, metadata: Mapping) -> EffectDelta:
+        return EffectDelta(
+            kind,
+            resource_id=relation.source_space_id,
+            related_id=relation.target_space_id,
+            relation_type=relation.relation_type,
+            updates=tuple(sorted(metadata.items())),
+        )
+
+    return [
+        *(delta(DELTA_SPACE_RELATION_REMOVE, removed[k], {}) for k in sorted(removed)),
+        *(
+            delta(DELTA_SPACE_RELATION_ADD, added[k], added[k].metadata)
+            for k in sorted(added)
+        ),
+    ]
+
+
+def space_relation_of(delta: EffectDelta) -> SpaceRelation:
+    """The relation a space relation delta adds or removes."""
+    return SpaceRelation(
+        source_space_id=str(delta.resource_id),
+        target_space_id=str(delta.related_id),
+        relation_type=str(delta.relation_type),
+        metadata=_deep_plain_copy(dict(delta.updates), "space relation metadata"),
+    )
+
+
+def _created_object_deltas(raw: Any) -> list[EffectDelta]:
+    """One ``object_create`` delta per created object, by id."""
+    return _creation_deltas(
+        raw, CREATED_OBJECTS_KEY, DELTA_OBJECT_CREATE, rebuild_created_object
+    )
+
+
+def _created_space_deltas(raw: Any) -> list[EffectDelta]:
+    """One ``space_create`` delta per created space, by id."""
+    return _creation_deltas(
+        raw, CREATED_SPACES_KEY, DELTA_SPACE_CREATE, rebuild_created_space
+    )
 
 
 def _component_link_pairs(raw: Any, where: str) -> set[tuple[str, str]]:
@@ -457,6 +621,19 @@ def _component_link_deltas(raw: Any) -> list[EffectDelta]:
     ]
 
 
+def created_spaces(plans: Iterable[EffectPlan]) -> dict[str, Space]:
+    """The spaces the ``space_create`` deltas of *plans* create, by id.
+
+    The spaces the deltas carry, not copies: none is rebuilt.
+    """
+    return {
+        str(delta.resource_id): delta.created
+        for plan in plans
+        for delta in plan.deltas
+        if delta.kind == DELTA_SPACE_CREATE
+    }
+
+
 def created_objects(plans: Iterable[EffectPlan]) -> dict[str, ModelObject]:
     """The objects the ``object_create`` deltas of *plans* create, by id.
 
@@ -473,13 +650,21 @@ def created_objects(plans: Iterable[EffectPlan]) -> dict[str, ModelObject]:
 def _state_changes_plan(action: Action) -> EffectPlan:
     """The ``state_changes`` plan of *action*.
 
-    Creations come first, so the rest of the action can write, place and link
-    what it creates; then the context update, the object state writes, the
-    component link removals and additions.
+    Creations come first (objects, then spaces), so the rest of the action
+    can write, place and link what it creates; then the context update, the
+    object state writes, the component link removals and additions, the
+    space relation removals and additions. An id is created once by an
+    action, as an object or as a space.
     """
     deltas: list[EffectDelta] = []
     if CREATED_OBJECTS_KEY in action.state_changes:
         deltas.extend(_created_object_deltas(action.state_changes[CREATED_OBJECTS_KEY]))
+    if CREATED_SPACES_KEY in action.state_changes:
+        spaces = _created_space_deltas(action.state_changes[CREATED_SPACES_KEY])
+        both = sorted({d.resource_id for d in deltas} & {d.resource_id for d in spaces})
+        if both:
+            raise ValueError(f"state_changes creates {both} as objects and as spaces")
+        deltas.extend(spaces)
     context_updates = action.state_changes.get(CONTEXT_UPDATES_KEY)
     if isinstance(context_updates, Mapping):
         deltas.append(
@@ -496,6 +681,8 @@ def _state_changes_plan(action: Action) -> EffectPlan:
         )
     if COMPONENT_LINKS_KEY in action.state_changes:
         deltas.extend(_component_link_deltas(action.state_changes[COMPONENT_LINKS_KEY]))
+    if SPACE_RELATIONS_KEY in action.state_changes:
+        deltas.extend(_space_relation_deltas(action.state_changes[SPACE_RELATIONS_KEY]))
     return EffectPlan(
         effect_index=None,
         effect_type=STATE_CHANGES_EFFECT_TYPE,
@@ -509,6 +696,17 @@ def _state_changes_plan(action: Action) -> EffectPlan:
     )
 
 
+class _KnownSpaces:
+    """The spaces a target knows, plus those the planned action creates."""
+
+    def __init__(self, known: Container[ObjectId], created: Container[ObjectId]):
+        self._known = known
+        self._created = created
+
+    def __contains__(self, space_id: object) -> bool:
+        return space_id in self._created or space_id in self._known
+
+
 def plan_action_effects(
     action: Action,
     *,
@@ -519,21 +717,23 @@ def plan_action_effects(
 
     The ``state_changes`` plan (when the action has state changes) comes first,
     then one plan per resource effect in declaration order. Effect types this
-    layer does not know are skipped and leave no trace. An object the action
+    layer does not know are skipped and leave no trace. What the action
     creates is known to its own resource effects: a created stock resource is
-    a stock (F-38: the other actions of the step do not see it).
+    a stock, a created space is a known space (F-38: the other actions of the
+    step do not see them).
 
     Raises:
         TypeError / ValueError: If ``state_changes`` declares object state
-            updates, created objects or component links it cannot plan: not
-            ``{object_id: {key: value}}``, a payload no import would accept
-            (or a space), not ``{"add": [[composite, component]], "remove":
-            [...]}``.
+            updates, created objects or spaces, component links or space
+            relations it cannot plan: not ``{object_id: {key: value}}``, a
+            payload no import would accept (or of the wrong kind), not
+            ``{"add": [...], "remove": [...]}``, a relation of an unknown type.
     """
     plans: list[EffectPlan] = []
     if action.state_changes:
         plans.append(_state_changes_plan(action))
     created = created_objects(plans)
+    known_space_ids = _KnownSpaces(known_space_ids, created_spaces(plans))
 
     def stock(resource_id: ObjectId) -> bool:
         if resource_id in created:
@@ -631,12 +831,15 @@ _SEMANTICS: dict[str, _EffectSemantics] = {
 
 
 #: The applier method of each delta kind added after the first four (AM-5,
-#: AM-6): an applier written before them has no such method.
+#: AM-6, AM-7): an applier written before them has no such method.
 _LATER_APPLIER_METHODS = {
     DELTA_OBJECT_STATE: "update_object_state",
     DELTA_OBJECT_CREATE: "create_object",
     DELTA_COMPONENT_LINK_REMOVE: "remove_component_link",
     DELTA_COMPONENT_LINK_ADD: "add_component_link",
+    DELTA_SPACE_CREATE: "create_space",
+    DELTA_SPACE_RELATION_REMOVE: "remove_space_relation",
+    DELTA_SPACE_RELATION_ADD: "add_space_relation",
 }
 
 
