@@ -64,3 +64,13 @@ def test_spatial_validator_skips_when_space_id_is_missing():
 
     assert result.valid is True
     assert result.summary["total"] == 0
+
+
+def test_spatial_validator_skips_ids_that_are_not_strings():
+    """A payload is reported on, never a cause of a raw TypeError: the
+    structural stage reports the type."""
+    result = SpatialValidator().validate(
+        {"id": "x", "actor_id": 3, "space_id": ["space-1"]},
+        ValidationContext(metadata={"world": _build_world()}),
+    )
+    assert result.valid is True

@@ -195,6 +195,8 @@ def _with_relation(obj, name, target):
         (["x"], TypeError),
         ([{"object_type": "actor"}], ValueError),
         ([{"id": "x"}], ValueError),  # no object_type
+        ([{"id": 3, "object_type": "actor"}], TypeError),
+        ([{"id": "x", "object_type": "actor", "attributes": ["a"]}], TypeError),
         (
             [{"id": "x", "object_type": "actor", "relations": {"ally": "bob"}}],
             ValueError,

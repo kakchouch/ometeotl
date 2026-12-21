@@ -317,14 +317,25 @@ def test_state_changes_context_updates_mapping_emits_context_delta():
     assert outcome.space_id is None
 
 
-@pytest.mark.parametrize("raw", ["text", 3, ["a"], None])
-def test_state_changes_non_mapping_context_updates_not_applied(raw):
-    """Non-mapping context_updates produce a plan with no delta, not applied."""
-    plan = _one(_action(state_changes={"context_updates": raw}))
-    assert plan.deltas == ()
-    rec = _Recorder()
-    assert apply_effect_plan(plan, rec).applied is False
-    assert rec.calls == []
+@pytest.mark.parametrize(
+    "raw, error",
+    [
+        ("text", TypeError),
+        (3, TypeError),
+        (["a"], TypeError),
+        (None, TypeError),
+        ({}, ValueError),
+        ({"": 1}, ValueError),
+    ],
+)
+def test_state_changes_malformed_context_updates_are_refused(raw, error):
+    """A context write that does not say what it writes is refused when planned.
+
+    Before, a non-mapping was ignored in silence and the action applied as if
+    it wrote nothing; an object state write was already refused this way.
+    """
+    with pytest.raises(error):
+        _plan(_action(state_changes={"context_updates": raw}))
 
 
 def test_state_changes_without_context_updates_key_is_not_applied():

@@ -10,7 +10,6 @@ from ometeotl_core.model.base import (
     SUPPORTED_SCHEMA_VERSION,
     ModelObject,
     _is_readable_schema_version,
-    _str_from_data,
 )
 from ometeotl_core.model.goals import GoalDecompositionTree
 from ometeotl_core.model.strategies import Strategy
@@ -20,6 +19,7 @@ from .base import (
     ValidationContext,
     ValidationIssue,
     ValidationResult,
+    _payload_text,
 )
 
 
@@ -150,7 +150,7 @@ class StructuralValidator:
             self._validate_goal_tree_payload(payload, issues)
             return
 
-        inferred_type = _str_from_data(payload, "object_type", "").lower()
+        inferred_type = _payload_text(payload, "object_type").lower()
         if inferred_type == "strategy":
             self._validate_strategy_payload(payload, issues)
             return
@@ -162,9 +162,24 @@ class StructuralValidator:
         payload: Mapping[str, Any],
         issues: list[ValidationIssue],
     ) -> None:
-        object_id = _str_from_data(payload, "id", "")
+        object_id = _payload_text(payload, "id")
+        for key in ("id", "object_type"):
+            value = payload.get(key)
+            if value is not None and not isinstance(value, str):
+                issues.append(
+                    ValidationIssue(
+                        code="STR-FIELD-TYPE",
+                        severity=SEVERITY_ERROR,
+                        message=(
+                            f"Field '{key}' must be a string, "
+                            f"got {type(value).__name__}"
+                        ),
+                        object_id=object_id,
+                        path=key,
+                    )
+                )
 
-        if not object_id:
+        if payload.get("id") in (None, ""):
             issues.append(
                 ValidationIssue(
                     code="STR-MISSING-ID",
@@ -174,8 +189,7 @@ class StructuralValidator:
                 )
             )
 
-        object_type = str(payload.get("object_type") or "")
-        if not object_type:
+        if payload.get("object_type") in (None, ""):
             issues.append(
                 ValidationIssue(
                     code="STR-MISSING-OBJECT-TYPE",

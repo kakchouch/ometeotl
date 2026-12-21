@@ -5,6 +5,7 @@ import copy
 import pytest
 
 from ometeotl_core.model.base import (
+    MAX_PAYLOAD_DEPTH,
     GuardedJsonDict,
     GuardedJsonList,
     ModelObject,
@@ -108,10 +109,11 @@ def test_str_from_data_empty_string_uses_default() -> None:
     assert _str_from_data(payload, "status", "active") == "active"
 
 
-def test_str_from_data_zero_is_preserved() -> None:
-    """_str_from_data should preserve non-empty falsy values by coercion."""
-    payload = {"priority": 0}
-    assert _str_from_data(payload, "priority", "1") == "0"
+@pytest.mark.parametrize("value", [0, 3, 1.5, True, ["a"], {"a": 1}])
+def test_str_from_data_refuses_what_is_not_a_string(value) -> None:
+    """_str_from_data no longer converts: ``0`` is not the string ``"0"``."""
+    with pytest.raises(TypeError, match="must be a string"):
+        _str_from_data({"priority": value}, "priority", "1")
 
 
 def test_dict_from_data_returns_copied_default_mapping() -> None:
@@ -123,12 +125,11 @@ def test_dict_from_data_returns_copied_default_mapping() -> None:
     assert extracted == {"k": "changed"}
 
 
-def test_dict_from_data_invalid_value_falls_back_to_default_copy() -> None:
-    """_dict_from_data should use default mapping for non-mapping input."""
-    default_map = {"safe": True}
-    extracted = _dict_from_data({"metadata": 42}, "metadata", default_map)
-    assert extracted == {"safe": True}
-    assert extracted is not default_map
+@pytest.mark.parametrize("value", [42, "text", ["a"], True])
+def test_dict_from_data_refuses_what_is_not_a_mapping(value) -> None:
+    """A list or a string where a map belongs is malformed, not "no entries"."""
+    with pytest.raises(TypeError, match="must be a mapping"):
+        _dict_from_data({"metadata": value}, "metadata", {"safe": True})
 
 
 # ---------------------------------------------------------------------------
@@ -430,3 +431,122 @@ def test_model_objects_compare_by_content_not_by_guard():
 
     assert left == right
     assert left != ModelObject(id="same", object_type="generic", attributes={"a": 2})
+
+
+# ---------------------------------------------------------------------------
+# Export depth: the export refuses what no import would read back
+# ---------------------------------------------------------------------------
+
+
+def _nested(levels):
+    value = 1
+    for _ in range(levels):
+        value = {"k": value}
+    return value
+
+
+def test_export_writes_a_map_as_deep_as_an_import_reads():
+    """A field nested to the import limit exports and reads back."""
+    obj = ModelObject(id="o", object_type="generic")
+    obj.attributes["x"] = _nested(MAX_PAYLOAD_DEPTH - 1)
+
+    assert ModelObject.from_dict(obj.to_dict()) == obj
+
+
+@pytest.mark.parametrize("levels", [MAX_PAYLOAD_DEPTH, 5000])
+def test_export_refuses_a_map_deeper_than_an_import_reads(levels):
+    """ValueError, never a RecursionError, however deep."""
+    obj = ModelObject(id="o", object_type="generic")
+    obj.attributes["x"] = _nested(levels)
+
+    with pytest.raises(ValueError, match="deeper than"):
+        obj.to_dict()
+
+
+def _wrapped(leaf, levels):
+    value = leaf
+    for _ in range(levels):
+        value = {"k": value}
+    return value
+
+
+@pytest.mark.parametrize("leaf", [1, {}, [], {"k": 1}], ids=repr)
+@pytest.mark.parametrize("levels", range(MAX_PAYLOAD_DEPTH - 3, MAX_PAYLOAD_DEPTH + 1))
+def test_export_and_import_agree_on_the_depth_limit(leaf, levels):
+    """Around the limit, whatever the leaf: an empty mapping one level too
+    deep was exported, then refused by the import (code review)."""
+    value = _wrapped(leaf, levels)
+    try:
+        ModelObject.from_dict(
+            {"id": "o", "object_type": "generic", "attributes": value}
+        )
+        imports = True
+    except ValueError:
+        imports = False
+    obj = ModelObject(id="o", object_type="generic")
+    obj.attributes.update(value)
+    try:
+        obj.to_dict()
+        exports = True
+    except ValueError:
+        exports = False
+
+    assert exports is imports
+
+
+def test_export_refuses_a_value_that_contains_itself():
+    """A self-referencing list or dict fails with ValueError."""
+    loop = []
+    loop.append(loop)
+    obj = ModelObject(id="o", object_type="generic")
+    obj.state["loop"] = loop
+
+    with pytest.raises(ValueError):
+        obj.to_dict()
+
+
+def test_every_metadata_export_shares_the_depth_rule():
+    """Metadata maps go through the same canonical export."""
+    from ometeotl_core.model.space_relations import SpaceRelation
+
+    relation = SpaceRelation("a", "b", "adjacent_to", {"deep": _nested(5000)})
+
+    with pytest.raises(ValueError, match="deeper than"):
+        relation.to_dict()
+
+
+# ---------------------------------------------------------------------------
+# Reconstruction refuses what it used to convert or drop
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "change, error",
+    [
+        ({"id": 3}, TypeError),
+        ({"id": None}, ValueError),
+        ({"object_type": 7}, TypeError),
+        ({"attributes": ["a"]}, TypeError),
+        ({"state": "x"}, TypeError),
+        ({"context": 1}, TypeError),
+        ({"provenance": True}, TypeError),
+        ({"relations": []}, TypeError),
+        ({"relations": {"ally": [3]}}, TypeError),
+        ({"relations": {"ally": [None]}}, ValueError),
+    ],
+)
+def test_model_object_from_dict_refuses_a_converted_or_dropped_field(change, error):
+    """An id 3 is not "3"; a list where a map belongs is not an empty map."""
+    payload = {**ModelObject(id="o", object_type="generic").to_dict(), **change}
+
+    with pytest.raises(error):
+        ModelObject.from_dict(payload)
+
+
+def test_model_object_from_dict_still_reads_absent_and_null_maps_as_empty():
+    """Null and absent stay "no entries": only a wrong type is refused."""
+    obj = ModelObject.from_dict(
+        {"id": "o", "object_type": "generic", "attributes": None}
+    )
+
+    assert obj.attributes == {} and obj.state == {}

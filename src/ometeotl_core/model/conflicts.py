@@ -547,14 +547,11 @@ class ResourceOverConsumptionDetector(ConflictDetector):
     def _membership_conflicts(
         world: World, removals: Mapping[tuple[str, str, str], set[str]]
     ) -> list[Conflict]:
-        held = {
-            (membership.object_id, membership.space_id, membership.role)
-            for membership in world.space_object_graph.object_memberships
-        }
+        graph = world.space_object_graph
         conflicts = []
         for key in sorted(removals):
             action_ids = removals[key]
-            available = 1 if key in held else 0
+            available = 1 if graph.has_membership(*key) else 0
             if len(action_ids) > available:
                 object_id, space_id, role = key
                 conflicts.append(

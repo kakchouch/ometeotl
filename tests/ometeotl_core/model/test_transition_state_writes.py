@@ -842,3 +842,35 @@ def test_the_simulation_refuses_a_state_it_could_not_commit():
         simulation.check()
 
     assert raised.value.failure.code == "STATE-INVALID"
+
+
+@pytest.mark.parametrize("raw", [None, ["k"], "k", {}])
+def test_a_malformed_context_update_rejects_the_action_alone(raw):
+    """It used to apply as if it wrote nothing; it is now EFFECT-INVALID."""
+    world = build_world()
+    step = [
+        act("a", state_changes={"context_updates": raw}),
+        act("b", "bob", state_changes={"context_updates": {"k": 1}}),
+    ]
+
+    result = DefaultTransitionTool().apply(world, step)
+
+    assert [(e.action_id, e.code) for e in result.record.rejected] == [
+        ("a", "EFFECT-INVALID")
+    ]
+    assert world.context == {"k": 1}
+
+
+def test_a_malformed_context_update_blocks_the_projection():
+    """The projection says why instead of projecting a write of nothing."""
+    perception = Perception(id="p", actor_id="alice", source_id="w")
+
+    projection = DefaultProjectionTool().project_action(
+        act("a", state_changes={"context_updates": None}), perception
+    )
+
+    assert projection.status == "blocked"
+    assert any(
+        a.assumption_type == "effect_declaration" and a.satisfied is False
+        for a in projection.assumptions
+    )

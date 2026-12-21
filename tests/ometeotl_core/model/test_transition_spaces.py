@@ -18,6 +18,7 @@ from ometeotl_core.io.importers import world_from_json
 from ometeotl_core.io.llm_export import world_to_llm_view
 from ometeotl_core.model import (
     WRITE_COLLISION,
+    Action,
     Actor,
     DefaultProjectionTool,
     DefaultTransitionTool,
@@ -25,6 +26,7 @@ from ometeotl_core.model import (
     PolicyResolution,
     Space,
     SpaceRelation,
+    SpaceRelationGraph,
     World,
     find_write_collisions,
     written_keys,
@@ -783,3 +785,201 @@ def test_projection_finds_a_symmetric_relation_perceived_in_either_direction():
     (added,) = _changes(addition, "space_relation_added")
     assert added.applied is False
     assert len(addition.projected_state.perception.perceived_relations) == 1
+
+
+def _world_with_s3(*contains):
+    world = build_world()
+    world.add_space(Space(id="s3"))
+    for outer, inner in contains:
+        world.add_space_relation(SpaceRelation(outer, inner, "contains_space"))
+    return world
+
+
+def test_a_containment_cycle_against_the_world_rejects_the_action():
+    """s1 > s2 > s3 held; s3 > s1 would close a cycle: the action alone is lost."""
+    world = _world_with_s3(("s1", "s2"), ("s2", "s3"))
+
+    result = DefaultTransitionTool().apply(world, [relates("a", add=[rel("s3", "s1")])])
+
+    assert rejected_codes(result) == {"a": "EFFECT-INVALID"}
+
+
+def test_a_containment_cycle_closed_jointly_fails_the_step():
+    """Each relation alone is fine; together with the world's, a cycle."""
+    world = _world_with_s3(("s1", "s2"))
+    before = world_to_json(world)
+
+    result = DefaultTransitionTool().apply(
+        world,
+        [
+            relates("a", add=[rel("s2", "s3")]),
+            relates("b", add=[rel("s3", "s1")], actor_id="bob"),
+        ],
+    )
+
+    assert result.failure.code == "SPACE-RELATION-INVALID"
+    assert world_to_json(world) == before
+
+
+def test_projection_does_not_project_a_perceived_containment_cycle():
+    """The same rule against the perceived relations."""
+    perception = _perception(rel("s1", "s2"), rel("s2", "s3"))
+
+    projection = DefaultProjectionTool().project_action(
+        relates("a", add=[rel("s3", "s1")]), perception
+    )
+
+    (change,) = _changes(projection, "space_relation_added")
+    assert change.applied is False
+    assert "cycle" in change.metadata["reason"]
+
+
+def test_projection_checks_each_relation_against_those_projected_before_it():
+    """Two additions that only close a cycle with a perceived relation: the
+    first is projected, the second would close it."""
+    perception = _perception(rel("s1", "s2"))
+
+    projection = DefaultProjectionTool().project_action(
+        relates("a", add=[rel("s2", "s3"), rel("s3", "s1")]), perception
+    )
+
+    applied = {
+        (c.subject_id, c.space_id): c.applied
+        for c in _changes(projection, "space_relation_added")
+    }
+    assert applied == {("s2", "s3"): True, ("s3", "s1"): False}
+
+
+def test_projection_forgets_a_removed_relation_before_the_additions():
+    """Removing a relation then adding its inverse is an exchange, not a
+    clash with the relation just removed."""
+    projection = DefaultProjectionTool().project_action(
+        relates("a", remove=[rel("s1", "s2")], add=[rel("s2", "s1")]),
+        _perception(rel("s1", "s2")),
+    )
+
+    (change,) = _changes(projection, "space_relation_added")
+    assert change.applied is True
+    held = [
+        (p.relation.source_space_id, p.relation.target_space_id)
+        for p in projection.projected_state.perception.perceived_relations
+    ]
+    assert held == [("s2", "s1")]
+
+
+def test_the_projection_index_stays_current_whatever_the_delta_order():
+    """The pipeline removes before it adds; the applier does not rely on it."""
+    from ometeotl_core.model.effects import _space_relation_deltas
+    from ometeotl_core.model.projection import _PerceptionDeltaApplier
+
+    (forward,) = _space_relation_deltas({"add": [rel("s2", "s3")]})
+    (removal,) = _space_relation_deltas({"remove": [rel("s2", "s3")]})
+    (inverse,) = _space_relation_deltas({"add": [rel("s3", "s2")]})
+    applier = _PerceptionDeltaApplier(
+        _perception(), Action(id="x", actor_id="a", world_id="w", space_id="s1")
+    )
+
+    assert applier.add_space_relation(forward) is True
+    assert applier.remove_space_relation(removal) == 1
+    assert applier.add_space_relation(inverse) is True
+
+
+# ---------------------------------------------------------------------------
+# Cycle checks stay linear on large batches (code review)
+# ---------------------------------------------------------------------------
+
+_DEEP = 20000
+
+
+def _chain_payloads(prefix, count):
+    """Hand-written payloads: ``to_dict`` in a test records an audit artifact
+    per call."""
+    return [
+        {
+            "source_space_id": f"{prefix}{i}",
+            "target_space_id": f"{prefix}{i + 1}",
+            "relation_type": "contains_space",
+        }
+        for i in range(count)
+    ]
+
+
+def test_an_action_adding_a_deep_hierarchy_is_planned_in_one_pass():
+    import time
+
+    from ometeotl_core.model.effects import _space_relation_deltas
+
+    payloads = _chain_payloads("s", _DEEP)
+    start = time.perf_counter()
+    deltas = _space_relation_deltas({"add": payloads})
+    # About 0.15 s; one search per addition rebuilt the whole key map each time.
+    assert time.perf_counter() - start < 3.0
+    assert len(deltas) == _DEEP
+
+    closing = {
+        "source_space_id": f"s{_DEEP}",
+        "target_space_id": "s0",
+        "relation_type": "contains_space",
+    }
+    with pytest.raises(ValueError, match="cycle"):
+        _space_relation_deltas({"add": payloads + [closing]})
+
+
+def test_a_step_adding_many_relations_to_a_large_world_is_checked_in_one_pass():
+    import time
+
+    from ometeotl_core.model.space_relations import space_relation_key
+    from ometeotl_core.model.transition import (
+        _RelationBreach,
+        _require_coexisting_relations,
+    )
+
+    world = World(id="w")
+    world.space_relation_graph = SpaceRelationGraph(
+        [SpaceRelation.from_dict(p) for p in _chain_payloads("s", _DEEP)]
+    )
+    added = {
+        space_relation_key(relation): relation
+        for relation in (
+            SpaceRelation.from_dict(p) for p in _chain_payloads("t", _DEEP)
+        )
+    }
+    start = time.perf_counter()
+    _require_coexisting_relations(world, set(), added)
+    # About 0.1 s; one search over the world per added relation is k x E.
+    assert time.perf_counter() - start < 3.0
+
+    closing = SpaceRelation(f"s{_DEEP}", "s0", "contains_space")
+    added[space_relation_key(closing)] = closing
+    with pytest.raises(_RelationBreach, match="close a cycle") as breach:
+        _require_coexisting_relations(world, set(), added)
+    assert breach.value.relation == closing
+
+
+def test_projecting_many_relations_reads_the_perception_once():
+    import time
+
+    from ometeotl_core.model.effects import _space_relation_deltas
+    from ometeotl_core.model.projection import _PerceptionDeltaApplier
+
+    perception = Perception(id="p", actor_id="a", source_id="w")
+    perception.perceived_relations = [
+        PerceivedRelation(relation=SpaceRelation.from_dict(p))
+        for p in _chain_payloads("s", _DEEP)
+    ]
+    closing = {
+        "source_space_id": f"s{_DEEP}",
+        "target_space_id": "s0",
+        "relation_type": "contains_space",
+    }
+    deltas = _space_relation_deltas({"add": _chain_payloads("t", _DEEP) + [closing]})
+    applier = _PerceptionDeltaApplier(
+        perception, Action(id="x", actor_id="a", world_id="w", space_id="s0")
+    )
+
+    start = time.perf_counter()
+    applied = [applier.add_space_relation(delta) for delta in deltas]
+    # About 0.25 s; re-reading every perceived relation per delta is k x P.
+    assert time.perf_counter() - start < 3.0
+    assert sum(applied) == _DEEP
+    assert len(perception.perceived_relations) == 2 * _DEEP

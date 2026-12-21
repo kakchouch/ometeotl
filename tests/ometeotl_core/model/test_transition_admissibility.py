@@ -835,12 +835,20 @@ def test_evaluating_against_something_that_is_not_a_world_is_refused(not_a_world
         DefaultActionAdmissibilityTool().evaluate(make_action(), not_a_world)
 
 
+def _prerequisite_written_after_construction(**fields):
+    """Construction refuses these values; only a later write produces them."""
+    prerequisite = ActionPrerequisite("resource", "wood")
+    for name, value in fields.items():
+        setattr(prerequisite, name, value)
+    return prerequisite
+
+
 @pytest.mark.parametrize(
     ("entry", "reported"),
     [
         ({"prerequisite_type": "resource"}, ("", "")),
         (ActionPrerequisite(None, "wood"), ("", "wood")),
-        (ActionPrerequisite("resource", 7), ("resource", "")),
+        (_prerequisite_written_after_construction(field_name=7), ("resource", "")),
     ],
 )
 def test_a_malformed_prerequisite_is_undetermined_not_an_abort(world, entry, reported):

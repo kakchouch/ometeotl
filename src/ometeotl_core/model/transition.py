@@ -117,7 +117,9 @@ from .effects import (
 from .history import RecordedAction, RejectedAction, ResolutionOrigin, TransitionRecord
 from .space_relations import (
     SpaceRelation,
+    _cycle_message,
     checked_space_relation,
+    relations_on_cycles,
     space_relation_key,
 )
 from .spaces import Space, SpaceObjectMembership
@@ -331,10 +333,9 @@ class _WorldSimulation:
 
     def __init__(self, world: World) -> None:
         self._world = world
-        self._held = {
-            (membership.object_id, membership.space_id, membership.role)
-            for membership in world.space_object_graph.object_memberships
-        }
+        # The memberships the step touches: whether each is held after it.
+        # The others are read from the world's index, not copied per step.
+        self._held: dict[tuple[str, str, str], bool] = {}
         self._membership_writes: list[tuple[str, tuple[str, str, str]]] = []
         self._stock: dict[str, float] = {}
         self._stock_before: dict[str, float] = {}
@@ -378,23 +379,29 @@ class _WorldSimulation:
             "component", ()
         )
 
+    def _holds(self, key: tuple[str, str, str]) -> bool:
+        """Whether the simulated world holds the membership *key*."""
+        if key in self._held:
+            return self._held[key]
+        return self._world.space_object_graph.has_membership(*key)
+
     # DeltaApplier ---------------------------------------------------------
 
     def remove_membership(self, delta: EffectDelta) -> int:
         """Remove the membership if the (simulated) world holds it."""
         key = (str(delta.resource_id), str(delta.space_id), str(delta.role))
-        if key not in self._held:
+        if not self._holds(key):
             return 0
-        self._held.discard(key)
+        self._held[key] = False
         self._membership_writes.append(("remove", key))
         return 1
 
     def add_membership(self, delta: EffectDelta) -> bool:
         """Add the membership unless it is already held."""
         key = (str(delta.resource_id), str(delta.space_id), str(delta.role))
-        if key in self._held:
+        if self._holds(key):
             return False
-        self._held.add(key)
+        self._held[key] = True
         self._membership_writes.append(("add", key))
         return True
 
@@ -1161,11 +1168,16 @@ def _require_coexisting_relations(
         for relation in world.space_relation_graph.relations
     }
     after = (held - removed) | set(added)
+    # The cycles of the whole result in one linear pass, not one search per
+    # added relation; an added relation on a cycle is one that closes it.
+    on_cycles = set(relations_on_cycles(after))
     for key in sorted(added):
         try:
-            checked_space_relation(added[key], after)
+            checked_space_relation(added[key], after, cycles=False)
         except ValueError as exc:
             raise _RelationBreach(added[key], str(exc)) from exc
+        if key in on_cycles:
+            raise _RelationBreach(added[key], _cycle_message(added[key]))
 
 
 def _collision_identity(conflict: Conflict) -> tuple[Any, ...]:

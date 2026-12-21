@@ -234,10 +234,15 @@ def test_detaching_the_guard_restores_plain_containers():
     relations.set_mutation_guard(None)
 
     assert type(objects.spaces) is dict
-    assert type(objects.object_memberships) is list
-    assert type(relations.relations) is list
+    # The indexed lists stay observed, not guarded: free to edit, and the
+    # index sees the edit.
+    assert isinstance(objects.object_memberships, list)
+    assert isinstance(relations.relations, list)
     relations.relations.clear()
     assert not relations.has_relation("a", "b", "adjacent_to")
+    assert [m.object_id for m in objects.memberships_in("a")] == ["o"]
+    objects.object_memberships.clear()
+    assert objects.memberships_in("a") == []
 
 
 def test_world_round_trip_keeps_the_graphs_guarded():

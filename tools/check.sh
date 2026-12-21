@@ -17,7 +17,7 @@ cd "$(dirname "$0")/.." || exit 2
 # --- Ratchet ceilings -------------------------------------------------------
 # Findings may only go DOWN. After a cleanup, lower these numbers in the same
 # change. Raising them requires an explicit decision from the developer.
-RUFF_MAX_FINDINGS=76 # 2026-11-14: all of them E501 (line too long); 79 -> 78 -> 77 on 2026-12-06 -> 76 on 2026-12-13
+RUFF_MAX_FINDINGS=75 # 2026-11-14: all of them E501 (line too long); 79 -> 78 -> 77 on 2026-12-06 -> 76 on 2026-12-13 -> 75 on 2026-12-21
 RUFF_MAX_OTHER=0     # 2026-11-14: every enabled rule except E501 is at zero
 BLACK_MAX_FILES=0    # 2026-11-14: src and tests are fully Black-formatted
 PYLINT_FAIL_UNDER=8.5 # must match .github/workflows/pylint.yml
@@ -105,6 +105,12 @@ if "$PY" -c "import networkx" >/dev/null 2>&1; then
 else
   echo "NetworkX is not importable: the networks_networkx adapter tests would be skipped."
   failed+=("networkx missing, adapter tests not run — install: $PY -m pip install -e \".[dev,spatial,networks]\"")
+fi
+if "$PY" -c "import pytest_timeout" >/dev/null 2>&1; then
+  echo "pytest-timeout importable: a test caught in an infinite loop fails"
+else
+  echo "pytest-timeout is not importable: the timeout option would be ignored and a looping test would hang."
+  failed+=("pytest-timeout missing, tests run without a time limit — install: $PY -m pip install -e \".[dev,spatial,networks]\"")
 fi
 
 # --- 5. Pytest --------------------------------------------------------------

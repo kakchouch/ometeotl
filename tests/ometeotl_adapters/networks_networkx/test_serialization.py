@@ -164,6 +164,9 @@ def test_weight_is_read_not_coerced(bad):
 
 
 def test_ids_follow_the_project_from_dict_convention():
-    """A JSON integer endpoint is read with str(), as in every from_dict."""
-    g = NetworkXGraph.from_dict(_payload(edges=[[1, "b", 1.0]]))
-    assert g.nodes() == ["1", "b"]
+    """A JSON integer endpoint is refused, as in every from_dict and as the
+    constructors refuse it: the two entry points agree."""
+    with pytest.raises(TypeError, match="must be a string"):
+        NetworkXGraph.from_dict(_payload(edges=[[1, "b", 1.0]]))
+    with pytest.raises(TypeError):
+        NetworkXGraph().add_edge(1, "b")  # type: ignore[arg-type]

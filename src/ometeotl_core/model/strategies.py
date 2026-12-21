@@ -31,6 +31,7 @@ from .base import (
     _require_mapping_payload,
     _require_non_empty,
     _require_non_null_string,
+    _require_payload_strings,
     _str_from_data,
     _validated_unit_interval,
 )
@@ -84,6 +85,8 @@ class StrategyOutcomeBranch:
     metadata: JsonMap = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        # The string rule of from_dict, so an export always re-imports.
+        _require_payload_strings(self, ("branch_id",), ("label",))
         _require_non_empty(
             self.branch_id,
             "StrategyOutcomeBranch branch_id cannot be empty",
@@ -144,6 +147,8 @@ class StrategyNode:
     metadata: JsonMap = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        # The string rule of from_dict, so an export always re-imports.
+        _require_payload_strings(self, ("node_id", "action_id"))
         _require_non_empty(self.node_id, "StrategyNode node_id cannot be empty")
         _require_non_empty(
             self.action_id,
@@ -206,6 +211,10 @@ class Strategy(ModelObject):
     projection_policy: str = "perception_first"
 
     def __post_init__(self) -> None:
+        # The string rule of from_dict, so an export always re-imports.
+        _require_payload_strings(
+            self, ("actor_id", "root_node_id"), ("projection_policy",)
+        )
         super().__post_init__()
         if self.object_type != "strategy":
             self.object_type = "strategy"

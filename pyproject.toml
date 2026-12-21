@@ -62,6 +62,7 @@ dependencies = [
 dev = [
   "pytest>=8.0",
   "pytest-cov>=5.0",
+  "pytest-timeout>=2.3",
   "ruff>=0.4.0",
   "mypy>=1.9.0",
   "black>=24.0",
@@ -100,6 +101,11 @@ testpaths = ["tests"]
 
 # Options pratiques pour un projet de lib
 addopts = "-ra -q --import-mode=importlib"
+
+# Per-test limit: a traversal that loses its cycle guard loops forever and
+# grows its memory without bound (25 GB in 2.5 h on a mutated
+# resolve_component_tree). The slowest test takes under 1 s.
+timeout = 30
 
 [tool.black]
 # Même longueur que ruff : un écart crée des E501 que Black ne corrige jamais

@@ -26,6 +26,7 @@ from .base import (
     JsonMap,
     ObjectId,
     TokenGuardedStore,
+    TokenMutationGuard,
     _base_kwargs_from_typed_payload,
     _canonical_json_map,
     _dict_from_data,
@@ -35,6 +36,7 @@ from .base import (
     _require_matching_id,
     _require_non_empty,
     _require_non_null_string,
+    _require_payload_strings,
     _str_from_data,
 )
 from .objects import GenericObject
@@ -176,6 +178,10 @@ class SpaceObjectMembership:
     validity: JsonMap = field(default_factory=dict)
     metadata: JsonMap = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        """The string rule of ``from_dict``, so an export always re-imports."""
+        _require_payload_strings(self, ("object_id", "space_id"), ("role",))
+
     def to_dict(self) -> JsonMap:
         """Convert the SpaceObjectMembership instance to a dictionary representation."""
         return {
@@ -232,11 +238,23 @@ class SpaceObjectGraph(TokenGuardedStore):
 
     spaces: Dict[ObjectId, Space] = field(default_factory=dict)
     object_memberships: List[SpaceObjectMembership] = field(default_factory=list)
+    # Derived lookup state, rebuilt from ``object_memberships``; never
+    # serialized and never compared.
     _membership_keys: set[tuple[ObjectId, ObjectId, str]] = field(
-        default_factory=set,
-        init=False,
-        repr=False,
+        default_factory=set, init=False, repr=False, compare=False
     )
+    _by_object: Dict[ObjectId, List[SpaceObjectMembership]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
+    _by_space: Dict[ObjectId, List[SpaceObjectMembership]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
+    _indexed_memberships: Optional[List[SpaceObjectMembership]] = field(
+        default=None, init=False, repr=False, compare=False
+    )
+    _index_stale: bool = field(default=True, init=False, repr=False, compare=False)
+
+    _OBSERVED_CONTAINERS = ("object_memberships",)
 
     def __post_init__(self) -> None:
         _require_id_keyed(self.spaces, Space, "Space graph space")
@@ -249,7 +267,70 @@ class SpaceObjectGraph(TokenGuardedStore):
         self.object_memberships = sorted(
             unique_memberships.values(), key=_membership_sort_key
         )
-        self._membership_keys = set(unique_memberships)
+        self._rebuild_index()
+
+    # --- Lookup index -------------------------------------------------------
+    #
+    # Same scheme as ``SpaceRelationGraph``: queries by object or by space
+    # are answered from an index in O(degree) instead of a scan of every
+    # membership. ``object_memberships`` stays a public list, observed (see
+    # ``TokenGuardedStore``): a direct edit marks the index stale, and the
+    # next query rebuilds it. A rebuild only reads the list: a query never
+    # reorders what a caller may be iterating.
+
+    def _rebuild_index(self) -> None:
+        by_object: Dict[ObjectId, List[SpaceObjectMembership]] = {}
+        by_space: Dict[ObjectId, List[SpaceObjectMembership]] = {}
+        for membership in sorted(self.object_memberships, key=_membership_sort_key):
+            by_object.setdefault(membership.object_id, []).append(membership)
+            by_space.setdefault(membership.space_id, []).append(membership)
+        self._by_object = by_object
+        self._by_space = by_space
+        self._membership_keys = {
+            self._membership_key(membership) for membership in self.object_memberships
+        }
+        self._mark_index_current()
+
+    def _mark_index_current(self) -> None:
+        self._indexed_memberships = self.object_memberships
+        self._index_stale = False
+
+    def _container_edited(self) -> None:
+        self._index_stale = True
+
+    def _ensure_index(self) -> None:
+        if (
+            self._index_stale
+            or self._indexed_memberships is not self.object_memberships
+        ):
+            self._rebuild_index()
+
+    def set_mutation_guard(self, guard: Optional[TokenMutationGuard]) -> None:
+        """Attach or detach the owner's guard, keeping the index current.
+
+        Wrapping replaces the ``object_memberships`` list object, which the
+        index would otherwise read as an edit made behind its back.
+        """
+        self._ensure_index()
+        super().set_mutation_guard(guard)
+        self._mark_index_current()
+
+    def has_membership(
+        self, object_id: ObjectId, space_id: ObjectId, role: str = "occupies"
+    ) -> bool:
+        """Whether *object_id* is a member of *space_id* in *role*."""
+        self._ensure_index()
+        return (object_id, space_id, role) in self._membership_keys
+
+    def memberships_of(self, object_id: ObjectId) -> List[SpaceObjectMembership]:
+        """The memberships of *object_id*, in canonical order."""
+        self._ensure_index()
+        return list(self._by_object.get(object_id, ()))
+
+    def memberships_in(self, space_id: ObjectId) -> List[SpaceObjectMembership]:
+        """The memberships held in *space_id*, in canonical order."""
+        self._ensure_index()
+        return list(self._by_space.get(space_id, ()))
 
     @staticmethod
     def _membership_key(
@@ -287,6 +368,7 @@ class SpaceObjectGraph(TokenGuardedStore):
         """Add an object membership relation and update the corresponding space."""
         self._assert_mutation_allowed(authority_token)
         self.require_space(object_membership.space_id)
+        self._ensure_index()
 
         membership_key = self._membership_key(object_membership)
         if membership_key in self._membership_keys:
@@ -298,7 +380,17 @@ class SpaceObjectGraph(TokenGuardedStore):
             key=_membership_sort_key,
         )
         list.insert(self.object_memberships, index, object_membership)
+        for lookup, lookup_id in (
+            (self._by_object, object_membership.object_id),
+            (self._by_space, object_membership.space_id),
+        ):
+            bisect.insort(
+                lookup.setdefault(lookup_id, []),
+                object_membership,
+                key=_membership_sort_key,
+            )
         self._membership_keys.add(membership_key)
+        self._mark_index_current()
 
     def remove_object_membership(
         self,
@@ -307,25 +399,40 @@ class SpaceObjectGraph(TokenGuardedStore):
     ) -> None:
         """Remove a membership relation and update the corresponding space."""
         self._assert_mutation_allowed(authority_token)
+        self._ensure_index()
         membership_key = self._membership_key(object_membership)
         if membership_key not in self._membership_keys:
             return
 
-        remaining = [
+        # A filter, not a bisect: a direct edit may have left the list out of
+        # canonical order, and a query does not restore it.
+        remaining_memberships = [
             existing
             for existing in self.object_memberships
             if self._membership_key(existing) != membership_key
         ]
-        list.__setitem__(self.object_memberships, slice(None), remaining)
+        list.__setitem__(self.object_memberships, slice(None), remaining_memberships)
+        for lookup, lookup_id in (
+            (self._by_object, object_membership.object_id),
+            (self._by_space, object_membership.space_id),
+        ):
+            remaining = [
+                existing
+                for existing in lookup.get(lookup_id, ())
+                if self._membership_key(existing) != membership_key
+            ]
+            if remaining:
+                lookup[lookup_id] = remaining
+            else:
+                lookup.pop(lookup_id, None)
         self._membership_keys.discard(membership_key)
+        self._mark_index_current()
 
     def spaces_where_object_exists(self, object_id: ObjectId) -> List[Space]:
         """Find spaces where a given object ID exists based on objectmemberships."""
-
         space_ids = [
             object_membership.space_id
-            for object_membership in self.object_memberships
-            if object_membership.object_id == object_id
+            for object_membership in self.memberships_of(object_id)
         ]
         return [
             self.spaces[space_id]
@@ -337,12 +444,8 @@ class SpaceObjectGraph(TokenGuardedStore):
         self, leftobject_id: ObjectId, rightobject_id: ObjectId
     ) -> List[ObjectId]:
         """Find shared space IDs for two given object IDs."""
-        left_space_ids = {
-            m.space_id for m in self.object_memberships if m.object_id == leftobject_id
-        }
-        right_space_ids = {
-            m.space_id for m in self.object_memberships if m.object_id == rightobject_id
-        }
+        left_space_ids = {m.space_id for m in self.memberships_of(leftobject_id)}
+        right_space_ids = {m.space_id for m in self.memberships_of(rightobject_id)}
         return sorted(left_space_ids & right_space_ids)
 
     def list_objects_in_space(self, space_id: ObjectId) -> List[ObjectId]:
@@ -350,8 +453,7 @@ class SpaceObjectGraph(TokenGuardedStore):
         return sorted(
             {
                 object_membership.object_id
-                for object_membership in self.object_memberships
-                if object_membership.space_id == space_id
+                for object_membership in self.memberships_in(space_id)
             }
         )
 

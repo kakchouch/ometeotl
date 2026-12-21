@@ -30,7 +30,16 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Callable, Iterable, List, Mapping, Optional
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Iterable,
+    Iterator,
+    List,
+    Mapping,
+    Optional,
+)
 
 from .base import (
     ObjectId,
@@ -351,8 +360,11 @@ def resolve_component_tree(
 
     Structure: ``{actor_id: {component_id: {...}, ...}}``
 
-    The traversal is cycle-safe: a visited set prevents infinite loops.
-    Objects absent from the registry are represented as empty dicts.
+    The traversal is cycle-safe: a visited set prevents infinite loops; an
+    actor reached a second time is an empty dict. It is depth-first and
+    iterative, so a chain deeper than the recursion limit is resolved, not
+    a ``RecursionError``. Objects absent from the registry are represented
+    as empty dicts.
 
     Args:
         actor_id: Root of the hierarchy to resolve.
@@ -362,20 +374,30 @@ def resolve_component_tree(
         A nested dict representing the component tree.
     """
     visited: set[ObjectId] = set()
+    # Each entry: the children of a node still to visit, and the dict that
+    # receives their subtrees.
+    pending: list[tuple[Iterator[ObjectId], dict]] = []
 
-    def _build(node_id: ObjectId) -> dict:
+    def _enter(node_id: ObjectId, subtree: dict) -> None:
         if node_id in visited:
-            return {}
+            return
         visited.add(node_id)
         obj = registry.get(node_id)
-        if obj is None:
-            return {}
-        return {
-            child_id: _build(child_id)
-            for child_id in obj.relations.get("component", [])
-        }
+        if obj is not None:
+            pending.append((iter(list(component_ids(obj))), subtree))
 
-    return {actor_id: _build(actor_id)}
+    root: dict = {}
+    _enter(actor_id, root)
+    done = object()
+    while pending:
+        children, subtree = pending[-1]
+        child_id = next(children, done)
+        if child_id is done:
+            pending.pop()
+            continue
+        subtree[child_id] = child = {}
+        _enter(child_id, child)
+    return {actor_id: root}
 
 
 def find_parent_composites(
@@ -476,9 +498,10 @@ def get_real_world_base(
 ) -> List[ObjectId]:
     """Return all non-abstract base actors at the root of an abstract hierarchy.
 
-    Recursively follows component relations downward until reaching actors
-    that are not abstract composites. These are the canonical-world actors
-    that feed into the abstraction.
+    Follows component relations downward until reaching actors that are not
+    abstract composites. These are the canonical-world actors that feed into
+    the abstraction. Iterative, so a chain deeper than the recursion limit is
+    followed, not a ``RecursionError``.
 
     Args:
         actor_id: Root actor of the hierarchy to traverse.
@@ -489,27 +512,20 @@ def get_real_world_base(
         Sorted list of real-world actor IDs.
     """
     visited: set[ObjectId] = set()
-    real_base: List[ObjectId] = []
-
-    def _traverse(node_id: ObjectId) -> None:
+    real_base: set[ObjectId] = set()
+    pending = [actor_id]
+    while pending:
+        node_id = pending.pop()
         if node_id in visited:
-            return
+            continue
         visited.add(node_id)
         obj = registry.get(node_id)
         if not isinstance(obj, Actor):
-            return
-        if not obj.is_composite:
-            # Leaf node that is not abstract = real-world actor
-            real_base.append(node_id)
-            return
-        # Check if this composite is abstract
-        if is_abstract_composite(obj, registry, world):
-            # Traverse its components
-            for component_id in obj.get_components():
-                _traverse(component_id)
+            continue
+        if obj.is_composite and is_abstract_composite(obj, registry, world):
+            # An abstraction: its components feed it.
+            pending.extend(obj.get_components())
         else:
-            # Non-abstract composite; add it as a base
-            real_base.append(node_id)
-
-    _traverse(actor_id)
-    return sorted(list(set(real_base)))
+            # A leaf, or a composite of the canonical world: a real base.
+            real_base.add(node_id)
+    return sorted(real_base)

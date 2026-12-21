@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
-from ometeotl_core.model.base import ModelObject, _str_from_data
+from ometeotl_core.model.base import ModelObject
 
 from .base import (
     SEVERITY_ERROR,
@@ -12,6 +12,7 @@ from .base import (
     ValidationContext,
     ValidationIssue,
     ValidationResult,
+    _payload_text,
 )
 
 LEVEL_MINIMAL = "minimal"
@@ -117,7 +118,7 @@ class CompletenessValidator:
         )
 
         issues: list[ValidationIssue] = []
-        object_id = _str_from_data(payload, "id", "")
+        object_id = _payload_text(payload, "id")
 
         for field_name in required_fields:
             if self._is_missing(payload.get(field_name)):

@@ -120,8 +120,14 @@ class AdjacencyNetworkSpace:
     # ------------------------------------------------------------------
 
     def add_node(self, space_id: ObjectId) -> None:
-        """Register *space_id* as a node in this network; idempotent."""
-        self._node_ids.add(space_id)
+        """Register *space_id* as a node in this network; idempotent.
+
+        Raises:
+            TypeError: If *space_id* is not a string: ``from_dict`` refuses
+                one on import, so the network would not re-import.
+            ValueError: If *space_id* is None.
+        """
+        self._node_ids.add(_non_null_str(space_id, "AdjacencyNetworkSpace node id"))
 
     def remove_node(self, space_id: ObjectId) -> None:
         """Remove *space_id* and all its relations; no-op if not present."""

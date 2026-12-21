@@ -95,10 +95,22 @@ def _scalar(value: float, actor_id: str) -> UtilityFrame:
     return UtilityFrame(value=float(value), framework_id=f"fw-{actor_id}")
 
 
+def _edited(frame: UtilityFrame, value) -> UtilityFrame:
+    """*frame* with *value* written after construction, which refuses it.
+
+    A frame stays mutable: the analyses must still refuse a value set this way.
+    """
+    frame.value = value
+    return frame
+
+
 def _frame(value, framework: str = "fw", labels=()) -> UtilityFrame:
-    return UtilityFrame(
-        value=value, framework_id=framework, criteria_labels=list(labels)
+    """A frame; a value construction would refuse is written after it."""
+    shape = [0.0] * len(value) if isinstance(value, list) else 0.0
+    frame = UtilityFrame(
+        value=shape, framework_id=framework, criteria_labels=list(labels)
     )
+    return _edited(frame, value)
 
 
 def _matrix_game(strategy_ids, payoffs, game_id: str = "matrix") -> NormalFormGame:

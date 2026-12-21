@@ -22,6 +22,7 @@ from ometeotl_core.model.base import (
     _canonical_json_map,
     _dict_from_data,
     _require_non_empty,
+    _require_payload_strings,
     _str_from_data,
 )
 from ometeotl_core.model.registry import reconstruct_model_object
@@ -77,6 +78,12 @@ class CommandEnvelope:
     payload: JsonMap = field(default_factory=dict)
     sequence: int = 0
     issued_at: str = field(default_factory=_utc_now_iso)
+
+    def __post_init__(self) -> None:
+        """The string rule of ``from_dict``, so an export always re-imports."""
+        _require_payload_strings(
+            self, ("command_id", "actor_id", "command_type"), ("issued_at",)
+        )
 
     def to_dict(self) -> JsonMap:
         """Canonical serialization for transport and logs."""

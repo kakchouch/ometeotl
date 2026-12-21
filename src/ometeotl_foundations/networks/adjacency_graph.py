@@ -121,7 +121,14 @@ class AdjacencyGraph:
     def add_node(
         self, node_id: NodeId, metadata: Optional[Dict[str, Any]] = None
     ) -> None:
-        """Register *node_id*; idempotent if already present."""
+        """Register *node_id*; idempotent if already present.
+
+        Raises:
+            TypeError: If *node_id* is not a string: ``from_dict`` refuses
+                one on import, so the graph would not re-import.
+            ValueError: If *node_id* is None.
+        """
+        _non_null_str(node_id, "AdjacencyGraph node id")
         if node_id not in self._adj:
             self._adj[node_id] = {}
         if metadata is not None:

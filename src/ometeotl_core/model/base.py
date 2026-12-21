@@ -205,32 +205,56 @@ def _deep_plain_copy(value: Any, where: str = "value", _depth: int = 1) -> Any:
         raise ValueError(f"{where} is nested too deeply to copy") from exc
 
 
-def _canonical_json_value(value: Any) -> Any:
-    """Return a plain, deterministically ordered copy of a JSON-like value."""
+def _too_deep(depth: int) -> ValueError:
+    return ValueError(
+        f"A value nested deeper than {MAX_PAYLOAD_DEPTH} levels cannot be "
+        "exported (no import would read it back), or contains itself"
+    )
+
+
+def _canonical_json_value(value: Any, _depth: int = 1) -> Any:
+    """Return a plain, deterministically ordered copy of a JSON-like value.
+
+    Dicts and lists nested deeper than ``MAX_PAYLOAD_DEPTH`` raise
+    ``ValueError``, as ``_deep_plain_copy`` does on import: an export never
+    writes what an import refuses, and a value that contains itself fails
+    with a well-defined error, not a ``RecursionError``.
+    """
     if type(value) in _ATOMIC_JSON_TYPES:
         return value
     if isinstance(value, Mapping):
-        return _canonical_json_map(value)
-    if isinstance(value, list):
-        return [
-            item if type(item) in _ATOMIC_JSON_TYPES else _canonical_json_value(item)
+        return _canonical_json_map(value, _depth)
+    if isinstance(value, (list, tuple)):
+        if _depth > MAX_PAYLOAD_DEPTH:
+            raise _too_deep(_depth)
+        items = (
+            (
+                item
+                if type(item) in _ATOMIC_JSON_TYPES
+                else _canonical_json_value(item, _depth + 1)
+            )
             for item in value
-        ]
-    if isinstance(value, tuple):
-        return tuple(_canonical_json_value(item) for item in value)
+        )
+        return list(items) if isinstance(value, list) else tuple(items)
     return value
 
 
 def _canonical_json_map(
     mapping: Mapping[str, Any] | None,
+    _depth: int = 1,
 ) -> JsonMap:
     """Return a deterministically ordered plain dict, canonical at every depth.
 
     The result shares no mutable container with *mapping*: exports never alias
     live model state and never leak guarded container types. Keys are sorted
     at every level; keys that cannot be ordered against each other keep their
-    insertion order.
+    insertion order. Nesting deeper than ``MAX_PAYLOAD_DEPTH`` (counting
+    *mapping* as level 1) raises ``ValueError`` (``_canonical_json_value``).
     """
+    # Depth first: an empty mapping one level too deep is refused on import
+    # (``_deep_plain_copy``), so the export must refuse it too.
+    if _depth > MAX_PAYLOAD_DEPTH:
+        raise _too_deep(_depth)
     if not mapping:
         return {}
     source = mapping if isinstance(mapping, Mapping) else dict(mapping)
@@ -242,7 +266,7 @@ def _canonical_json_map(
         key: (
             item
             if type(item := source[key]) in _ATOMIC_JSON_TYPES
-            else _canonical_json_value(item)
+            else _canonical_json_value(item, _depth + 1)
         )
         for key in keys
     }
@@ -455,7 +479,17 @@ class TokenGuardedStore:
     """
 
     _GUARDED_CONTAINERS: ClassVar[tuple[str, ...]] = ()
+    # Containers the store derives an index from. They stay wrapped even with
+    # no owner, from assignment on, so every direct edit reaches
+    # ``_container_edited`` and the index knows it is stale: a check of the
+    # list's identity and length misses an edit that keeps the length.
+    _OBSERVED_CONTAINERS: ClassVar[tuple[str, ...]] = ()
     _mutation_guard: Optional[TokenMutationGuard] = None
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name in self._OBSERVED_CONTAINERS:
+            value = _wrap_mutable_value(value, self._assert_container_mutation_allowed)
+        object.__setattr__(self, name, value)
 
     def set_mutation_guard(self, guard: Optional[TokenMutationGuard]) -> None:
         """Attach the owner's guard, or detach it with None.
@@ -465,7 +499,7 @@ class TokenGuardedStore:
         self._mutation_guard = guard
         for name in self._GUARDED_CONTAINERS:
             value = getattr(self, name)
-            if guard is None:
+            if guard is None and name not in self._OBSERVED_CONTAINERS:
                 value = dict(value) if isinstance(value, dict) else list(value)
             else:
                 value = _wrap_mutable_value(
@@ -480,6 +514,10 @@ class TokenGuardedStore:
     def _assert_container_mutation_allowed(self) -> None:
         """Guard of the public containers: a direct edit carries no token."""
         self._assert_mutation_allowed(None)
+        self._container_edited()
+
+    def _container_edited(self) -> None:
+        """Hook: a public container was edited directly (once allowed)."""
 
     def __deepcopy__(self, memo: dict[int, Any]) -> Any:
         """Deep-copy the store without following the owner's guard.
@@ -493,6 +531,10 @@ class TokenGuardedStore:
         for name, value in vars(self).items():
             if name != "_mutation_guard":
                 object.__setattr__(clone, name, copy.deepcopy(value, memo))
+        # A guarded container copies to a plain one: wrap the observed ones
+        # again, or the copy's index would miss its direct edits.
+        for name in self._OBSERVED_CONTAINERS:
+            setattr(clone, name, getattr(clone, name))
         guard = _rebind_guard_for_copy(self._mutation_guard, memo)
         if guard is not None:
             clone.set_mutation_guard(guard)
@@ -662,8 +704,9 @@ def _plain_json_mapping(value: Any, where: str) -> JsonMap:
 def _require_text(value: Any, name: str, *, allow_empty: bool = False) -> None:
     """A text field is a ``str`` (``TypeError``), not empty unless allowed.
 
-    Unlike ``_non_null_str`` it converts nothing: for values built in code,
-    where a number in place of a name is a mistake to report.
+    For values built in code, where a number in place of a name is a mistake
+    to report. Unlike ``_non_null_str`` (payload reads), a null value is a
+    ``TypeError`` here and an empty one is refused unless allowed.
     """
     if not isinstance(value, str):
         raise TypeError(f"{name} must be a string, got {type(value).__name__}")
@@ -799,16 +842,21 @@ def _required_field(data: Any, key: str, owner: str) -> Any:
 
 
 def _non_null_str(value: Any, name: str) -> str:
-    """Return ``str(value)`` for an identifier or name, refusing null.
+    """Return *value*, an identifier or name: a string, never null.
 
-    ``str(None)`` is ``"None"``: an explicit null must not become an id.
+    Nothing is converted: ``str(None)`` would be ``"None"`` and ``str(3)``
+    ``"3"``, so a payload could smuggle in an id its producer never wrote as
+    one. An export always writes strings, so a canonical payload reads back.
 
     Raises:
         ValueError: If *value* is None.
+        TypeError: If *value* is not a string.
     """
     if value is None:
         raise ValueError(f"{name} cannot be null")
-    return str(value)
+    if not isinstance(value, str):
+        raise TypeError(f"{name} must be a string, got {type(value).__name__}")
+    return value
 
 
 def _required_string(data: Any, key: str, owner: str) -> str:
@@ -837,9 +885,40 @@ def _require_non_null_mapping(data: Mapping[str, Any], key: str) -> Mapping[str,
     return value
 
 
+def _require_payload_strings(
+    owner: Any,
+    required: Iterable[str] = (),
+    optional: Iterable[str] = (),
+) -> None:
+    """Apply, at construction, the string rule ``from_dict`` applies on import.
+
+    ``from_dict`` reads ids and names with ``_require_non_null_string``
+    (*required*) or ``_str_from_data`` (*optional*: null reads as the
+    default), and converts nothing. Checking the same fields of *owner* with
+    the same function keeps the library from building an object it then
+    refuses to re-import.
+
+    Raises:
+        ValueError: If a required field is null.
+        TypeError: If a field holds anything but a string.
+    """
+    owner_name = type(owner).__name__
+    for field_name in required:
+        _non_null_str(getattr(owner, field_name), f"{owner_name} {field_name}")
+    for field_name in optional:
+        value = getattr(owner, field_name)
+        if value is not None:
+            _non_null_str(value, f"{owner_name} {field_name}")
+
+
 def _require_non_null_string(data: Mapping[str, Any], key: str) -> str:
-    """Read a required string field and reject explicit null values."""
-    return str(_require_non_null_value(data, key))
+    """Read a required string field; a null or a non-string is refused.
+
+    Raises:
+        ValueError: If the field is missing or null.
+        TypeError: If it is not a string (no conversion, see ``_non_null_str``).
+    """
+    return _non_null_str(_require_non_null_value(data, key), f"Field '{key}'")
 
 
 def _require_non_empty(value: Any, error_message: str) -> None:
@@ -877,7 +956,7 @@ def _relation_targets(name: Any, targets: Any) -> List[ObjectId]:
         targets, (list, tuple, set, frozenset)
     ):
         raise ValueError(f"Relation '{name}' targets must be a list of object ids")
-    return [str(item) for item in targets]
+    return [_non_null_str(item, f"A target of relation '{name}'") for item in targets]
 
 
 def _validated_model_object_kwargs(
@@ -894,7 +973,7 @@ def _validated_model_object_kwargs(
         "schema_version": _validate_schema_version(data.get("schema_version")),
         "attributes": _dict_from_data(data, "attributes"),
         "relations": {
-            str(key): _relation_targets(key, value)
+            _non_null_str(key, "A relation name"): _relation_targets(key, value)
             for key, value in _dict_from_data(data, "relations").items()
         },
         "state": _dict_from_data(data, "state"),
@@ -919,7 +998,8 @@ def _dict_from_data(data: Mapping[str, Any], key: str, default: Any = None) -> J
     This helper consolidates the common pattern of safely extracting dictionary
     fields during deserialization:
     - If the field is None or missing, returns an empty dict or the default
-    - If the field is not a Mapping, returns an empty dict or the default
+    - If the field is anything else that is not a Mapping, raises: a list or
+      a string where a map belongs is a malformed payload, not "no entries"
     - Otherwise returns an independent plain copy of the value, so the object
       being built never aliases the payload (or the object that produced it)
 
@@ -939,8 +1019,10 @@ def _dict_from_data(data: Mapping[str, Any], key: str, default: Any = None) -> J
         TypeError: If *data* itself is not a mapping.
     """
     value = _require_mapping_payload(data).get(key)
-    if value is None or not isinstance(value, Mapping):
+    if value is None:
         return dict(default) if isinstance(default, Mapping) else {}
+    if not isinstance(value, Mapping):
+        raise TypeError(f"Field '{key}' must be a mapping, got {type(value).__name__}")
 
     # Level 1 is the mapping itself, so its items start at level 2.
     return {
@@ -953,8 +1035,8 @@ def _str_from_data(data: Mapping[str, Any], key: str, default: str = "") -> str:
 
     This helper consolidates the common pattern of safely extracting string fields
     during deserialization:
-    - If the field is None or missing, returns the provided default
-    - Otherwise coerces the value to a string
+    - If the field is None, missing or empty, returns the provided default
+    - Otherwise the value must already be a string: nothing is converted
 
     Usage example:
         status = _str_from_data(data, "status", "active")
@@ -977,8 +1059,9 @@ def _str_from_data(data: Mapping[str, Any], key: str, default: str = "") -> str:
     value = _require_mapping_payload(data).get(key)
     if value is None or value == "":
         return default
-
-    return str(value)
+    if not isinstance(value, str):
+        raise TypeError(f"Field '{key}' must be a string, got {type(value).__name__}")
+    return value
 
 
 def _nested_mapping_from_data(data: Mapping[str, Any], key: str) -> Mapping[str, Any]:
@@ -1134,9 +1217,16 @@ class ModelObject:
 
         Every model object is current: a readable older ``schema_version``
         is migrated, an unknown one refused, as on import (F-8). An object
-        therefore never exports one version next to another's fields.
+        therefore never exports one version next to another's fields. Ids,
+        types and relations follow the string rule of ``from_dict``, so an
+        export always re-imports.
         """
         self.schema_version = _validate_schema_version(self.schema_version)
+        _require_payload_strings(self, ("id", "object_type"))
+        if isinstance(self.relations, Mapping):
+            for name, targets in self.relations.items():
+                _non_null_str(name, "A relation name")
+                _relation_targets(name, targets)
 
     def __deepcopy__(self, memo: dict[int, Any]) -> "ModelObject":
         """Deep-copy every field except the mutation guard.

@@ -42,6 +42,7 @@ from .resources import Resource
 from .space_relations import (
     SpaceRelation,
     checked_space_relation,
+    require_no_relation_cycle,
     space_relation_key,
 )
 from .spaces import Space
@@ -370,14 +371,36 @@ def _transfer_deltas(
     )
 
 
+def _written_keys_mapping(raw: Any, where: str, kind: str) -> dict[str, Any]:
+    """A copy of a ``{key: value}`` write declaration, checked.
+
+    The one rule of the context and object state writes: a declaration that
+    is not a mapping (``None`` included), declares no key, or has a key that
+    is not a non-empty string raises. A write that does not say what it
+    writes must not pass for one that writes nothing.
+    """
+    if not isinstance(raw, Mapping):
+        raise TypeError(f"{where} must be a mapping, got {type(raw).__name__}")
+    if not raw:
+        raise ValueError(f"{where} declares no key")
+    for key in raw:
+        _require_delta_string(key, kind, "update key")
+    return _deep_plain_copy(dict(raw), where)
+
+
+def _context_delta(raw: Any) -> EffectDelta:
+    """The ``context_update`` delta of ``context_updates``, in declared order."""
+    where = f"state_changes[{CONTEXT_UPDATES_KEY!r}]"
+    updates = _written_keys_mapping(raw, where, DELTA_CONTEXT_UPDATE)
+    return EffectDelta(kind=DELTA_CONTEXT_UPDATE, updates=tuple(updates.items()))
+
+
 def _object_state_deltas(raw: Any) -> list[EffectDelta]:
     """One ``object_state_update`` delta per object, by object id, keys sorted.
 
-    ``raw`` is ``{object_id: {key: value}}``. Unlike a malformed context
-    update, a malformed declaration raises: an object state write that does
-    not say what it writes must not pass for one that writes nothing. So
-    does an object entry with no key, whose object would otherwise never be
-    checked.
+    ``raw`` is ``{object_id: {key: value}}``; a malformed declaration
+    raises, as a malformed context update does. So does an object entry with
+    no key, whose object would otherwise never be checked.
     """
     where = f"state_changes[{OBJECT_STATE_UPDATES_KEY!r}]"
     if not isinstance(raw, Mapping):
@@ -386,17 +409,9 @@ def _object_state_deltas(raw: Any) -> list[EffectDelta]:
         _require_delta_string(object_id, DELTA_OBJECT_STATE, "object id")
     deltas = []
     for object_id in sorted(raw):
-        updates = raw[object_id]
-        if not isinstance(updates, Mapping):
-            raise TypeError(
-                f"{where}[{object_id!r}] must be a mapping, "
-                f"got {type(updates).__name__}"
-            )
-        if not updates:
-            raise ValueError(f"{where}[{object_id!r}] declares no key")
-        for key in updates:
-            _require_delta_string(key, DELTA_OBJECT_STATE, "update key")
-        copied = _deep_plain_copy(dict(updates), f"{where}[{object_id!r}]")
+        copied = _written_keys_mapping(
+            raw[object_id], f"{where}[{object_id!r}]", DELTA_OBJECT_STATE
+        )
         deltas.append(
             EffectDelta(
                 kind=DELTA_OBJECT_STATE,
@@ -507,8 +522,10 @@ def _space_relations(
             raise ValueError(f"{where} adds {key} twice, with different metadata")
         relations.setdefault(key, relation)
     if adding:
+        # One linear pass for the cycles, not one search per addition.
         for relation in relations.values():
-            checked_space_relation(relation, relations.keys())
+            checked_space_relation(relation, relations.keys(), cycles=False)
+        require_no_relation_cycle(relations.keys())
     return relations
 
 
@@ -665,16 +682,8 @@ def _state_changes_plan(action: Action) -> EffectPlan:
         if both:
             raise ValueError(f"state_changes creates {both} as objects and as spaces")
         deltas.extend(spaces)
-    context_updates = action.state_changes.get(CONTEXT_UPDATES_KEY)
-    if isinstance(context_updates, Mapping):
-        deltas.append(
-            EffectDelta(
-                kind=DELTA_CONTEXT_UPDATE,
-                updates=tuple(
-                    _deep_plain_copy(dict(context_updates), CONTEXT_UPDATES_KEY).items()
-                ),
-            )
-        )
+    if CONTEXT_UPDATES_KEY in action.state_changes:
+        deltas.append(_context_delta(action.state_changes[CONTEXT_UPDATES_KEY]))
     if OBJECT_STATE_UPDATES_KEY in action.state_changes:
         deltas.extend(
             _object_state_deltas(action.state_changes[OBJECT_STATE_UPDATES_KEY])

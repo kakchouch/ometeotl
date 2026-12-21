@@ -33,6 +33,7 @@ from .base import (
     _require_matching_id,
     _require_non_null_mapping,
     _require_non_null_string,
+    _require_payload_strings,
     _str_from_data,
     _validate_schema_version,
 )
@@ -72,6 +73,8 @@ class PerceivedSpace:
     noise_metadata: JsonMap = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        # The string rule of from_dict, so an export always re-imports.
+        _require_payload_strings(self, (), ("epistemic_status",))
         _validate_epistemic_status(self.epistemic_status)
 
     def to_dict(self) -> JsonMap:
@@ -101,6 +104,8 @@ class PerceivedMembership:
     noise_metadata: JsonMap = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        # The string rule of from_dict, so an export always re-imports.
+        _require_payload_strings(self, (), ("epistemic_status",))
         _validate_epistemic_status(self.epistemic_status)
 
     def to_dict(self) -> JsonMap:
@@ -132,6 +137,8 @@ class PerceivedRelation:
     noise_metadata: JsonMap = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        # The string rule of from_dict, so an export always re-imports.
+        _require_payload_strings(self, (), ("epistemic_status",))
         _validate_epistemic_status(self.epistemic_status)
 
     def to_dict(self) -> JsonMap:
@@ -170,6 +177,10 @@ class PerceivedComponentLink:
     noise_metadata: JsonMap = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        # The string rule of from_dict, so an export always re-imports.
+        _require_payload_strings(
+            self, ("link_id", "composite_id", "component_id"), ("epistemic_status",)
+        )
         _validate_epistemic_status(self.epistemic_status)
 
     def to_dict(self) -> JsonMap:
@@ -251,6 +262,8 @@ class Perception:
     provenance: JsonMap = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        # The string rule of from_dict, so an export always re-imports.
+        _require_payload_strings(self, ("id", "actor_id", "source_id"))
         if self.timestamp is not None and not isinstance(
             self.timestamp, (int, float, str)
         ):

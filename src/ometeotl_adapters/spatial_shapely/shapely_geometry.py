@@ -52,7 +52,6 @@ from ometeotl_core.model.base import (
     _canonical_json,
     _nested_list_from_data,
     _require_mapping_payload,
-    _str_from_data,
 )
 from ometeotl_foundations.spatial.bounding_box import BoundingBox
 from ometeotl_foundations.spatial.coordinates import Coordinate2D
@@ -457,11 +456,13 @@ class ShapelyGeometry:
                 ``MAX_ABS_ORDINATE``) or the geometry is invalid.
         """
         payload = _require_mapping_payload(data)
-        tag = _str_from_data(payload, "type")
+        # The two discriminators are compared as they are: a tag of another
+        # type (a number, a list) is an unknown tag, a ValueError.
+        tag = payload.get("type")
         if tag != SHAPELY_GEOMETRY_TYPE:
             raise ValueError(f"Expected type '{SHAPELY_GEOMETRY_TYPE}', got {tag!r}")
-        geometry_type = _str_from_data(payload, "geometry_type")
-        reader = _READERS.get(geometry_type)
+        geometry_type = payload.get("geometry_type")
+        reader = _READERS.get(geometry_type) if isinstance(geometry_type, str) else None
         if reader is None:
             raise ValueError(f"Unsupported geometry_type {geometry_type!r}")
         # Every geometry type stores its coordinates as a list, a Point's flat

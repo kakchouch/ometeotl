@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 from ometeotl_core.model.actions import Action
-from ometeotl_core.model.base import _str_from_data
 from ometeotl_core.model.world import World
 
 from .base import (
@@ -14,6 +13,7 @@ from .base import (
     ValidationContext,
     ValidationIssue,
     ValidationResult,
+    _payload_text,
 )
 
 
@@ -45,8 +45,8 @@ class SpatialValidator:
             actor_id = obj.actor_id
             space_id = obj.space_id
         elif isinstance(obj, Mapping):
-            actor_id = _str_from_data(obj, "actor_id", "")
-            space_id = _str_from_data(obj, "space_id", "")
+            actor_id = _payload_text(obj, "actor_id")
+            space_id = _payload_text(obj, "space_id")
 
         issues: list[ValidationIssue] = []
 

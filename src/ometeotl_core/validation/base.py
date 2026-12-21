@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, Mapping, Protocol
 
 from ometeotl_core.model.base import (
     _dict_from_data,
+    _require_payload_strings,
     _str_from_data,
 )
 
@@ -35,6 +36,11 @@ class ValidationIssue:
     context: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        # issue_from_mapping reads every one of them as optional.
+        _require_payload_strings(
+            self,
+            optional=("code", "severity", "message", "object_id", "path", "suggestion"),
+        )
         if not self.code:
             raise ValueError("ValidationIssue code cannot be empty")
         if self.severity not in VALID_SEVERITIES:
@@ -163,6 +169,19 @@ class Validator(Protocol):
     def validate(self, obj: Any, context: ValidationContext) -> ValidationResult:
         """Validate one object with the provided context."""
         ...
+
+
+def _payload_text(payload: Mapping[str, Any], key: str) -> str:
+    """Read an id or a name of a payload under validation; never raises.
+
+    A validator reports what is wrong with a payload as issues: raising would
+    escape the pipeline and break the import boundary, which turns a hostile
+    payload into a ``ValidationException``. A value that is not a string
+    reads as ``""``; the structural stage reports its type
+    (``STR-FIELD-TYPE``). The strict reads belong to ``from_dict``.
+    """
+    value = payload.get(key)
+    return value if isinstance(value, str) else ""
 
 
 def issue_from_mapping(

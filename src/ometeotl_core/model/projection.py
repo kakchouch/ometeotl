@@ -26,6 +26,7 @@ from .base import (
     _require_mapping_payload,
     _require_non_empty,
     _require_non_null_string,
+    _require_payload_strings,
     _str_from_data,
 )
 from .effects import (
@@ -51,7 +52,11 @@ from .perception import (
     _validate_epistemic_status,
 )
 from .resources import Resource
-from .space_relations import checked_space_relation, space_relation_key
+from .space_relations import (
+    RelationKeyIndex,
+    checked_space_relation,
+    space_relation_key,
+)
 from .spaces import SpaceObjectMembership
 
 VALID_ACTION_PROJECTION_STATUSES: frozenset[str] = frozenset(
@@ -516,6 +521,12 @@ class ProjectionAssumption:
     metadata: JsonMap = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        # The string rule of from_dict, so an export always re-imports.
+        _require_payload_strings(
+            self,
+            ("assumption_id", "assumption_type", "description"),
+            ("epistemic_status", "rationale"),
+        )
         _require_non_empty(
             self.assumption_id,
             "ProjectionAssumption assumption_id cannot be empty",
@@ -573,6 +584,8 @@ class ProjectedPerceptionChange:
     metadata: JsonMap = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        # The string rule of from_dict, so an export always re-imports.
+        _require_payload_strings(self, ("change_id", "change_type"))
         _require_non_empty(
             self.change_id,
             "ProjectedPerceptionChange change_id cannot be empty",
@@ -618,6 +631,8 @@ class ProjectedPerceptionState:
     metadata: JsonMap = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        # The string rule of from_dict, so an export always re-imports.
+        _require_payload_strings(self, ("source_perception_id", "generating_action_id"))
         _require_non_empty(
             self.source_perception_id,
             "ProjectedPerceptionState source_perception_id cannot be empty",
@@ -695,6 +710,9 @@ class _PerceptionDeltaApplier:
         self._perception = perception
         self._action = action
         self.changes: list[ProjectedPerceptionChange] = []
+        # Built on the first relation delta, then kept current: one pass over
+        # the perceived relations per action, not one per relation.
+        self._relation_index: Optional[RelationKeyIndex] = None
 
     def remove_membership(self, delta: EffectDelta) -> int:
         """Remove the perceived memberships the delta names."""
@@ -805,11 +823,13 @@ class _PerceptionDeltaApplier:
         )
         return added
 
-    def _perceived_relation_keys(self) -> set[tuple[str, str, str]]:
-        return {
-            _perceived_relation_key(perceived)
-            for perceived in self._perception.perceived_relations
-        }
+    def _perceived_relations(self) -> RelationKeyIndex:
+        if self._relation_index is None:
+            self._relation_index = RelationKeyIndex(
+                _perceived_relation_key(perceived)
+                for perceived in self._perception.perceived_relations
+            )
+        return self._relation_index
 
     def remove_space_relation(self, delta: EffectDelta) -> int:
         """Remove the perceived relation and report it."""
@@ -821,6 +841,7 @@ class _PerceptionDeltaApplier:
         ]
         removed = len(self._perception.perceived_relations) - len(kept)
         self._perception.perceived_relations = kept
+        self._perceived_relations().discard(key)
         self._report_relation("space_relation_removed", delta, removed > 0)
         return removed
 
@@ -832,12 +853,14 @@ class _PerceptionDeltaApplier:
         transition would refuse is not projected.
         """
         relation = space_relation_of(delta)
-        known = self._perceived_relation_keys()
-        if space_relation_key(relation) in known:
+        known = self._perceived_relations()
+        if space_relation_key(relation) in known.keys:
             self._report_relation("space_relation_added", delta, False)
             return False
         try:
-            checked_space_relation(relation, known)
+            checked_space_relation(
+                relation, known.keys, known.successors, known.predecessors
+            )
         except ValueError as exc:
             self._report_relation("space_relation_added", delta, False, str(exc))
             return False
@@ -848,6 +871,7 @@ class _PerceptionDeltaApplier:
                 noise_metadata={"projection_action_id": self._action.id},
             )
         )
+        known.add(space_relation_key(relation))
         self._report_relation("space_relation_added", delta, True)
         return True
 
@@ -1019,6 +1043,12 @@ class ActionProjection:
     metadata: JsonMap = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        # The string rule of from_dict, so an export always re-imports.
+        _require_payload_strings(
+            self,
+            ("action_id", "actor_id", "source_perception_id", "source_id"),
+            ("status",),
+        )
         _require_non_empty(
             self.action_id,
             "ActionProjection action_id cannot be empty",
@@ -1097,6 +1127,10 @@ class ProjectionBatch:
     metadata: JsonMap = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        # The string rule of from_dict, so an export always re-imports.
+        _require_payload_strings(
+            self, ("actor_id", "source_perception_id", "source_id")
+        )
         _require_non_empty(
             self.actor_id,
             "ProjectionBatch actor_id cannot be empty",

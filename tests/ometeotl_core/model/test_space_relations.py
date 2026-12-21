@@ -159,6 +159,30 @@ def test_queries_follow_a_relations_list_changed_directly():
     assert graph.has_relation("a", "b", "adjacent_to") is False
 
 
+def test_queries_follow_an_edit_that_keeps_the_length():
+    """The case a check of identity and length missed (code review)."""
+    graph = SpaceRelationGraph([SpaceRelation("a", "b", "adjacent_to")])
+    assert graph.has_relation("a", "b", "adjacent_to")
+
+    graph.relations[0] = SpaceRelation("a", "c", "adjacent_to")
+
+    assert graph.has_relation("a", "c", "adjacent_to")
+    assert not graph.has_relation("a", "b", "adjacent_to")
+    assert graph.neighbors_of("a") == ["c"]
+
+
+def test_a_query_never_reorders_the_relations_and_the_export_stays_canonical():
+    graph = SpaceRelationGraph([SpaceRelation("b", "c", "adjacent_to")])
+    graph.relations.append(SpaceRelation("a", "b", "adjacent_to"))
+    before = list(graph.relations)
+
+    assert graph.neighbors_of("b") == ["a", "c"]
+
+    assert graph.relations == before
+    exported = graph.to_dict()["relations"]
+    assert [r["source_space_id"] for r in exported] == ["a", "b"]
+
+
 def test_relation_graph_from_dict_rejects_malformed_payloads():
     """Malformed relation payloads fail with TypeError, not AttributeError."""
     for payload in (5, {"relations": "abc"}, {"relations": [5]}):
@@ -247,3 +271,161 @@ def test_constructor_keeps_the_first_duplicate():
     )
 
     assert [r.metadata for r in built.relations] == [{"n": 1}]
+
+
+# ---------------------------------------------------------------------------
+# Cycles of a transitive antisymmetric type (contains_space)
+# ---------------------------------------------------------------------------
+
+
+def _contains(*pairs):
+    return [SpaceRelation(a, b, "contains_space") for a, b in pairs]
+
+
+def test_add_relation_refuses_a_containment_cycle_longer_than_two():
+    """a > b > c, then c > a would make every space contain itself."""
+    graph = SpaceRelationGraph()
+    for relation in _contains(("a", "b"), ("b", "c")):
+        graph.add_relation(relation)
+
+    with pytest.raises(ValueError, match="cycle"):
+        graph.add_relation(_contains(("c", "a"))[0])
+    assert len(graph.relations) == 2
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda relations: SpaceRelationGraph(relations=relations),
+        lambda relations: SpaceRelationGraph.from_dict(
+            {"relations": [r.to_dict() for r in relations]}
+        ),
+    ],
+)
+def test_construction_and_import_refuse_a_containment_cycle(build):
+    """The constructor and an import apply the same rule, on the whole set."""
+    with pytest.raises(ValueError, match="cycle"):
+        build(_contains(("a", "b"), ("b", "c"), ("c", "d"), ("d", "a")))
+
+
+def test_cycles_of_a_type_that_is_not_transitive_and_antisymmetric_are_allowed():
+    """Adjacency goes round a ring; so do two containment trees that meet."""
+    ring = [
+        SpaceRelation(a, b, "adjacent_to")
+        for a, b in (("a", "b"), ("b", "c"), ("c", "a"))
+    ]
+    diamond = _contains(("a", "b"), ("a", "c"), ("b", "d"), ("c", "d"))
+
+    assert len(SpaceRelationGraph(relations=ring + diamond).relations) == 7
+    graph = SpaceRelationGraph()
+    for relation in ring + diamond:
+        graph.add_relation(relation)
+    assert len(graph.relations) == 7
+
+
+def test_a_deep_containment_chain_imports_in_one_pass():
+    """No recursion, no search per relation: a 20000-deep chain in any order.
+
+    The payload is written by hand: a ``to_dict`` call per relation from a
+    test would record 20000 audit artifacts.
+    """
+    payload = [
+        {
+            "source_space_id": f"s{i}",
+            "target_space_id": f"s{i + 1}",
+            "relation_type": "contains_space",
+        }
+        for i in reversed(range(20000))
+    ]
+
+    graph = SpaceRelationGraph.from_dict({"relations": payload})
+
+    assert len(graph.relations) == 20000
+    with pytest.raises(ValueError, match="cycle"):
+        graph.add_relation(SpaceRelation("s20000", "s0", "contains_space"))
+
+
+# ---------------------------------------------------------------------------
+# Cycle checks: one search per added relation, one pass per set
+# ---------------------------------------------------------------------------
+
+
+def _reference_reaches(keys, start, goal, relation_type):
+    """Forward breadth-first search: a path of one step at least."""
+    seen, frontier = set(), [start]
+    while frontier:
+        node = frontier.pop()
+        for source, target, kind in keys:
+            if source == node and kind == relation_type and target not in seen:
+                if target == goal:
+                    return True
+                seen.add(target)
+                frontier.append(target)
+    return False
+
+
+def _random_keys(seed):
+    import random
+
+    rng = random.Random(seed)
+    spaces = [f"s{i}" for i in range(8)]
+    return {
+        (rng.choice(spaces), rng.choice(spaces), "contains_space")
+        for _ in range(rng.randint(0, 14))
+    }
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_the_two_way_search_answers_as_a_forward_search(seed):
+    from ometeotl_core.model.space_relations import RelationKeyIndex, _reaches
+
+    keys = _random_keys(seed)
+    index = RelationKeyIndex(keys)
+    for start in (f"s{i}" for i in range(8)):
+        for goal in (f"s{i}" for i in range(8)):
+            assert _reaches(
+                start, goal, "contains_space", index.successors, index.predecessors
+            ) is _reference_reaches(keys, start, goal, "contains_space")
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_relations_on_cycles_are_those_whose_target_reaches_their_source(seed):
+    from ometeotl_core.model.space_relations import relations_on_cycles
+
+    keys = _random_keys(seed) | {("a", "b", "adjacent_to"), ("b", "a", "adjacent_to")}
+    assert relations_on_cycles(keys) == sorted(
+        key
+        for key in keys
+        if key[2] == "contains_space"
+        and _reference_reaches(keys, key[1], key[0], "contains_space")
+    )
+
+
+def test_the_key_index_forgets_a_discarded_relation():
+    from ometeotl_core.model.space_relations import RelationKeyIndex
+
+    index = RelationKeyIndex([("a", "b", "contains_space")])
+    index.discard(("a", "b", "contains_space"))
+    index.discard(("x", "y", "contains_space"))
+
+    assert index.keys == set()
+    assert list(index.successors("a", "contains_space")) == []
+    assert list(index.predecessors("b", "contains_space")) == []
+
+
+@pytest.mark.parametrize("bottom_up", [True, False], ids=["bottom-up", "top-down"])
+def test_adding_a_deep_hierarchy_one_relation_at_a_time_is_linear(bottom_up):
+    """A forward search alone walks the subtree under each new parent:
+    quadratic when the hierarchy is built from the leaves up (code review)."""
+    import time
+
+    order = reversed(range(20000)) if bottom_up else range(20000)
+    graph = SpaceRelationGraph()
+    start = time.perf_counter()
+    for i in order:
+        graph.add_relation(SpaceRelation(f"s{i}", f"s{i + 1}", "contains_space"))
+    # About 0.2 s either way. Bottom-up, a forward search alone visits
+    # about 2e8 spaces here (each new parent walks the chain below it).
+    assert time.perf_counter() - start < 3.0
+    with pytest.raises(ValueError, match="close a cycle"):
+        graph.add_relation(SpaceRelation("s20000", "s0", "contains_space"))

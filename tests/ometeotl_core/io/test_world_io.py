@@ -244,11 +244,19 @@ def test_world_from_json_aggregates_all_stage_issues_before_raising():
 
 
 def test_world_from_json_returns_result_without_raising_when_raise_on_error_false():
-    """raise_on_error=False must suppress ValidationException and return the result."""
-    structurally_invalid_json = '{"id": "broken-world", "relations": []}'
+    """raise_on_error=False must suppress ValidationException and return the result.
+
+    The payload must still be one a world can be rebuilt from: a field of the
+    wrong type (``"relations": []``) now fails the reconstruction, which raises
+    whatever ``raise_on_error`` says, since there is no world to return.
+    """
+    structurally_invalid_json = '{"id": "broken-world"}'  # no object_type
     result = world_from_json(structurally_invalid_json, raise_on_error=False)
     assert result.validation.valid is False
     assert result.validation.summary["error"] >= 1
+    assert result.world.id == "broken-world"
+    with pytest.raises(ValidationException, match="reconstruction"):
+        world_from_json('{"id": "broken-world", "relations": []}', raise_on_error=False)
 
 
 def test_world_from_mapping_skips_syntactic_subclass_validator():
@@ -898,3 +906,22 @@ def test_world_to_llm_view_lists_a_space_once_and_sorts_placements():
         ("object-b", "occupies"),
     ]
     assert view["space_relations"] == []
+
+
+@pytest.mark.parametrize(
+    ("load", "text"),
+    [
+        (world_from_json, '{"id": 5, "object_type": "world"}'),
+        (world_from_json, '{"id": "w", "object_type": 7}'),
+        (world_from_json, '{"object_type": 7}'),
+        (world_from_yaml, "id: 3\nobject_type: world\n"),
+    ],
+    ids=["json int id", "json int type", "json int type no id", "yaml int id"],
+)
+def test_a_non_string_id_or_type_is_a_validation_issue_not_a_crash(load, text):
+    """The validators read leniently and report: a hostile payload ends in a
+    ValidationException at the import boundary, never in a raw TypeError."""
+    with pytest.raises(ValidationException) as exc_info:
+        load(text)
+    codes = [issue.code for issue in exc_info.value.result.issues]
+    assert "STR-FIELD-TYPE" in codes

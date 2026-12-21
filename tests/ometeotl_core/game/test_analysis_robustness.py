@@ -46,13 +46,19 @@ def _game(values=None, frame=None) -> NormalFormGame:
             PayoffVector(
                 profile={"a1": by_id["a1"][combo[0]], "a2": by_id["a2"][combo[1]]},
                 payoffs={
-                    "a1": made
-                    or UtilityFrame(value=values.get(combo, 0.0), framework_id="fw"),
+                    "a1": made or _value_frame(values.get(combo, 0.0)),
                     "a2": UtilityFrame(value=0.0, framework_id="fw"),
                 },
             )
         )
     return NormalFormGame(id="g", players=players, payoff_vectors=vectors)
+
+
+def _value_frame(value) -> UtilityFrame:
+    """A frame; a value construction would refuse (NaN) is written after it."""
+    frame = UtilityFrame(value=0.0, framework_id="fw")
+    frame.value = value
+    return frame
 
 
 def _frame_with(**fields) -> UtilityFrame:
@@ -204,7 +210,8 @@ def test_replacing_a_payoff_in_a_returned_vector_does_not_reach_the_analyzer():
     before = analyzer.best_response("a1", {"a2": u}).to_dict()
 
     found = analyzer.payoff_vector({"a1": "x", "a2": "u"})
-    found.payoffs["a1"] = UtilityFrame(value=float("nan"), framework_id="other")
+    found.payoffs["a1"] = UtilityFrame(value=0.0, framework_id="other")
+    found.payoffs["a1"].value = float("nan")
     found.profile["a1"] = game.players[0].strategies[1]
 
     assert analyzer.best_response("a1", {"a2": u}).to_dict() == before

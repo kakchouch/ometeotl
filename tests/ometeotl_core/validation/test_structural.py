@@ -124,3 +124,12 @@ def test_structural_validator_reuses_goal_tree_validation():
 
     assert result.valid is False
     assert any(issue.code == "STR-GOAL-TREE" for issue in result.errors)
+
+
+def test_a_non_string_id_is_a_type_issue_not_a_missing_one():
+    """``5`` is there but wrongly typed: reported once, for its type."""
+    result = StructuralValidator().validate(
+        {"id": 5, "object_type": ["action"]}, ValidationContext()
+    )
+    issues = {(issue.code, issue.path) for issue in result.errors}
+    assert issues == {("STR-FIELD-TYPE", "id"), ("STR-FIELD-TYPE", "object_type")}

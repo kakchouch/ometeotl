@@ -16,8 +16,9 @@ from __future__ import annotations
 import bisect
 import copy
 import dataclasses
+from collections import deque
 from dataclasses import dataclass, field
-from typing import Any, Collection, Dict, List, Mapping, Optional
+from typing import Any, Callable, Collection, Dict, Iterable, List, Mapping, Optional
 
 from .base import (
     JsonMap,
@@ -27,6 +28,7 @@ from .base import (
     _dict_from_data,
     _nested_list_from_data,
     _require_non_null_string,
+    _require_payload_strings,
 )
 
 SpaceId = str
@@ -100,6 +102,12 @@ class SpaceRelation:
     relation_type: str  # e.g. "adjacent_to", "contains", etc.
     metadata: JsonMap = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        """The string rule of ``from_dict``, so an export always re-imports."""
+        _require_payload_strings(
+            self, ("source_space_id", "target_space_id", "relation_type")
+        )
+
     def canonicalize(self) -> SpaceRelation:
         """Return a canonicalized version of the relation, where symmetric
         relations are ordered by space IDs."""
@@ -163,18 +171,198 @@ def space_relation_key(relation: SpaceRelation) -> tuple[SpaceId, SpaceId, str]:
     )
 
 
+#: The neighbours of a space along the relations of one type:
+#: ``neighbours(space_id, relation_type)``.
+RelationNeighbours = Callable[[SpaceId, str], Iterable[SpaceId]]
+
+
+class RelationKeyIndex:
+    """Relation keys, with their successors and predecessors by type.
+
+    For a caller that checks relations one by one against a set it keeps
+    current (a projected perception): built once, then updated per key,
+    instead of re-read for every relation.
+    """
+
+    def __init__(self, keys: Iterable[tuple[SpaceId, SpaceId, str]] = ()) -> None:
+        self.keys: set[tuple[SpaceId, SpaceId, str]] = set()
+        self._forward: Dict[tuple[SpaceId, str], set[SpaceId]] = {}
+        self._backward: Dict[tuple[SpaceId, str], set[SpaceId]] = {}
+        for key in keys:
+            self.add(key)
+
+    def add(self, key: tuple[SpaceId, SpaceId, str]) -> None:
+        """Record *key*; idempotent."""
+        source_id, target_id, relation_type = key
+        self.keys.add(key)
+        self._forward.setdefault((source_id, relation_type), set()).add(target_id)
+        self._backward.setdefault((target_id, relation_type), set()).add(source_id)
+
+    def discard(self, key: tuple[SpaceId, SpaceId, str]) -> None:
+        """Forget *key*; no-op if absent."""
+        if key not in self.keys:
+            return
+        source_id, target_id, relation_type = key
+        self.keys.discard(key)
+        self._forward[(source_id, relation_type)].discard(target_id)
+        self._backward[(target_id, relation_type)].discard(source_id)
+
+    def successors(self, space_id: SpaceId, relation_type: str) -> Iterable[SpaceId]:
+        """The targets of *space_id*'s relations of *relation_type*."""
+        return self._forward.get((space_id, relation_type), ())
+
+    def predecessors(self, space_id: SpaceId, relation_type: str) -> Iterable[SpaceId]:
+        """The sources of the relations of *relation_type* into *space_id*."""
+        return self._backward.get((space_id, relation_type), ())
+
+
+def _reaches(
+    start_id: SpaceId,
+    goal_id: SpaceId,
+    relation_type: str,
+    successors: RelationNeighbours,
+    predecessors: RelationNeighbours,
+) -> bool:
+    """Whether a path of one relation type, one step at least, leads from
+    *start_id* to *goal_id*.
+
+    Searches forward from *start_id* and backward from *goal_id* at once, one
+    space each in turn, and stops as soon as either side runs out: the cost
+    follows the smaller of the two reachable sets. Adding a hierarchy one
+    relation at a time therefore stays linear whichever end it is built
+    from, where a forward search alone walks the whole subtree below every
+    new parent. Iterative, so a long chain cannot exhaust the interpreter
+    stack; visited sets, so a cycle elsewhere does not loop.
+    """
+    forward_seen, backward_seen = {start_id}, {goal_id}
+    forward, backward = deque([start_id]), deque([goal_id])
+    while forward and backward:
+        for next_id in successors(forward.popleft(), relation_type):
+            if next_id in backward_seen:
+                return True
+            if next_id not in forward_seen:
+                forward_seen.add(next_id)
+                forward.append(next_id)
+        for previous_id in predecessors(backward.popleft(), relation_type):
+            if previous_id in forward_seen:
+                return True
+            if previous_id not in backward_seen:
+                backward_seen.add(previous_id)
+                backward.append(previous_id)
+    return False
+
+
+def _component_of(targets: Mapping[SpaceId, List[SpaceId]]) -> Dict[SpaceId, int]:
+    """The strongly connected component of every space of *targets*.
+
+    Iterative Tarjan: linear in spaces and relations, whatever the depth.
+    Two spaces share a component exactly when each reaches the other.
+    """
+    order: Dict[SpaceId, int] = {}
+    low: Dict[SpaceId, int] = {}
+    component: Dict[SpaceId, int] = {}
+    stack: List[SpaceId] = []
+    on_stack: set[SpaceId] = set()
+    for root in targets:
+        if root in order:
+            continue
+        order[root] = low[root] = len(order)
+        stack.append(root)
+        on_stack.add(root)
+        work = [(root, iter(targets.get(root, ())))]
+        while work:
+            node, pending = work[-1]
+            for next_id in pending:
+                if next_id not in order:
+                    order[next_id] = low[next_id] = len(order)
+                    stack.append(next_id)
+                    on_stack.add(next_id)
+                    work.append((next_id, iter(targets.get(next_id, ()))))
+                    break
+                if next_id in on_stack:
+                    low[node] = min(low[node], order[next_id])
+            else:
+                work.pop()
+                if work:
+                    parent = work[-1][0]
+                    low[parent] = min(low[parent], low[node])
+                if low[node] == order[node]:
+                    while True:
+                        member = stack.pop()
+                        on_stack.discard(member)
+                        component[member] = order[node]
+                        if member == node:
+                            break
+    return component
+
+
+def relations_on_cycles(
+    keys: Collection[tuple[SpaceId, SpaceId, str]],
+) -> List[tuple[SpaceId, SpaceId, str]]:
+    """The relations of a transitive antisymmetric type (``contains_space``)
+    that lie on a cycle, sorted by key.
+
+    The rule of :func:`checked_space_relation` (a relation may not close a
+    cycle, i.e. its target may not reach its source), checked on a whole
+    set in one linear pass: a relation is on a cycle exactly when its two
+    spaces share a strongly connected component.
+    """
+    cyclic_types = {
+        name
+        for name, definition in SPACE_RELATION_TYPES.items()
+        if definition.is_transitive and definition.is_antisymmetric
+    }
+    targets: Dict[str, Dict[SpaceId, List[SpaceId]]] = {}
+    for source_id, target_id, relation_type in keys:
+        if relation_type in cyclic_types:
+            targets.setdefault(relation_type, {}).setdefault(source_id, []).append(
+                target_id
+            )
+    on_cycles = []
+    for relation_type, type_targets in targets.items():
+        component = _component_of(type_targets)
+        on_cycles.extend(
+            (source_id, target_id, relation_type)
+            for source_id, target_ids in type_targets.items()
+            for target_id in target_ids
+            if component[source_id] == component[target_id]
+        )
+    return sorted(on_cycles)
+
+
+def _cycle_message(relation: SpaceRelation) -> str:
+    return (
+        f"Cannot add relation '{relation.relation_type}'"
+        f" from '{relation.source_space_id}' to"
+        f" '{relation.target_space_id}' because it would"
+        " close a cycle of a transitive, antisymmetric relation type."
+    )
+
+
 def checked_space_relation(
     relation: SpaceRelation,
     known_keys: Collection[tuple[SpaceId, SpaceId, str]],
+    successors: Optional[RelationNeighbours] = None,
+    predecessors: Optional[RelationNeighbours] = None,
+    *,
+    cycles: bool = True,
 ) -> SpaceRelation:
     """Return *relation* in canonical form after enforcing the type rules.
 
     The single implementation of the rules of a space relation graph, shared
     by its constructor, ``add_relation`` and the objective transition (F-38,
     F-40): the relation type must be known, a self-relation needs a reflexive
-    type, and an antisymmetric relation may not coexist with its inverse.
-    *known_keys* holds the keys of the relations it must coexist with. A
-    duplicate is not an error here: the caller decides.
+    type, an antisymmetric relation may not coexist with its inverse, and a
+    relation of a transitive antisymmetric type (``contains_space``) may not
+    close a cycle: by transitivity, every space of the cycle would hold the
+    relation to itself. *known_keys* holds the keys of the relations it must
+    coexist with; *successors* and *predecessors* read the same relations,
+    by space and type, when the caller has an index (otherwise one is built
+    from *known_keys*, which costs a pass over them). A caller that checks a
+    whole set of relations at once passes ``cycles=False`` and calls
+    :func:`relations_on_cycles` on the set: one linear pass instead of one
+    search per relation. A duplicate is not an error here: the caller
+    decides.
 
     Raises:
         ValueError: If one of the rules is violated.
@@ -212,7 +400,39 @@ def checked_space_relation(
                 f" '{normalized_relation.target_space_id}' because it would"
                 " violate antisymmetry with an existing inverse relation."
             )
+        if cycles and relation_def.is_transitive:
+            if successors is None or predecessors is None:
+                index = RelationKeyIndex(known_keys)
+                successors, predecessors = index.successors, index.predecessors
+            if _reaches(
+                normalized_relation.target_space_id,
+                normalized_relation.source_space_id,
+                normalized_relation.relation_type,
+                successors,
+                predecessors,
+            ):
+                raise ValueError(_cycle_message(normalized_relation))
     return normalized_relation
+
+
+def require_no_relation_cycle(
+    keys: Collection[tuple[SpaceId, SpaceId, str]],
+) -> None:
+    """Refuse a set of relations where a transitive antisymmetric type
+    (``contains_space``) forms a cycle: the rule of
+    :func:`checked_space_relation`, checked on a whole set in one pass.
+
+    Raises:
+        ValueError: Naming the first relation, by key, on a cycle.
+    """
+    on_cycles = relations_on_cycles(keys)
+    if on_cycles:
+        source_id, target_id, relation_type = on_cycles[0]
+        raise ValueError(
+            f"The '{relation_type}' relation from '{source_id}' to "
+            f"'{target_id}' lies on a cycle: the type is transitive and "
+            "antisymmetric."
+        )
 
 
 @dataclass
@@ -234,9 +454,7 @@ class SpaceRelationGraph(TokenGuardedStore):
 
     relations: List[SpaceRelation] = field(default_factory=list)
     _relation_keys: set[tuple[SpaceId, SpaceId, str]] = field(
-        default_factory=set,
-        init=False,
-        repr=False,
+        default_factory=set, init=False, repr=False, compare=False
     )
     # Derived lookup state, rebuilt from ``relations``; never serialized.
     _outgoing: Dict[SpaceId, List[SpaceRelation]] = field(
@@ -248,31 +466,49 @@ class SpaceRelationGraph(TokenGuardedStore):
     _indexed_relations: Optional[List[SpaceRelation]] = field(
         default=None, init=False, repr=False, compare=False
     )
-    _indexed_count: int = field(default=-1, init=False, repr=False, compare=False)
+    _index_stale: bool = field(default=True, init=False, repr=False, compare=False)
 
     _GUARDED_CONTAINERS = ("relations",)
+    _OBSERVED_CONTAINERS = ("relations",)
 
     def __post_init__(self) -> None:
-        # Same rules as ``add_relation`` (``_checked_relation``), applied in
+        # Same rules as ``add_relation`` (``checked_space_relation``), applied in
         # input order: an antisymmetric pair is refused at its second member.
+        # Cycles are looked for once, on the whole set: one search per
+        # relation would make an import quadratic in a deep hierarchy.
         # Duplicates collapse onto one key, the first occurrence winning, as
         # ``add_relation`` ignores a relation it already holds.
         unique_relations: Dict[tuple[SpaceId, SpaceId, str], SpaceRelation] = {}
         for relation in self.relations:
-            normalized_relation = self._checked_relation(relation, unique_relations)
+            normalized_relation = checked_space_relation(
+                relation, unique_relations, cycles=False
+            )
             unique_relations.setdefault(
                 self._relation_key(normalized_relation), normalized_relation
             )
+        require_no_relation_cycle(unique_relations)
         self.relations = [unique_relations[key] for key in sorted(unique_relations)]
         self._rebuild_index()
 
-    @staticmethod
-    def _checked_relation(
-        relation: SpaceRelation,
-        known_keys: Collection[tuple[SpaceId, SpaceId, str]],
-    ) -> SpaceRelation:
-        """The rules of :func:`checked_space_relation`, for this graph."""
-        return checked_space_relation(relation, known_keys)
+    def _indexed_successors(
+        self, space_id: SpaceId, relation_type: str
+    ) -> List[SpaceId]:
+        """The targets of *space_id*'s relations of one type, from the index."""
+        return [
+            relation.target_space_id
+            for relation in self._outgoing.get(space_id, ())
+            if relation.relation_type == relation_type
+        ]
+
+    def _indexed_predecessors(
+        self, space_id: SpaceId, relation_type: str
+    ) -> List[SpaceId]:
+        """The sources of the relations of one type into *space_id*."""
+        return [
+            relation.source_space_id
+            for relation in self._incoming.get(space_id, ())
+            if relation.relation_type == relation_type
+        ]
 
     @staticmethod
     def _relation_key(
@@ -285,18 +521,14 @@ class SpaceRelationGraph(TokenGuardedStore):
     # Queries by source or target are the hot path of every traversal, and a
     # scan of ``relations`` per query makes a traversal O(nodes x relations).
     # The index answers them in O(degree). ``relations`` stays a public list,
-    # so the index records which list object and length it was built from and
-    # rebuilds itself when either changed behind its back.
+    # observed (see ``TokenGuardedStore``): a direct edit marks the index
+    # stale, and the next query rebuilds it. A rebuild only reads the list: a
+    # query never reorders what a caller may be iterating.
 
     def _rebuild_index(self) -> None:
-        # A list edited directly may no longer be in canonical order: restore
-        # it, since sorted insertion and the per-space lists both rely on it.
-        # list.sort, not self.relations.sort: restoring the order is not an
-        # edit, and a guarded list would refuse it during a plain query.
-        list.sort(self.relations, key=self._relation_key)
         outgoing: Dict[SpaceId, List[SpaceRelation]] = {}
         incoming: Dict[SpaceId, List[SpaceRelation]] = {}
-        for relation in self.relations:
+        for relation in sorted(self.relations, key=self._relation_key):
             outgoing.setdefault(relation.source_space_id, []).append(relation)
             incoming.setdefault(relation.target_space_id, []).append(relation)
         self._outgoing = outgoing
@@ -306,7 +538,10 @@ class SpaceRelationGraph(TokenGuardedStore):
 
     def _mark_index_current(self) -> None:
         self._indexed_relations = self.relations
-        self._indexed_count = len(self.relations)
+        self._index_stale = False
+
+    def _container_edited(self) -> None:
+        self._index_stale = True
 
     def set_mutation_guard(self, guard: Optional[TokenMutationGuard]) -> None:
         """Attach or detach the owner's guard, keeping the index current.
@@ -319,9 +554,7 @@ class SpaceRelationGraph(TokenGuardedStore):
         self._mark_index_current()
 
     def _ensure_index(self) -> None:
-        if self._indexed_relations is not self.relations or self._indexed_count != len(
-            self.relations
-        ):
+        if self._index_stale or self._indexed_relations is not self.relations:
             self._rebuild_index()
 
     def has_relation(
@@ -357,7 +590,12 @@ class SpaceRelationGraph(TokenGuardedStore):
         """
         self._assert_mutation_allowed(authority_token)
         self._ensure_index()
-        normalized_relation = self._checked_relation(relation, self._relation_keys)
+        normalized_relation = checked_space_relation(
+            relation,
+            self._relation_keys,
+            self._indexed_successors,
+            self._indexed_predecessors,
+        )
         relation_key = self._relation_key(normalized_relation)
 
         # Check for duplicates based on the canonicalized relation
@@ -507,13 +745,22 @@ class SpaceRelationGraph(TokenGuardedStore):
     def to_dict(self) -> JsonMap:
         """Convert the SpaceRelationGraph to a canonical dictionary representation."""
         return {
-            "relations": [r.to_dict() for r in self.relations],
+            # Sorted here: a direct edit may leave the list out of order.
+            "relations": [
+                r.to_dict() for r in sorted(self.relations, key=self._relation_key)
+            ],
         }
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "SpaceRelationGraph":
-        """Reconstruct a SpaceRelationGraph from a canonical dictionary representation."""
-        graph = cls()
-        for relation_data in _nested_list_from_data(data, "relations"):
-            graph.add_relation(SpaceRelation.from_dict(relation_data))
-        return graph
+        """Reconstruct a SpaceRelationGraph from a canonical dictionary representation.
+
+        Built through the constructor, which applies the rules of
+        ``add_relation`` and looks for cycles once, on the whole set.
+        """
+        return cls(
+            relations=[
+                SpaceRelation.from_dict(relation_data)
+                for relation_data in _nested_list_from_data(data, "relations")
+            ]
+        )

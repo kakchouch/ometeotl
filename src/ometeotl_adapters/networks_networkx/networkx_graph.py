@@ -417,9 +417,9 @@ class NetworkXGraph:
         Both formats are identical, so a payload of type ``"networkx_graph"``
         or ``"adjacency_graph"`` is accepted. Weights must be real numbers (a
         string or a boolean is refused, not converted) and ``directed`` a
-        boolean; node ids follow every ``from_dict`` of the project: a non-null
-        value is read with ``str()``, so the JSON edge endpoint ``1`` is node
-        ``"1"``. Validation is
+        boolean; node ids follow every ``from_dict`` of the project: a string,
+        never converted (the JSON edge endpoint ``1`` is refused), as the
+        constructors refuse it. Validation is
         ``AdjacencyGraph.from_dict``'s, behind ``check_payload_shape`` (a payload
         that contains itself, nests too deeply or holds NaN / infinity is refused).
 

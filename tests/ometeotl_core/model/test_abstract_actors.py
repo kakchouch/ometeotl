@@ -126,3 +126,24 @@ def test_get_real_world_base_recursive():
 
     base = get_real_world_base("a-1", reg, world)
     assert sorted(base) == ["a-3", "a-4"]
+
+
+def test_get_real_world_base_follows_a_chain_deeper_than_the_recursion_limit():
+    """Iterative: an abstraction 1500 levels deep reaches its real base."""
+    world = World(id="world-1")
+    abstract = Space(id="s-abs")
+    abstract.is_abstract = True
+    world.add_space(abstract)
+    actors = []
+    depth = 1500
+    for i in range(depth):
+        actor = Actor(id=f"a{i}")
+        actor.composition_mode = "composite"
+        actor.add_component(f"a{i + 1}")
+        actors.append(actor)
+    actors.append(Actor(id=f"a{depth}"))
+    reg = _make_registry(*actors)
+    for i in range(depth):
+        world.place_object(f"a{i}", "s-abs")
+
+    assert get_real_world_base("a0", reg, world) == [f"a{depth}"]

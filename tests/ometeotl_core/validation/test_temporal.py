@@ -228,3 +228,12 @@ def test_an_object_that_is_no_actor_cannot_prove_coexistence():
         action, ValidationContext.for_world(world, interaction_time=1)
     )
     assert [issue.code for issue in result.issues] == ["TEMP-NO-VALIDITY"]
+
+
+def test_temporal_validator_skips_an_actor_id_that_is_not_a_string():
+    """A payload is reported on, never a cause of a raw TypeError."""
+    result = TemporalValidator().validate(
+        {"id": "x", "actor_id": 3},
+        ValidationContext(metadata={"interaction_time": 5}),
+    )
+    assert result.valid is True

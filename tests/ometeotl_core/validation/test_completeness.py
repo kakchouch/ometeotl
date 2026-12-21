@@ -58,3 +58,13 @@ def test_completeness_validator_full_level_promotes_recommended_to_error():
 
     assert result.valid is False
     assert any(issue.code == "COMP-MISSING-RECOMMENDED" for issue in result.errors)
+
+
+def test_completeness_validator_reads_a_non_string_id_as_absent():
+    """It reports missing fields; it does not raise on a wrongly typed id."""
+    result = CompletenessValidator().validate(
+        {"id": 5, "object_type": "action"},
+        ValidationContext(metadata={"completeness_level": LEVEL_MINIMAL}),
+    )
+    assert result.issues
+    assert all(issue.object_id == "" for issue in result.issues)

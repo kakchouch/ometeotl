@@ -372,11 +372,8 @@ class PrerequisiteEvaluator(ABC):
 
 def _occupies(world: World, object_id: str, space_id: str) -> bool:
     """Whether *object_id* is present (role ``occupies``) in *space_id*."""
-    return any(
-        membership.object_id == object_id
-        and membership.space_id == space_id
-        and membership.role == DEFAULT_MEMBERSHIP_ROLE
-        for membership in world.space_object_graph.object_memberships
+    return world.space_object_graph.has_membership(
+        object_id, space_id, DEFAULT_MEMBERSHIP_ROLE
     )
 
 

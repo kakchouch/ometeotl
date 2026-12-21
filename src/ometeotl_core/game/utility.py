@@ -27,7 +27,12 @@ from ometeotl_core.model.utility import UtilityFrame, UtilityFunction
 def _as_float_dict(
     values: Mapping[str, float],
 ) -> dict[str, float]:
-    return {str(key): float(value) for key, value in values.items()}
+    """The metric weights, each a finite real number: ``"0.5"`` and ``True``
+    are refused, not converted (``_finite_float``)."""
+    return {
+        str(key): _finite_float(value, f"metric weight {key!r}")
+        for key, value in values.items()
+    }
 
 
 def _normalize_metric_directions(
@@ -60,12 +65,6 @@ def _raw_comparison_values(frame: UtilityFrame) -> list[Any]:
     return [frame.scalar_value]
 
 
-def _extract_comparison_vector(
-    frame: UtilityFrame,
-) -> list[float]:
-    return [float(value) for value in _raw_comparison_values(frame)]
-
-
 def preference_sort_key(
     comparison_values: Sequence[float],
     strategy_id: ObjectId,
@@ -82,11 +81,12 @@ def preference_sort_key(
 def _finite_comparison_vector(frame: UtilityFrame, side: str) -> tuple[float, ...]:
     """Read a frame's comparison values strictly, as ``ValueError`` only.
 
-    Same values as ``_extract_comparison_vector``, but a value that is not a
-    finite real number is refused instead of converted: ``float("1.5")`` and
+    The values ``_raw_comparison_values`` selects; one that is not a finite
+    real number is refused instead of converted: ``float("1.5")`` and
     ``float(True)`` would let a string or a flag rank as a number. The one
-    extraction behind ``compare_frames``, and behind the vectors the analyzer
-    keeps so that it does not read every frame again for every comparison.
+    extraction behind ``compare_frames``, the strategy ranking's aggregation,
+    and the vectors the analyzer keeps so that it does not read every frame
+    again for every comparison.
     """
     vector: list[float] = []
     for index, value in enumerate(_raw_comparison_values(frame)):
@@ -237,17 +237,19 @@ def _aggregate_comparison_vectors(
     frames: Sequence[UtilityFrame],
     normalized_weights: Sequence[float],
 ) -> list[float]:
-    first_vector = _extract_comparison_vector(frames[0])
-    aggregated = [0.0 for _ in first_vector]
+    vectors = [
+        _finite_comparison_vector(frame, f"terminal frame {index}")
+        for index, frame in enumerate(frames)
+    ]
+    aggregated = [0.0 for _ in vectors[0]]
 
-    for frame, weight in zip(frames, normalized_weights, strict=False):
-        vector = _extract_comparison_vector(frame)
-        if len(vector) != len(first_vector):
+    for vector, weight in zip(vectors, normalized_weights, strict=False):
+        if len(vector) != len(vectors[0]):
             raise ValueError(
                 "All compared utility frames must expose comparison vectors of the same length"
             )
         for index, value in enumerate(vector):
-            aggregated[index] += float(weight) * float(value)
+            aggregated[index] += weight * value
 
     return aggregated
 

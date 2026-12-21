@@ -32,6 +32,7 @@ from .base import (
     _require_finite,
     _require_non_empty,
     _require_non_null_string,
+    _require_payload_strings,
     _str_from_data,
 )
 
@@ -62,6 +63,8 @@ class ResourceEffect:
     def __post_init__(self) -> None:
         # The effect semantics (F-40) needs a resource to act on: an empty id
         # used to slip through and fail later, at planning.
+        # The string rule of from_dict, so an export always re-imports.
+        _require_payload_strings(self, ("resource_id",), ("effect_type",))
         _require_non_empty(
             self.resource_id, "ResourceEffect resource_id cannot be empty"
         )
@@ -122,6 +125,10 @@ class ActionPrerequisite:
     required_value: Any = None  # required quantity, perceived state, etc.
     metadata: JsonMap = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        """The string rule of ``from_dict``, so an export always re-imports."""
+        _require_payload_strings(self, ("field_name",), ("prerequisite_type",))
+
     def to_dict(self) -> JsonMap:
         """Serialize the prerequisite."""
         return {
@@ -170,6 +177,12 @@ class Action(ModelObject):
     state_changes: JsonMap = field(default_factory=dict)  # modifications to state
 
     def __post_init__(self) -> None:
+        # The string rule of from_dict, so an export always re-imports.
+        _require_payload_strings(
+            self,
+            ("actor_id", "world_id", "space_id"),
+            ("action_type", "outcome_description"),
+        )
         super().__post_init__()
         if self.object_type != "action":
             self.object_type = "action"

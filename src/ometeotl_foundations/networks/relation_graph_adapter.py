@@ -79,6 +79,12 @@ class SpaceRelationGraphAdapter:
     _node_ids: FrozenSet[NodeId] = field(default_factory=frozenset)
     _relation_type: str = field(default="adjacent_to")
 
+    def __post_init__(self) -> None:
+        """The string rule of ``from_dict``, so an export always re-imports."""
+        _non_null_str(self._relation_type, "SpaceRelationGraphAdapter relation type")
+        for node_id in self._node_ids:
+            _non_null_str(node_id, "SpaceRelationGraphAdapter node id")
+
     # ------------------------------------------------------------------
     # Graph Protocol — structural properties
     # ------------------------------------------------------------------

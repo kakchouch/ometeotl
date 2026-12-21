@@ -323,3 +323,56 @@ def test_actor_from_context_forwards_validate_flag(monkeypatch):
 
     assert isinstance(actor, Actor)
     assert actor.id == "actor-ctx-forward-1"
+
+
+def _recursive_component_tree(actor_id, registry):
+    """The recursive version replaced in the Model ticket batch, as a reference."""
+    visited = set()
+
+    def build(node_id):
+        if node_id in visited:
+            return {}
+        visited.add(node_id)
+        obj = registry.get(node_id)
+        if obj is None:
+            return {}
+        return {child: build(child) for child in obj.relations.get("component", [])}
+
+    return {actor_id: build(actor_id)}
+
+
+@pytest.mark.parametrize("seed", range(25))
+def test_resolve_component_tree_matches_the_recursive_definition(seed):
+    """Same tree, key order included, on graphs with cycles, shared children,
+    duplicates and missing ids."""
+    import random
+
+    rng = random.Random(seed)
+    reg = WorldModelRegistry()
+    ids = [f"a{i}" for i in range(12)]
+    for actor_id in ids[:10]:  # a10 and a11 are referenced but missing
+        actor = Actor(id=actor_id)
+        actor.relations["component"] = [
+            rng.choice(ids) for _ in range(rng.randint(0, 4))
+        ]
+        reg.register(actor)
+
+    tree = resolve_component_tree("a0", reg)
+
+    assert tree == _recursive_component_tree("a0", reg)
+    assert repr(tree) == repr(_recursive_component_tree("a0", reg))
+
+
+def test_resolve_component_tree_follows_a_chain_deeper_than_the_recursion_limit():
+    """Iterative: no RecursionError on a deep hierarchy."""
+    reg = WorldModelRegistry()
+    depth = 3000
+    for i in range(depth):
+        actor = Actor(id=f"a{i}")
+        actor.relations["component"] = [f"a{i + 1}"]
+        reg.register(actor)
+
+    node = resolve_component_tree("a0", reg)["a0"]
+    for i in range(1, depth + 1):
+        node = node[f"a{i}"]
+    assert node == {}

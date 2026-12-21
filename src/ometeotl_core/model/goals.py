@@ -37,6 +37,7 @@ from .base import (
     _require_matching_id,
     _require_non_empty,
     _require_non_null_string,
+    _require_payload_strings,
     _str_from_data,
     _validated_unit_interval,
 )
@@ -100,6 +101,8 @@ class Goal(ModelObject):
     strategy_ids: List[ObjectId] = field(default_factory=list)
 
     def __post_init__(self) -> None:
+        # The string rule of from_dict, so an export always re-imports.
+        _require_payload_strings(self, ("actor_id",), ("kind", "status"))
         super().__post_init__()
         if self.object_type != "goal":
             self.object_type = "goal"
@@ -230,6 +233,8 @@ class GoalDecompositionTree:
     goals: dict[ObjectId, Goal] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        # The string rule of from_dict, so an export always re-imports.
+        _require_payload_strings(self, ("root_goal_id",))
         _require_non_empty(
             self.root_goal_id,
             "GoalDecompositionTree root_goal_id cannot be empty",

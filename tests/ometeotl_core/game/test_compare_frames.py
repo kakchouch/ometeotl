@@ -8,7 +8,7 @@ import pytest
 
 import ometeotl_core.game as game_package
 from ometeotl_core.game.utility import (
-    _extract_comparison_vector,
+    _finite_comparison_vector,
     compare_frames,
     preference_sort_key,
 )
@@ -16,11 +16,18 @@ from ometeotl_core.model.utility import UtilityFrame
 
 
 def _scalar(value: float, **metadata) -> UtilityFrame:
-    return UtilityFrame(value=value, framework_id="fw", metadata=dict(metadata))
+    """A frame; a value construction would refuse is written after it."""
+    frame = UtilityFrame(value=0.0, framework_id="fw", metadata=dict(metadata))
+    frame.value = value
+    return frame
 
 
 def _vector(*values: float, **metadata) -> UtilityFrame:
-    return UtilityFrame(value=list(values), framework_id="fw", metadata=dict(metadata))
+    """A frame; values construction would refuse are written after it."""
+    frame = UtilityFrame(value=[0.0] * len(values), framework_id="fw")
+    frame.metadata = dict(metadata)
+    frame.value = list(values)
+    return frame
 
 
 def _with_comparison(*values: float, shown: float = 0.0) -> UtilityFrame:
@@ -127,7 +134,7 @@ class TestComparisonValuesMetadata:
     """Comparison values metadata behaviour."""
 
     def test_comparison_values_take_precedence_over_value(self):
-        """A frame is compared on what _extract_comparison_vector exposes."""
+        """A frame is compared on what _finite_comparison_vector exposes."""
         a = _with_comparison(1.0, shown=100.0)
         b = _with_comparison(2.0, shown=-100.0)
         assert compare_frames(a, b) == -1
@@ -199,8 +206,8 @@ class TestOrderProperties:
         frames += [_scalar(1.0), _with_comparison(1.0, 2.0, shown=9.0)]
         frames += [_scalar(0.5), _scalar(1.5)]
         for a, b in itertools.product(frames, repeat=2):
-            vector_a = _extract_comparison_vector(a)
-            vector_b = _extract_comparison_vector(b)
+            vector_a = _finite_comparison_vector(a, "a")
+            vector_b = _finite_comparison_vector(b, "b")
             if len(vector_a) != len(vector_b):
                 continue
             key_a = preference_sort_key(vector_a, "same-id")[0]
@@ -222,7 +229,7 @@ class TestOrderProperties:
         )
         by_key = sorted(
             frames,
-            key=lambda f: preference_sort_key(_extract_comparison_vector(f), "id"),
+            key=lambda f: preference_sort_key(_finite_comparison_vector(f, "f"), "id"),
         )
         assert by_compare == by_key
 
@@ -264,3 +271,45 @@ class TestRefusals:
         """Non finite comparison values raise."""
         with pytest.raises(ValueError, match="finite"):
             compare_frames(_with_comparison(math.inf), _scalar(1.0))
+
+
+@pytest.mark.parametrize(
+    "value, error",
+    [
+        (math.nan, ValueError),
+        (math.inf, ValueError),
+        ("1.5", TypeError),
+        (True, TypeError),
+        (None, TypeError),
+        ([1.0, "2"], TypeError),
+        ([1.0, math.nan], ValueError),
+    ],
+)
+def test_a_frame_refuses_at_construction_what_from_dict_refuses(value, error):
+    """A frame holds finite real numbers: "1.5" and True are not converted."""
+    with pytest.raises(error):
+        UtilityFrame(value=value, framework_id="fw")
+
+
+def test_the_ranking_aggregation_reads_comparison_values_strictly():
+    """Rankings used to convert "1.5" with float(); compare_frames refused it.
+    Both now read the same values the same way."""
+    from ometeotl_core.game.utility import _aggregate_comparison_vectors
+
+    good = _with_comparison(1.0)
+    text = _scalar(0.0, comparison_values=["1.5"])
+
+    assert _aggregate_comparison_vectors([good, good], [0.5, 0.5]) == [1.0]
+    with pytest.raises(ValueError, match="real number"):
+        _aggregate_comparison_vectors([good, text], [0.5, 0.5])
+    with pytest.raises(ValueError, match="real number"):
+        compare_frames(good, text)
+
+
+@pytest.mark.parametrize("weight", ["0.5", True, math.nan, None])
+def test_weighted_sum_utility_refuses_a_weight_that_is_not_a_finite_number(weight):
+    """A metric weight is read strictly, as every other number."""
+    from ometeotl_core.game.utility import WeightedSumUtility
+
+    with pytest.raises((TypeError, ValueError)):
+        WeightedSumUtility("fw", {"m": weight})

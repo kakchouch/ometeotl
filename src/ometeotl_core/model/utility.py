@@ -29,9 +29,22 @@ from .base import (
     _nested_list_from_data,
     _require_mapping_payload,
     _require_non_empty,
+    _require_payload_strings,
     _str_from_data,
 )
 from .perception import Perception
+
+
+def _finite_value(value: Any, where: str) -> Union[float, list[float]]:
+    """A utility value read strictly: a finite real number, or a list of them.
+
+    Raises:
+        TypeError: If it, or an item, is not a real number (a string, a bool).
+        ValueError: If it, or an item, is not finite.
+    """
+    if isinstance(value, (list, tuple)):
+        return [_finite_float(item, where) for item in value]
+    return _finite_float(value, where)
 
 
 @dataclass
@@ -48,10 +61,15 @@ class UtilityFrame:
     metadata: JsonMap = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        # The string rule of from_dict, so an export always re-imports.
+        _require_payload_strings(self, (), ("framework_id",))
         _require_non_empty(
             self.framework_id,
             "UtilityFrame framework_id cannot be empty",
         )
+        # The rule from_dict applies, applied at construction too: a frame
+        # holds finite real numbers, never "1.5" or True to be converted.
+        self.value = _finite_value(self.value, "UtilityFrame value")
         if isinstance(self.value, list):
             if self.criteria_labels and len(self.criteria_labels) != len(self.value):
                 raise ValueError(
@@ -87,13 +105,9 @@ class UtilityFrame:
     def from_dict(cls, data: Mapping[str, Any]) -> "UtilityFrame":
         """Reconstruct a utility frame from mapping data."""
         raw_value = _require_mapping_payload(data).get("value")
-        where = "UtilityFrame.from_dict: 'value'"
-        if isinstance(raw_value, list):
-            value: Union[float, list[float]] = [
-                _finite_float(v, where) for v in raw_value
-            ]
-        else:
-            value = _finite_float(raw_value, where) if raw_value is not None else 0.0
+        value = _finite_value(
+            0.0 if raw_value is None else raw_value, "UtilityFrame.from_dict: 'value'"
+        )
 
         return cls(
             value=value,
