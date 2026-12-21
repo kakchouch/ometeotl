@@ -13,7 +13,9 @@ Sources:
 
 Implemented validator families:
 - `SyntacticValidator`: JSON/YAML payload parse validity (`SYN-PARSE-FAILED`); a native mapping or list that is not a plain tree is reported as `SYN-UNSAFE-STRUCTURE`, one holding `NaN` or an infinity as `SYN-NON-FINITE-NUMBER`.
-- `StructuralValidator`: object shape, fields, relations, and hierarchy checks.
+- `StructuralValidator`: object shape, fields, relations, and hierarchy checks. An `id` or `object_type` that is present but not a string is reported as `STR-FIELD-TYPE` (path: the field), not as missing.
+
+Validators read the payloads they check leniently: an id or a type that is not a string is reported, never raised, so a malformed import ends in a `ValidationException` that lists it rather than an exception from inside a validator.
 - `TemporalValidator`: time-window coexistence checks. A datetime without timezone is read as UTC; a non-finite numeric time (`NaN`) is rejected. An `Actor` registered without a `validity` attribute exists at any time (`TEMP-UNBOUNDED`, info); an unknown actor, an object that is not an `Actor` or a `validity` that is not a mapping cannot prove coexistence (`TEMP-NO-VALIDITY`, warning).
 - `SpatialValidator`: relevant-space presence checks.
 - `AdmissibilityValidator`: goal admissibility under actor-perception constraints.

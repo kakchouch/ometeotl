@@ -54,7 +54,7 @@ Rules:
 ## Serialisation
 
 - `to_dict()` — `AdjacencyGraph`'s format with `"type": "networkx_graph"`; metadata keys sorted at every depth, so equal graphs serialise to the same text.
-- `@classmethod from_dict(data)` — accepts `"networkx_graph"` and `"adjacency_graph"` payloads. The payload passes `check_payload_shape` first, then `AdjacencyGraph.from_dict`'s validation: `directed` must be a boolean, weights real numbers (a string or a boolean is refused, not converted). As in every `from_dict` of the project, an id is read with `str()`, so the JSON endpoint `1` is node `"1"`. Raises `TypeError` or `ValueError` only.
+- `@classmethod from_dict(data)` — accepts `"networkx_graph"` and `"adjacency_graph"` payloads. The payload passes `check_payload_shape` first, then `AdjacencyGraph.from_dict`'s validation: `directed` must be a boolean, weights real numbers (a string or a boolean is refused, not converted). As in every `from_dict` of the project, an id must be a string and is never converted: the JSON endpoint `1` is refused, as the constructors refuse it. Raises `TypeError` or `ValueError` only.
 
 ## Equality
 

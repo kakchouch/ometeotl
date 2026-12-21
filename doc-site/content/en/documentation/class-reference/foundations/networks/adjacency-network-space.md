@@ -34,7 +34,7 @@ Design principle: **composition over inheritance** — `AdjacencyNetworkSpace` w
 
 ## Node registration
 
-- `add_node(space_id: ObjectId) -> None` — idempotent; registers a node without requiring a connection
+- `add_node(space_id: ObjectId) -> None` — idempotent; registers a node without requiring a connection; `space_id` must be a string (`ValueError` for `None`, `TypeError` otherwise)
 - `remove_node(space_id: ObjectId) -> None` — removes the node from `_node_ids` and removes all relations involving `space_id`; no-op if absent
 
 ## Connection mutation

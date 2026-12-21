@@ -33,6 +33,9 @@ Methods:
 Deserialization contract:
 - `from_dict` raises only `TypeError` or `ValueError` on a malformed payload, and the rebuilt object never shares containers with the payload.
 - Subclasses read nested fields through the helpers of `model/base.py` (`_require_mapping_payload`, `_nested_mapping_from_data`, `_nested_list_from_data`, `_dict_from_data`) instead of a bare `data.get(...)`.
+- Ids, names, `object_type`, relation names and relation targets are read strictly: `null` raises `ValueError`, any other non-string (`3`, `true`, a list) raises `TypeError`; nothing is converted, so the id `3` does not become `"3"`. `attributes`, `state`, `context`, `provenance` and `relations` must be mappings (`TypeError` otherwise), never replaced by empty ones.
+- Construction applies the same string rule (`_require_payload_strings`), so the library never builds an object it would refuse to re-import. This covers `ModelObject` and every payload class of the core (actions, goals, strategies, perception, projection, space relations and memberships, utility frames, command envelopes, validation issues). An optional field may stay `None`.
+- Export and import share one depth limit (`MAX_PAYLOAD_DEPTH`, 100): `to_dict()` refuses with `ValueError` a value nested deeper than an import would accept.
 
 Copying:
 - `copy.deepcopy(obj)` does not follow the mutation guard. The guard is a bound method of the owning `World`, so following it would copy the whole world. The copy is detached and editable, unless the owner is copied in the same operation, in which case the copy is bound to the copied owner.

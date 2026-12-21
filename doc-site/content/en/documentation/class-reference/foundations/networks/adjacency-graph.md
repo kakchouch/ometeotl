@@ -44,9 +44,9 @@ Prefer this over the dataclass constructor `AdjacencyGraph(_directed=True)` — 
 
 ## Mutation methods
 
-- `add_node(node_id, metadata=None) -> None` — idempotent; attaches optional metadata dict
+- `add_node(node_id, metadata=None) -> None` — idempotent; attaches optional metadata dict; `node_id` must be a string (`ValueError` for `None`, `TypeError` for anything else, never converted)
 - `remove_node(node_id) -> None` — removes the node and all its incident edges; no-op if absent. O(degree) when undirected; a directed graph has no incoming-edge index, so every node is checked
-- `add_edge(source, target, weight=1.0) -> None` — auto-creates nodes if absent; adding an existing edge replaces its weight; undirected records the edge under both endpoints
+- `add_edge(source, target, weight=1.0) -> None` — auto-creates nodes if absent (each endpoint under the `add_node` id rule); adding an existing edge replaces its weight; undirected records the edge under both endpoints
 - `remove_edge(source, target) -> None` — no-op if not present
 
 ## Convenience methods (not on Graph Protocol)

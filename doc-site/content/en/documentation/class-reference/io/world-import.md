@@ -59,6 +59,8 @@ These content refusals raise `UnsafePayloadError` (`NonFiniteNumberError` for nu
 
 YAML is read with a safe loader that keeps date-like scalars (`2024-01-01`) as strings, so a YAML import yields the same data as the equivalent JSON and can be exported back to JSON.
 
+An id must be a string. A hand-written YAML id such as `id: 3` is read as the integer `3` and refused with a `ValidationException`, not converted: the YAML parser has already lost information (`007` is read as `7`). Quote it: `id: "3"`. The library's own exports quote such strings, so their round trips are unaffected.
+
 ## Validation pipeline details
 
 The default pipeline runs two staged validators in order:

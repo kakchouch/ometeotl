@@ -133,8 +133,8 @@ The project delivers a broad functional V1 core. All layers from model through v
     - `ModelObject`, `GenericObject`, `Actor`, `Resource`, `Space`, `World`.
     - `WorldModelRegistry` and reconstruction helpers.
 2. Spatial structures:
-    - `SpaceObjectGraph` and `SpaceObjectMembership`.
-    - `SpaceRelation`, `SpaceRelationType`, and `SpaceRelationGraph` with canonicalization and relation constraints.
+    - `SpaceObjectGraph` and `SpaceObjectMembership`, with indexed membership queries.
+    - `SpaceRelation`, `SpaceRelationType`, and `SpaceRelationGraph` with canonicalization and relation constraints: antisymmetry, and no cycle of a transitive antisymmetric type (`contains_space`), checked in linear time.
 3. Actor hierarchy and abstraction support:
     - Composition modes on `Actor`.
     - Explicit `component` relations for composite actors.

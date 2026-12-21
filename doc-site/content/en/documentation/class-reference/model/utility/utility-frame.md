@@ -15,7 +15,7 @@ Inheritance:
 - dataclass
 
 Fields:
-- value: float or list[float]; on import (`from_dict`) each value must be a real number: a string or a flag raises `TypeError`, a non-finite number `ValueError` (default `0.0`)
+- value: float or list[float]; at construction as on import (`from_dict`), each value must be a finite real number: a string or a flag raises `TypeError`, a non-finite number `ValueError` (default `0.0`)
 - framework_id: str
 - criteria_labels: list[str]
 - metadata: dict

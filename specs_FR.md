@@ -135,8 +135,8 @@ Les tests locaux révèlent que l'architecture actuelle est trop abstraite pour 
     - `ModelObject`, `GenericObject`, `Actor`, `Resource`, `Space`, `World`.
     - `WorldModelRegistry` et helpers de reconstruction.
 2. Structures spatiales :
-    - `SpaceObjectGraph` et `SpaceObjectMembership`.
-    - `SpaceRelation`, `SpaceRelationType` et `SpaceRelationGraph` avec canonicalisation et contraintes de relation.
+    - `SpaceObjectGraph` et `SpaceObjectMembership`, avec des requêtes d'appartenance indexées.
+    - `SpaceRelation`, `SpaceRelationType` et `SpaceRelationGraph` avec canonicalisation et contraintes de relation : antisymétrie, et aucun cycle d'un type transitif et antisymétrique (`contains_space`), vérifié en temps linéaire.
 3. Hiérarchie d'acteurs et abstraction :
     - Modes de composition sur `Actor`.
     - Relations explicites `component` pour les acteurs composites.
