@@ -5,7 +5,6 @@ import copy
 import pytest
 
 from ometeotl_core.model.actors import Actor
-from ometeotl_core.model.registry import MinimalModelRegistry
 from ometeotl_core.model.resources import Resource
 from ometeotl_core.model.space_relations import SpaceRelation
 from ometeotl_core.model.spaces import Space
@@ -81,20 +80,18 @@ def test_world_add_space_relation():
 
 
 def test_world_register_and_unregister_object():
-    """Verify that objects are tracked only in the world-scoped registry."""
-    MinimalModelRegistry.clear()
+    """Objects are tracked in the world's own registry, which no other world
+    shares."""
     world = World(id="world-6")
+    other = World(id="world-6b")
     actor = Actor(id="actor-reg-1")
 
     world.register_object(actor)
     assert world.model_registry.exists("actor-reg-1")
-    assert not MinimalModelRegistry.exists("actor-reg-1")
+    assert not other.model_registry.exists("actor-reg-1")
 
     world.unregister_object("actor-reg-1")
     assert not world.model_registry.exists("actor-reg-1")
-    assert not MinimalModelRegistry.exists("actor-reg-1")
-
-    MinimalModelRegistry.clear()
 
 
 def test_object_register_and_place():

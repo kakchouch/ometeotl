@@ -34,6 +34,17 @@ EPISTEMIC_DISTINCTIONS: tuple[str, ...] = (
     "projection",
 )
 
+# The fields of an object that its reality block reads (_build_reality_block).
+# A view that builds its data by hand instead of from to_dict() reads exactly
+# these, so a flag such as include_provenance never finds its field missing.
+_REALITY_KEYS: tuple[str, ...] = (
+    "attributes",
+    "state",
+    "relations",
+    "provenance",
+    "context",
+)
+
 
 @dataclass
 class LLMViewContext:
@@ -313,13 +324,10 @@ class LLMViewBuilder:
 
         context.mark_visited(world.id)
 
-        # The view reads only these blocks. Exporting the whole world for them
-        # would also export its registry, graphs and history, which grows
-        # with every recorded step.
-        world_dict = {
-            key: getattr(world, key, None) or {}
-            for key in ("attributes", "state", "relations")
-        }
+        # The view reads only the reality blocks. Exporting the whole world
+        # for them would also export its registry, graphs and history, which
+        # grows with every recorded step.
+        world_dict = {key: getattr(world, key, None) or {} for key in _REALITY_KEYS}
         view = self._build_base_view(
             world.id,
             "world",

@@ -90,3 +90,16 @@ def test_directed_degree_is_out_degree():
     _, nxg = pair("in_only")
     assert nxg.degree("z") == 0 and nxg.neighbors("z") == []
     assert nxg.neighbors("a") == ["z"]
+
+
+@pytest.mark.parametrize(
+    "source, target, weight",
+    [("a", 3, 1.0), (3, "a", 1.0), ("a", None, 1.0), ("a", "b", float("nan"))],
+)
+def test_a_refused_edge_changes_neither_backend(graphs, source, target, weight):
+    """Both backends check every argument before they add a node."""
+    for graph in graphs:
+        before = graph.to_dict()
+        with pytest.raises((TypeError, ValueError)):
+            graph.add_edge(source, target, weight)
+        assert graph.to_dict() == before

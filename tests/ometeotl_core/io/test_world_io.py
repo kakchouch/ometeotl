@@ -846,44 +846,80 @@ def test_llm_view_blocks_alias_neither_each_other_nor_the_model():
     assert actor.attributes["profile"]["k"] == [1]
 
 
-@pytest.mark.parametrize(
-    "flags",
-    [
-        {},
-        {"include_attributes": False},
-        {"include_state": False},
-        {"include_relations": False},
-        {"include_provenance": True, "include_context": True},
-        {
-            "include_attributes": False,
-            "include_state": False,
-            "include_relations": False,
-        },
-    ],
-)
-def test_llm_view_flags_apply_to_top_level_and_reality_alike(flags):
-    """One rule decides what a flag exposes, at the top level and in reality."""
-    actor = Actor(
-        id="actor-view-2",
+_VIEW_FLAGS = [
+    {},
+    {"include_attributes": False},
+    {"include_state": False},
+    {"include_relations": False},
+    {"include_provenance": True},
+    {"include_context": True},
+    {"include_provenance": True, "include_context": True},
+    {
+        "include_attributes": False,
+        "include_state": False,
+        "include_relations": False,
+    },
+]
+_REALITY_FIELDS = ("attributes", "state", "relations", "provenance", "context")
+
+
+def _object_with_every_reality_field(cls, object_id):
+    """An object whose five reality fields all hold something to show."""
+    obj = cls(
+        id=object_id,
         attributes={"x": 1},
         state={"s": 1},
         provenance={"p": 1},
         context={"c": 1},
     )
-    actor.add_relation("goal", "goal-1")
+    obj.add_relation("goal", "goal-1")
+    return obj
+
+
+@pytest.mark.parametrize("flags", _VIEW_FLAGS)
+def test_llm_view_flags_apply_to_top_level_and_reality_alike(flags):
+    """One rule decides what a flag exposes, at the top level and in reality."""
+    actor = _object_with_every_reality_field(Actor, "actor-view-2")
 
     view = LLMViewBuilder().actor_view(actor, context=LLMViewContext(**flags))
-    top_level = {
-        key: view[key]
-        for key in ("attributes", "state", "relations", "provenance", "context")
-        if key in view
-    }
+    top_level = {key: view[key] for key in _REALITY_FIELDS if key in view}
 
     assert top_level == view["reality"]
     assert ("attributes" in view) is flags.get("include_attributes", True)
     assert ("state" in view) is flags.get("include_state", True)
     assert ("provenance" in view) is flags.get("include_provenance", False)
     assert ("context" in view) is flags.get("include_context", False)
+
+
+@pytest.mark.parametrize("flags", _VIEW_FLAGS)
+def test_world_llm_view_shows_what_any_object_view_shows(flags):
+    """The world view builds its reality slice without to_dict(), yet every
+    flag exposes the same fields as on an actor holding the same data: a
+    field the slice reads but the world view leaves out vanishes silently."""
+    world = _object_with_every_reality_field(World, "world-view-flags")
+    actor = _object_with_every_reality_field(Actor, "actor-view-flags")
+
+    world_view = LLMViewBuilder().world_view(world, context=LLMViewContext(**flags))
+    actor_view = LLMViewBuilder().actor_view(actor, context=LLMViewContext(**flags))
+
+    # Attributes differ by class defaults (kind, ...); which fields show does not.
+    assert world_view["reality"].keys() == actor_view["reality"].keys()
+    for key in world_view["reality"].keys() - {"attributes"}:
+        assert world_view["reality"][key] == actor_view["reality"][key]
+    assert {key: world_view[key] for key in _REALITY_FIELDS if key in world_view} == (
+        world_view["reality"]
+    )
+
+
+def test_world_to_llm_view_shows_provenance_on_request():
+    """The convenience export passes include_provenance through to the world."""
+    world = World(id="world-view-provenance", provenance={"src": "x"})
+
+    assert "provenance" not in world_to_llm_view(world)
+    view = world_to_llm_view(world, include_provenance=True)
+
+    assert view["provenance"] == {"src": "x"}
+    assert view["reality"]["provenance"] == {"src": "x"}
 
 
 def test_world_to_llm_view_lists_a_space_once_and_sorts_placements():
@@ -925,3 +961,42 @@ def test_a_non_string_id_or_type_is_a_validation_issue_not_a_crash(load, text):
         load(text)
     codes = [issue.code for issue in exc_info.value.result.issues]
     assert "STR-FIELD-TYPE" in codes
+
+
+def _yaml_with_registered_id(raw_id):
+    """A world export whose registered actor's id is the raw YAML *raw_id*."""
+    world = World(id="w")
+    world.register_object(Actor(id="a"))
+    text = world_to_yaml(world)
+    assert text.count("      id: a\n") == 1
+    return text.replace("      id: a\n", f"      id: {raw_id}\n")
+
+
+@pytest.mark.parametrize(
+    ("make_text", "raw_id"),
+    [
+        (lambda raw: f"id: {raw}\nobject_type: world\n", "3"),
+        (lambda raw: f"id: {raw}\nobject_type: world\n", "007"),
+        (lambda raw: f"id: {raw}\nobject_type: world\n", "yes"),
+        (_yaml_with_registered_id, "7"),
+        (_yaml_with_registered_id, "1.10"),
+    ],
+    ids=[
+        "world int",
+        "world leading zero",
+        "world boolean",
+        "object int",
+        "object float",
+    ],
+)
+def test_a_yaml_number_id_is_refused_with_how_to_fix_it(make_text, raw_id):
+    """A hand-written unquoted id is refused, not converted (the parser has
+    lost the text already), and the error says to quote it, whether the
+    validator or an object's from_dict meets it first."""
+    with pytest.raises(ValidationException) as exc_info:
+        world_from_yaml(make_text(raw_id))
+    messages = " ".join(issue.message for issue in exc_info.value.result.issues)
+    assert (
+        'quote an id or a name that reads as a number or a boolean ("3", not 3)'
+        in messages
+    )

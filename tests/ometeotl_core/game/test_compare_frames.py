@@ -16,16 +16,23 @@ from ometeotl_core.model.utility import UtilityFrame
 
 
 def _scalar(value: float, **metadata) -> UtilityFrame:
-    """A frame; a value construction would refuse is written after it."""
-    frame = UtilityFrame(value=0.0, framework_id="fw", metadata=dict(metadata))
-    frame.value = value
-    return frame
+    return UtilityFrame(value=value, framework_id="fw", metadata=dict(metadata))
 
 
 def _vector(*values: float, **metadata) -> UtilityFrame:
-    """A frame; values construction would refuse are written after it."""
-    frame = UtilityFrame(value=[0.0] * len(values), framework_id="fw")
-    frame.metadata = dict(metadata)
+    return UtilityFrame(value=list(values), framework_id="fw", metadata=dict(metadata))
+
+
+def _corrupted_vector(*values, **metadata) -> UtilityFrame:
+    """A valid vector frame, then *values* written over it.
+
+    Construction refuses this value: only a later write can produce it. The
+    game layer must still refuse it, and does so on purpose, not as a
+    duplicate: ``value`` can be reassigned or its list edited in place, and
+    ``metadata["comparison_values"]``, which wins over ``value`` for the
+    comparison, is free-form metadata no construction checks.
+    """
+    frame = _vector(*([0.0] * len(values)), **metadata)
     frame.value = list(values)
     return frame
 
@@ -256,7 +263,7 @@ class TestRefusals:
     def test_non_finite_value_raises_on_either_side(self, bad):
         """Non finite value raises on either side."""
         good = _vector(1.0, 2.0)
-        broken = _vector(1.0, bad)
+        broken = _corrupted_vector(1.0, bad)
         with pytest.raises(ValueError, match="finite"):
             compare_frames(broken, good)
         with pytest.raises(ValueError, match="finite"):

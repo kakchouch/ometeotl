@@ -1,15 +1,13 @@
-"""Tests for ometeotl_core.model.registry (WorldModelRegistry, MinimalModelRegistry, reconstruct_model_object)."""
+"""Tests for ometeotl_core.model.registry: WorldModelRegistry and reconstruction."""
 
 import pytest
 
 from ometeotl_core.model.actors import Actor
 from ometeotl_core.model.goals import Goal
 from ometeotl_core.model.registry import (
-    MinimalModelRegistry,
     WorldModelRegistry,
     reconstruct_model_object,
 )
-from ometeotl_core.model.resources import Resource
 from ometeotl_core.model.spaces import Space
 
 # ---------------------------------------------------------------------------
@@ -125,44 +123,16 @@ def test_world_registry_round_trip_serialization():
 
 
 # ---------------------------------------------------------------------------
-# MinimalModelRegistry
+# No process-wide registry
 # ---------------------------------------------------------------------------
 
 
-def test_minimal_registry_register_and_exists():
-    """Registered object is reported as existing in MinimalModelRegistry."""
-    MinimalModelRegistry.clear()
-    actor = Actor(id="minimal-actor-1")
-    MinimalModelRegistry.register(actor)
-    assert MinimalModelRegistry.exists("minimal-actor-1") is True
-    MinimalModelRegistry.clear()
+def test_the_process_wide_registry_is_gone():
+    """Objects live in a world's own registry only: the process-wide
+    MinimalModelRegistry, unused by the library, was removed."""
+    from ometeotl_core.model import registry
 
-
-def test_minimal_registry_duplicate_id_raises():
-    """Registering a different object under an existing ID raises with the correct message."""
-    MinimalModelRegistry.clear()
-    MinimalModelRegistry.register(Resource(id="res-dup"))
-    with pytest.raises(ValueError, match="Duplicate model object id: res-dup"):
-        MinimalModelRegistry.register(Resource(id="res-dup"))
-    MinimalModelRegistry.clear()
-
-
-def test_minimal_registry_clear_isolates_tests():
-    """clear() removes all global state from MinimalModelRegistry."""
-    MinimalModelRegistry.register(Actor(id="isolation-actor"))
-    MinimalModelRegistry.clear()
-    assert MinimalModelRegistry.exists("isolation-actor") is False
-
-
-def test_minimal_registry_does_not_share_state_with_world_registry():
-    """MinimalModelRegistry and WorldModelRegistry are fully isolated."""
-    MinimalModelRegistry.clear()
-    world_registry = WorldModelRegistry()
-    actor = Actor(id="isolation-check")
-    world_registry.register(actor)
-
-    assert MinimalModelRegistry.exists("isolation-check") is False
-    MinimalModelRegistry.clear()
+    assert not hasattr(registry, "MinimalModelRegistry")
 
 
 # ---------------------------------------------------------------------------

@@ -83,12 +83,44 @@ class World(Space):
         self.object_type = "world"
         self.attributes["kind"] = "world"
         self.attributes["is_root_world"] = self.is_root_world
+        self._bind_guards()
+
+    def _bind_guards(self) -> None:
+        """Put the stores, the world's own containers and every object the
+        world holds behind this world's guard."""
         self.model_registry.set_mutation_guard(self._assert_mutation_allowed)
         self.space_object_graph.set_mutation_guard(self._assert_mutation_allowed)
         self.space_relation_graph.set_mutation_guard(self._assert_mutation_allowed)
         self.history.set_mutation_guard(self._assert_mutation_allowed)
         self.set_mutation_guard(self._assert_bound_object_mutation_allowed)
         self._bind_existing_objects()
+
+    def __getstate__(self) -> dict[str, Any]:
+        """Pickle the world, refused in authority mode.
+
+        The pickle would carry the authority token, a secret, to wherever it
+        is stored or sent. Disable authority mode first, or export the world
+        (``world_to_json``), which never writes the token.
+
+        Raises:
+            TypeError: If authority mode is enabled.
+        """
+        if self._authority_mode_enabled:
+            raise TypeError(
+                f"Cannot pickle world {self.id!r} in authority mode: the pickle"
+                " would carry its authority token. Disable authority mode"
+                " first, or export the world (world_to_json)."
+            )
+        return super().__getstate__()
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        """Restore a pickled world and guard its content again.
+
+        Every object and store was pickled without its guard; the world binds
+        them to itself, as at construction.
+        """
+        self.__dict__.update(state)
+        self._bind_guards()
 
     def _assert_bound_object_mutation_allowed(self) -> None:
         self._assert_mutation_allowed(None)

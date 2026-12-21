@@ -410,3 +410,30 @@ def test_from_dict_reads_null_or_empty_metadata_as_none(meta):
     """Null and an empty mapping both mean a node without metadata."""
     graph = AdjacencyGraph.from_dict(_payload_with_node_metadata(meta))
     assert graph.has_node("a")
+
+
+class TestRefusedEdgeChangesNothing:
+    """add_edge checks every argument before it adds a node."""
+
+    @pytest.mark.parametrize(
+        "source, target, weight, error",
+        [
+            ("a", 3, 1.0, TypeError),
+            (3, "a", 1.0, TypeError),
+            ("a", None, 1.0, ValueError),
+            (None, "a", 1.0, ValueError),
+            ("a", "b", float("nan"), ValueError),
+        ],
+    )
+    @pytest.mark.parametrize("directed", [False, True])
+    def test_no_stray_node_is_left(self, source, target, weight, error, directed):
+        """A bad target used to be refused after the source node was stored."""
+        g = AdjacencyGraph.create(directed=directed)
+        g.add_edge("x", "y")
+        before = g.to_dict()
+
+        with pytest.raises(error):
+            g.add_edge(source, target, weight)
+
+        assert g.to_dict() == before
+        assert g.nodes() == ["x", "y"]

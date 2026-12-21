@@ -10,6 +10,7 @@ from ometeotl_core.model.base import (
     SUPPORTED_SCHEMA_VERSION,
     ModelObject,
     _is_readable_schema_version,
+    _non_string_hint,
 )
 from ometeotl_core.model.goals import GoalDecompositionTree
 from ometeotl_core.model.strategies import Strategy
@@ -173,6 +174,7 @@ class StructuralValidator:
                         message=(
                             f"Field '{key}' must be a string, "
                             f"got {type(value).__name__}"
+                            f"{_non_string_hint(value)}"
                         ),
                         object_id=object_id,
                         path=key,

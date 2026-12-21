@@ -153,10 +153,13 @@ class AuthorityCommandHandler:
     types. Structural commands do not check domain admissibility; the
     ``apply_transition`` command runs the objective transition (F-38), which
     checks admissibility, detects conflicts and applies a step atomically,
-    under the handler's lock and token. An actor submits only its own actions;
-    the system actor may submit the joint actions of every actor. The world's
-    history grows by one record per step: ``history_limit`` bounds it (the
-    dropped records are counted, never silent).
+    under the handler's lock and token. A step holds the joint actions of
+    every actor, so by default only the system actor closes one, and may close
+    an empty one (time passes). With ``allow_actor_steps=True`` (turn-based
+    play) an actor may also close a step, with its own actions only and at
+    least one of them. The world's history grows by one record per step:
+    ``history_limit`` bounds it (the dropped records are counted, never
+    silent).
 
         Validation policy options:
         - ``validation_policy_profile`` controls default stage strictness.
@@ -188,6 +191,7 @@ class AuthorityCommandHandler:
         validation_completeness_level: str = LEVEL_RECOMMENDED,
         transition_tool: Optional[TransitionTool] = None,
         history_limit: Optional[int] = None,
+        allow_actor_steps: bool = False,
     ) -> None:
         if audit_log_maxlen <= 0:
             raise ValueError("audit_log_maxlen must be greater than 0")
@@ -222,6 +226,14 @@ class AuthorityCommandHandler:
         self._transition_tool: TransitionTool = (
             transition_tool if transition_tool is not None else DefaultTransitionTool()
         )
+        if type(allow_actor_steps) is not bool:
+            raise TypeError(
+                "allow_actor_steps must be a boolean, "
+                f"got {type(allow_actor_steps).__name__}"
+            )
+        # Whether an actor other than the system may close a step: one that
+        # can would keep every other actor's actions out of it.
+        self._allow_actor_steps = allow_actor_steps
 
         self.world = world
         self._authority_token = secrets.token_hex(32)
@@ -351,6 +363,17 @@ class AuthorityCommandHandler:
 
         if command.command_type not in self.allowed_command_types:
             return self._reject(command, "Command type is not allowlisted")
+
+        if (
+            command.command_type == "apply_transition"
+            and command.actor_id != self.SYSTEM_ACTOR_ID
+            and not self._allow_actor_steps
+        ):
+            return self._reject(
+                command,
+                "Only the system actor may apply a transition "
+                "(allow_actor_steps is off)",
+            )
 
         if not self._actor_exists(command.actor_id):
             return self._reject(
@@ -683,6 +706,14 @@ class AuthorityCommandHandler:
             )
         actions = [Action.from_dict(raw_action) for raw_action in raw_actions]
         if command.actor_id != self.SYSTEM_ACTOR_ID:
+            # Reached only with allow_actor_steps: an actor's step is a move
+            # of its own. An empty one would only advance the clock and add a
+            # record, which is the system's decision (time passes).
+            if not actions:
+                raise ValueError(
+                    f"Actor {command.actor_id!r} must submit at least one action "
+                    "to close a step"
+                )
             foreign = sorted(
                 action.id for action in actions if action.actor_id != command.actor_id
             )

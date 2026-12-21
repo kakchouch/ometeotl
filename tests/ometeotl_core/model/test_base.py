@@ -20,6 +20,7 @@ from ometeotl_core.model.base import (
     _str_from_data,
     _wrap_mutable_value,
 )
+from ometeotl_core.model.objects import GenericObject
 from ometeotl_core.model.world import World
 
 
@@ -550,3 +551,19 @@ def test_model_object_from_dict_still_reads_absent_and_null_maps_as_empty():
     )
 
     assert obj.attributes == {} and obj.state == {}
+
+
+@pytest.mark.parametrize("value", [3, 1.5, True, False, 0])
+def test_a_number_or_boolean_id_error_says_to_quote_it(value):
+    """The usual source of a number where an id belongs is an unquoted YAML
+    scalar: the error says how to fix the file."""
+    with pytest.raises(TypeError, match=r"must be a string, got \w+\. In YAML, quote"):
+        GenericObject.from_dict({"id": value, "object_type": "generic"})
+
+
+@pytest.mark.parametrize("value", [["a"], {"a": 1}, b"a"])
+def test_another_non_string_id_error_has_no_yaml_advice(value):
+    with pytest.raises(TypeError) as exc_info:
+        GenericObject.from_dict({"id": value, "object_type": "generic"})
+    assert "must be a string" in str(exc_info.value)
+    assert "YAML" not in str(exc_info.value)

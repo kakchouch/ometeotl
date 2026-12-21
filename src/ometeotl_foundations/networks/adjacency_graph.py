@@ -157,11 +157,16 @@ class AdjacencyGraph:
         """Add an edge; auto-creates nodes if absent.
 
         Adding an existing edge replaces its weight. An undirected edge is
-        recorded under both endpoints.
+        recorded under both endpoints. Nothing changes if an argument is
+        refused: every argument is checked before the first node is added.
 
         Raises:
-            ValueError: If *weight* is NaN or an infinity.
+            TypeError: If *source* or *target* is not a string.
+            ValueError: If an endpoint is None, or *weight* is NaN or an
+                infinity.
         """
+        _non_null_str(source, "AdjacencyGraph edge source")
+        _non_null_str(target, "AdjacencyGraph edge target")
         _require_finite(weight, "edge weight")
         self.add_node(source)
         self.add_node(target)

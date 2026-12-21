@@ -95,22 +95,30 @@ def _scalar(value: float, actor_id: str) -> UtilityFrame:
     return UtilityFrame(value=float(value), framework_id=f"fw-{actor_id}")
 
 
-def _edited(frame: UtilityFrame, value) -> UtilityFrame:
-    """*frame* with *value* written after construction, which refuses it.
+def _frame(value, framework: str = "fw", labels=()) -> UtilityFrame:
+    return UtilityFrame(
+        value=value, framework_id=framework, criteria_labels=list(labels)
+    )
 
-    A frame stays mutable: the analyses must still refuse a value set this way.
+
+def _corrupted_after_construction(frame: UtilityFrame, value) -> UtilityFrame:
+    """*frame* with *value* written after construction.
+
+    Construction refuses this value: only a later write can produce it. The
+    game layer must still refuse it, and does so on purpose, not as a
+    duplicate: ``value`` can be reassigned or its list edited in place, and
+    ``metadata["comparison_values"]``, which wins over ``value`` for the
+    comparison, is free-form metadata no construction checks.
     """
     frame.value = value
     return frame
 
 
-def _frame(value, framework: str = "fw", labels=()) -> UtilityFrame:
-    """A frame; a value construction would refuse is written after it."""
+def _corrupted_frame(value, framework: str = "fw", labels=()) -> UtilityFrame:
+    """A valid frame of the same shape, then *value* written over it (see
+    ``_corrupted_after_construction``)."""
     shape = [0.0] * len(value) if isinstance(value, list) else 0.0
-    frame = UtilityFrame(
-        value=shape, framework_id=framework, criteria_labels=list(labels)
-    )
-    return _edited(frame, value)
+    return _corrupted_after_construction(_frame(shape, framework, labels), value)
 
 
 def _matrix_game(strategy_ids, payoffs, game_id: str = "matrix") -> NormalFormGame:
@@ -568,14 +576,14 @@ def test_refuses_comparison_vectors_of_different_lengths():
 )
 def test_refuses_a_value_that_is_not_a_finite_real_number(bad_value):
     """NaN and friends have no place in an order."""
-    game = _solo_game([_frame(1.0), _frame(2.0), _frame([bad_value])])
+    game = _solo_game([_frame(1.0), _frame(2.0), _corrupted_frame([bad_value])])
 
     _refuse(game, "Player 'a1'", "{'a1': 's2'}", "cannot be compared")
 
 
 def test_refuses_a_bad_value_in_the_reference_frame_as_its_own_defect():
     """The reference frame's defect is reported at its profile, not at another's."""
-    labelled_nan = _frame([float("nan"), 1.0], labels=["x", "y"])
+    labelled_nan = _corrupted_frame([float("nan"), 1.0], labels=["x", "y"])
     # The reference is the first labelled frame, here the second of the player.
     game = _solo_game([_frame([0.0, 1.0]), labelled_nan, _frame([2.0, 3.0])])
 

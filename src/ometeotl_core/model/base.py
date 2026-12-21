@@ -367,6 +367,16 @@ class GuardedJsonDict(dict[str, Any]):
             for key, value in self.items()
         }
 
+    def __reduce__(self) -> tuple[Any, tuple[dict[str, Any]]]:
+        """Pickle as a plain ``dict``, like ``__deepcopy__``.
+
+        The guard belongs to the owner, not to the content: an owner that is
+        pickled with it guards it again when it is unpickled. (The default
+        protocol would also restore the items before ``_mutation_guard``, and
+        the guarded ``__setitem__`` would fail.)
+        """
+        return (dict, (dict(self),))
+
 
 class GuardedJsonList(list[Any]):
     """List wrapper that can reject direct mutations under authority mode."""
@@ -463,6 +473,10 @@ class GuardedJsonList(list[Any]):
     def __deepcopy__(self, memo: dict[int, Any]) -> list[Any]:
         return [copy.deepcopy(value, memo) for value in self]
 
+    def __reduce__(self) -> tuple[Any, tuple[list[Any]]]:
+        """Pickle as a plain ``list``: see ``GuardedJsonDict.__reduce__``."""
+        return (list, (list(self),))
+
 
 class TokenGuardedStore:
     """Mutable store an owner can put behind its authority token.
@@ -531,14 +545,60 @@ class TokenGuardedStore:
         for name, value in vars(self).items():
             if name != "_mutation_guard":
                 object.__setattr__(clone, name, copy.deepcopy(value, memo))
-        # A guarded container copies to a plain one: wrap the observed ones
-        # again, or the copy's index would miss its direct edits.
-        for name in self._OBSERVED_CONTAINERS:
-            setattr(clone, name, getattr(clone, name))
+        clone._observe_containers()
         guard = _rebind_guard_for_copy(self._mutation_guard, memo)
         if guard is not None:
             clone.set_mutation_guard(guard)
         return clone
+
+    def _observe_containers(self) -> None:
+        """Wrap the observed containers again after a copy or an unpickle.
+
+        A guarded container copies and pickles to a plain one; left plain,
+        the index would miss its direct edits.
+        """
+        for name in self._OBSERVED_CONTAINERS:
+            setattr(self, name, getattr(self, name))
+
+    def __copy__(self) -> Any:
+        """Shallow copy: the same entries and guard, containers of its own.
+
+        Defined so that ``copy.copy`` does not go through ``__getstate__``,
+        which drops the guard for pickling. The copy is guarded by the same
+        owner and holds the same entries, but not the same public containers:
+        an index belongs to one store, and a container shared by two would
+        report a direct edit to one of them only, leaving the other answering
+        from a stale index. The copy rebuilds its index on its first query.
+        """
+        clone = type(self).__new__(type(self))
+        clone.__dict__.update(vars(self))
+        for name in {*self._GUARDED_CONTAINERS, *self._OBSERVED_CONTAINERS}:
+            value = getattr(self, name)
+            object.__setattr__(
+                clone, name, dict(value) if isinstance(value, dict) else list(value)
+            )
+        clone._observe_containers()
+        if self._mutation_guard is not None:
+            clone.set_mutation_guard(self._mutation_guard)
+        clone._container_edited()
+        return clone
+
+    def __getstate__(self) -> dict[str, Any]:
+        """Pickle the content without the owner's guard.
+
+        Same rule as ``__deepcopy__``: the guard is a bound method of the
+        owning world, so pickling it would pickle that whole world. An
+        unpickled store is detached; a world unpickled with it guards it
+        again (``World.__setstate__``).
+        """
+        state = dict(vars(self))
+        state.pop("_mutation_guard", None)
+        return state
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        for name, value in state.items():
+            object.__setattr__(self, name, value)
+        self._observe_containers()
 
 
 def _default_schema_version() -> str:
@@ -855,8 +915,27 @@ def _non_null_str(value: Any, name: str) -> str:
     if value is None:
         raise ValueError(f"{name} cannot be null")
     if not isinstance(value, str):
-        raise TypeError(f"{name} must be a string, got {type(value).__name__}")
+        raise TypeError(
+            f"{name} must be a string, got {type(value).__name__}"
+            f"{_non_string_hint(value)}"
+        )
     return value
+
+
+def _non_string_hint(value: Any) -> str:
+    """How to fix a number or a boolean found where a string is expected.
+
+    The usual source is a hand-written YAML scalar (``id: 3``). It is refused,
+    not converted: the parser has already lost the text (``007`` reads as
+    ``7``, ``1.10`` as ``1.1``), so the fix belongs in the file. The one
+    wording of that advice, for ``from_dict`` and the validators alike.
+    """
+    if isinstance(value, (bool, int, float)):
+        return (
+            ". In YAML, quote an id or a name that reads as a number or a"
+            ' boolean ("3", not 3)'
+        )
+    return ""
 
 
 def _required_string(data: Any, key: str, owner: str) -> str:
@@ -1250,6 +1329,29 @@ class ModelObject:
         if guard is not _no_mutation_guard:
             clone.set_mutation_guard(guard)
         return clone
+
+    def __copy__(self) -> "ModelObject":
+        """Shallow copy, sharing every attribute, the guard included.
+
+        Defined so that ``copy.copy`` keeps its usual meaning instead of
+        going through ``__getstate__``, which drops the guard for pickling.
+        """
+        clone: ModelObject = type(self).__new__(type(self))
+        clone.__dict__.update(vars(self))
+        return clone
+
+    def __getstate__(self) -> dict[str, Any]:
+        """Pickle every field except the mutation guard.
+
+        Same rule as ``__deepcopy__``: the guard is a bound method of the
+        owning world, so pickling it would pickle that whole world, and a
+        hidden copy of reality with every object. An unpickled object is
+        detached (freely mutable); a world unpickled with it guards it again
+        (``World.__setstate__``).
+        """
+        state = dict(vars(self))
+        state["_mutation_guard"] = _no_mutation_guard
+        return state
 
     def set_mutation_guard(self, mutation_guard: MutationGuard) -> None:
         """Attach a guard used to reject unsanctioned direct mutations."""

@@ -55,8 +55,19 @@ def _game(values=None, frame=None) -> NormalFormGame:
 
 
 def _value_frame(value) -> UtilityFrame:
-    """A frame; a value construction would refuse (NaN) is written after it."""
-    frame = UtilityFrame(value=0.0, framework_id="fw")
+    return UtilityFrame(value=value, framework_id="fw")
+
+
+def _corrupted_value_frame(value) -> UtilityFrame:
+    """A valid frame, then *value* written over it.
+
+    Construction refuses this value: only a later write can produce it. The
+    game layer must still refuse it, and does so on purpose, not as a
+    duplicate: ``value`` can be reassigned or its list edited in place, and
+    ``metadata["comparison_values"]``, which wins over ``value`` for the
+    comparison, is free-form metadata no construction checks.
+    """
+    frame = _value_frame(0.0)
     frame.value = value
     return frame
 
@@ -155,7 +166,11 @@ def test_an_unknown_opponent_strategy_gets_the_same_answer_on_both_paths():
 
 def test_compute_refuses_a_nan_instead_of_ranking_it_arbitrarily():
     """sorted() leaves a NaN key in place: the answer depended on list order."""
-    game = _game(values={("x", "u"): 1.0, ("y", "u"): float("nan")})
+    nan = _corrupted_value_frame(float("nan"))
+    game = _game(
+        values={("x", "u"): 1.0},
+        frame=lambda combo: nan if combo == ("y", "u") else None,
+    )
     with pytest.raises(ValueError, match="Cannot rank the responses of actor 'a1'"):
         BestResponseCalculator().compute(
             "a1", {"a2": game.players[1].strategies[0]}, game

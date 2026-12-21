@@ -333,12 +333,10 @@ def test_authority_handler_rejects_submit_after_close():
     assert world.get_space("zone-closed") is None
 
 
-def test_authority_handler_rejects_global_registry_bypass():
-    """Global registry writes do not satisfy authoritative actor checks."""
-    from ometeotl_core.model.registry import MinimalModelRegistry
-
-    MinimalModelRegistry.clear()
-    MinimalModelRegistry.register(Actor(id="global-only-actor"))
+def test_authority_handler_rejects_an_actor_known_to_another_world_only():
+    """Only the handler's own world vouches for an actor: registration
+    elsewhere does not satisfy its actor check."""
+    World(id="world-elsewhere").register_object(Actor(id="global-only-actor"))
 
     world = World(id="world-cmd-5")
     handler = AuthorityCommandHandler(world)
@@ -355,7 +353,6 @@ def test_authority_handler_rejects_global_registry_bypass():
         assert result.accepted is False
     finally:
         handler.close()
-        MinimalModelRegistry.clear()
 
 
 def test_world_model_registry_direct_mutation_blocked_in_authority_mode():

@@ -47,8 +47,34 @@ def handler_fixture():
     return AuthorityCommandHandler(build_world())
 
 
-def test_an_actor_applies_its_own_step(handler):
+@pytest.fixture(name="turn_handler")
+def turn_handler_fixture():
+    """A handler that lets an actor close a step (turn-based play)."""
+    return AuthorityCommandHandler(build_world(), allow_actor_steps=True)
+
+
+def test_by_default_only_the_system_closes_a_step(handler):
+    """A step holds every actor's actions: an actor alone cannot close one,
+    not even an empty one, so it can neither advance the clock nor grow the
+    history. The refusal consumes no sequence number."""
+    for sequence in (1, 2, 3):
+        result = handler.submit(command(f"c{sequence}", "alice", [], sequence))
+        assert (result.accepted, result.reason) == (
+            False,
+            "Only the system actor may apply a transition (allow_actor_steps is off)",
+        )
+    own = handler.submit(command("c4", "alice", [payload("a1", "alice")], 1))
+    assert not own.accepted
+    assert handler.world.clock == 0
+    assert len(handler.world.history.records) == 0
+
+    assert handler.submit(command("c5", "system", [payload("a1", "alice")])).accepted
+    assert handler.world.clock == 1
+
+
+def test_an_actor_applies_its_own_step(turn_handler):
     """Accepted, applied, recorded; the result is in the command's answer."""
+    handler = turn_handler
     result = handler.submit(command("c1", "alice", [payload("a1", "alice")]))
     assert result.accepted
     assert TransitionResult.from_dict(result.applied).applied
@@ -56,14 +82,40 @@ def test_an_actor_applies_its_own_step(handler):
     assert handler.audit_log[-1].reason == "accepted"
 
 
-def test_an_actor_cannot_submit_another_actors_action(handler):
+def test_an_actor_cannot_submit_another_actors_action(turn_handler):
     """Making bob act on alice's command is refused; the world is untouched."""
+    handler = turn_handler
     result = handler.submit(
         command("c1", "alice", [payload("a1", "alice"), payload("b1", "bob")])
     )
     assert not result.accepted
     assert "only submit its own actions" in result.reason
     assert handler.world.clock == 0
+
+
+def test_an_actor_cannot_close_an_empty_step(turn_handler):
+    """An actor's step is a move of its own; advancing time is the system's."""
+    result = turn_handler.submit(command("c1", "alice", []))
+    assert not result.accepted
+    assert "at least one action" in result.reason
+    assert turn_handler.world.clock == 0
+
+
+def test_the_system_may_close_an_empty_step(handler):
+    """Time passes: the clock advances and the step is recorded."""
+    assert handler.submit(command("c1", "system", [])).accepted
+    assert handler.world.clock == 1
+    assert len(handler.world.history.records) == 1
+
+
+@pytest.mark.parametrize("flag", [1, "yes", None])
+def test_allow_actor_steps_must_be_a_boolean(flag):
+    """A truthy value does not open the door; the world stays unlocked."""
+    world = build_world()
+    with pytest.raises(TypeError, match="allow_actor_steps must be a boolean"):
+        AuthorityCommandHandler(world, allow_actor_steps=flag)
+    world.record_step(TransitionRecord(0))
+    assert world.clock == 1
 
 
 def test_the_system_submits_the_joint_actions(handler):
@@ -94,7 +146,7 @@ def test_a_failed_step_is_accepted_and_says_why(handler):
     result = handler.submit(
         command(
             "c1",
-            "alice",
+            "system",
             [payload("a1", "alice", [ResourceEffect("fuel", "consume", 9)])],
         )
     )
@@ -110,7 +162,7 @@ def test_a_failed_step_is_accepted_and_says_why(handler):
 )
 def test_a_malformed_command_is_rejected_not_raised(handler, actions):
     """A hostile payload is a rejected command, never an exception."""
-    result = handler.submit(command("c1", "alice", actions))
+    result = handler.submit(command("c1", "system", actions))
     assert not result.accepted
     assert result.reason.startswith("Invalid command payload")
     assert handler.world.clock == 0
@@ -118,9 +170,9 @@ def test_a_malformed_command_is_rejected_not_raised(handler, actions):
 
 def test_duplicate_and_out_of_order_commands_are_refused(handler):
     """The boundary's dedup and sequence rules hold for transitions too."""
-    assert handler.submit(command("c1", "alice", [], sequence=1)).accepted
-    assert not handler.submit(command("c1", "alice", [], sequence=2)).accepted
-    assert not handler.submit(command("c2", "alice", [], sequence=1)).accepted
+    assert handler.submit(command("c1", "system", [], sequence=1)).accepted
+    assert not handler.submit(command("c1", "system", [], sequence=2)).accepted
+    assert not handler.submit(command("c2", "system", [], sequence=1)).accepted
     assert handler.world.clock == 1
 
 
@@ -167,7 +219,7 @@ def test_a_failing_admissibility_tool_is_a_failed_step_not_a_crash():
         build_world(),
         transition_tool=DefaultTransitionTool(admissibility_tool=Broken()),
     )
-    result = handler.submit(command("c1", "alice", [payload("a1", "alice")]))
+    result = handler.submit(command("c1", "system", [payload("a1", "alice")]))
     assert result.accepted
     outcome = TransitionResult.from_dict(result.applied)
     assert outcome.failure.code == "ADMISSIBILITY-ERROR"
@@ -176,7 +228,7 @@ def test_a_failing_admissibility_tool_is_a_failed_step_not_a_crash():
 
 def test_a_resource_cannot_command_a_step():
     """The ownership check passes for a registered resource, admissibility does not."""
-    handler = AuthorityCommandHandler(build_world())
+    handler = AuthorityCommandHandler(build_world(), allow_actor_steps=True)
     result = handler.submit(command("c1", "crate", [payload("x", "crate")]))
     outcome = TransitionResult.from_dict(result.applied)
     assert [entry.code for entry in outcome.record.rejected] == ["INADMISSIBLE"]
@@ -186,7 +238,7 @@ def test_the_handler_can_bound_the_history():
     """history_limit keeps the last records and counts the dropped ones."""
     handler = AuthorityCommandHandler(build_world(), history_limit=2)
     for sequence in range(1, 5):
-        handler.submit(command(f"c{sequence}", "alice", [], sequence=sequence))
+        handler.submit(command(f"c{sequence}", "system", [], sequence=sequence))
     history = handler.world.history
     assert (history.clock, len(history.records), history.dropped_records) == (4, 2, 2)
 
@@ -211,7 +263,7 @@ def test_a_step_writes_object_state_through_the_boundary(handler):
         state_changes={"object_state_updates": {"alice": {"hp": 3}}},
     ).to_dict()
 
-    result = handler.submit(command("c1", "alice", [action]))
+    result = handler.submit(command("c1", "system", [action]))
 
     assert TransitionResult.from_dict(result.applied).applied
     assert handler.world.state_owner("alice").state == {"hp": 3}
@@ -229,7 +281,7 @@ def test_a_step_creates_an_object_through_the_boundary(handler):
         state_changes={"created_objects": [Actor(id="scout").to_dict()]},
     ).to_dict()
 
-    result = handler.submit(command("c1", "alice", [action]))
+    result = handler.submit(command("c1", "system", [action]))
 
     assert TransitionResult.from_dict(result.applied).applied
     scout = handler.world.model_registry.get("scout")
@@ -253,7 +305,7 @@ def test_a_step_creates_a_space_and_relates_it_through_the_boundary(handler):
         },
     ).to_dict()
 
-    result = handler.submit(command("c1", "alice", [action]))
+    result = handler.submit(command("c1", "system", [action]))
 
     assert TransitionResult.from_dict(result.applied).applied
     city = handler.world.get_space("city")
